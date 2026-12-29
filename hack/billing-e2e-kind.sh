@@ -43,6 +43,13 @@
 # faults act on workloads it adopts from the named run (the gateway, control API and engine Pods, the control API's
 # usage Service, which it restores), and it refuses a stack whose binaries lack the loss rows and gaps it scores.
 #
+# TARGET=existing KCTX=<context> CONFIRM_CONTEXT=<context> IMAGES_ENV=<file> AFTER_SETUP=<script> makes the kind stack on a
+# cluster someone else made, from images that are already in a registry, and hands it to AFTER_SETUP.
+# It is how a study of that stack repeats on EKS (hack/lib/studies-session.sh), and it runs none of the cells above.
+# It installs Kueue, the CRDs, the operator and the gateway, so the cluster must hold none of them, and its caller deletes
+# what it made.
+# IMAGES_ENV is the file hack/eks-integration/images.sh writes, with a CONTROLLER_IMAGE line added.
+#
 # STOP_ON_NO_RESULT=1 judges each cell as it ends, by score_cells.py and compare_class.py together, and runs no further cell
 # after one that is no result, with exit 3, so a paid session stops buying there.
 # ENGINE_STUB=1 with TARGET=eks says that the attached stack's engine is the CPU stub, as in the kind rehearsal of the EKS
@@ -114,7 +121,7 @@ if [ "$TARGET" = eks ]; then
   CELLS=${CELLS:-$ALL_CELLS}
   ENGINE_ROLLOUT=${ENGINE_ROLLOUT:-1200}
 else
-  KCTX=kind-$CLUSTER
+  if [ "$TARGET" = existing ]; then KCTX=${KCTX:-}; else KCTX=kind-$CLUSTER; fi
   NS=gpu-platform-control-plane-system
   GW_DEPLOY=gateway
   ENGINE_NS=load-ns
@@ -133,7 +140,7 @@ fi
 die_early() { echo "ABORT: $*" >&2; exit 2; }
 
 # Every refusal below runs before anything is built, created or written.
-case $TARGET in kind | eks) ;; *) die_early "TARGET must be kind or eks, got '$TARGET'" ;; esac
+case $TARGET in kind | eks | existing) ;; *) die_early "TARGET must be kind, eks or existing, got '$TARGET'" ;; esac
 [[ $N =~ ^[0-9]+$ ]] && [ "$N" -ge 1 ] && [ "$N" -le 5000 ] || die_early "N must be a whole number from 1 to 5000, got '$N'"
 [[ $C =~ ^[0-9]+$ ]] && [ "$C" -ge 1 ] && [ "$C" -le "$N" ] || die_early "C must be a whole number from 1 to N, got '$C'"
 [[ $MIN_AVAIL_GIB =~ ^[0-9]+$ ]] || die_early "MIN_AVAIL_GIB must be a whole number of GiB, got '$MIN_AVAIL_GIB'"
@@ -169,6 +176,15 @@ if [ "$TARGET" = eks ]; then
   # The context is never guessed: the default one on this host is a dead cluster, and another session's may be live.
   [ -n "$KCTX" ] || die_early "TARGET=eks needs KCTX, the integration cluster's kube context, named explicitly"
   [[ $EKSINT_RUN =~ ^[a-z0-9-]+$ ]] || die_early "TARGET=eks needs EKSINT_RUN, the integration run id the stack is labelled with"
+elif [ "$TARGET" = existing ]; then
+  [ -n "$KCTX" ] && [ "${CONFIRM_CONTEXT:-}" = "$KCTX" ] || die_early "TARGET=existing needs KCTX and CONFIRM_CONTEXT, both naming the cluster it installs on"
+  [ -n "${AFTER_SETUP:-}" ] || die_early "TARGET=existing makes the stack for the script AFTER_SETUP names, and none is named"
+  # shellcheck source=/dev/null
+  . "${IMAGES_ENV:?TARGET=existing needs IMAGES_ENV}" || die_early "cannot read $IMAGES_ENV"
+  [ "${IMAGES_COMMIT:-}" = "$(git rev-parse HEAD)" ] || die_early "the images are of commit '${IMAGES_COMMIT:-}' and not of HEAD"
+  for v in CONTROLLER_IMAGE GATEWAY_IMAGE STUB_IMAGE CONTROL_API_IMAGE BILLING_IMAGE; do
+    [ -n "${!v:-}" ] || die_early "$IMAGES_ENV names no $v"
+  done
 else
   for tool in docker kind; do
     command -v "$tool" >/dev/null || die_early "missing $tool"
@@ -190,6 +206,13 @@ else
 fi
 
 TS=$(date -u +%Y%m%dT%H%M%SZ)
+PULL_POLICY=Never
+if [ "$TARGET" != existing ]; then
+  CONTROLLER_IMAGE=controller:$TAG GATEWAY_IMAGE=gateway:$TAG STUB_IMAGE=benchharness:$TAG
+  CONTROL_API_IMAGE=control-api:$TAG BILLING_IMAGE=billing:$TAG
+else
+  PULL_POLICY=IfNotPresent
+fi
 if [ "$TARGET" = eks ]; then
   OUT=${OUT:-results/billing-faults-eks/$TS}
 else
@@ -268,7 +291,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 die() {
   log "FAILED at: $*"
-  if [ -n "$CREATED" ] || [ "$TARGET" = eks ]; then
+  if [ -n "$CREATED" ] || [ "$TARGET" != kind ]; then
     { k -n "$NS" logs "deploy/$GW_DEPLOY" --tail=100; k -n "$CNS" logs deploy/control-api --tail=300
       k -n "$BNS" logs -l app=billing-rate --tail=300; k get pods -A -o wide; } >"$OUT/failure-cluster.txt" 2>&1
   fi
@@ -299,12 +322,13 @@ step "0. provenance"
 } >"$OUT/provenance.txt"
 cat "$OUT/provenance.txt" >>"$LOG"
 
-if [ "$TARGET" = kind ]; then
+if [ "$TARGET" != eks ]; then
 # Passwords and the issued key are made here and passed only to the cluster; none is written to the record.
 ADMIN_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
 USAGE_TOKEN=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
 USAGE=http://gateway-usage.$NS.svc:8081
 CLIENT_NS=billing-e2e-client
+if [ "$TARGET" = kind ]; then
 step "1. jars and images (tag $TAG)"
 (cd services/control-api && ./gradlew bootJar --max-workers=4 --console=plain) >>"$LOG" 2>&1 || die "control API bootJar"
 (cd services/billing && ./gradlew bootJar --max-workers=4 --console=plain) >>"$LOG" 2>&1 || die "billing bootJar"
@@ -330,6 +354,7 @@ for i in controller gateway benchharness control-api billing; do
   id=$(docker image inspect -f '{{.Id}}' "$i:$TAG") && [ -n "$id" ] || die "read the image ID of $i:$TAG"
   printf '%s:%s\t%s\n' "$i" "$TAG" "$id" >>"$OUT/built-images.tsv"
 done
+fi
 
 step "3. Kueue, the CRDs and the operator"
 for m in kueue-controller crd operator gateway; do
@@ -351,7 +376,7 @@ k create namespace "$NS" >>"$LOG" 2>&1 || die "namespace $NS"
 k apply --server-side -f "$WORK/operator.yaml" >>"$LOG" 2>&1 || die "operator"
 DEP=$(k -n "$NS" get deploy -o name | grep controller-manager | head -1)
 [ -n "$DEP" ] || die "no operator Deployment"
-k -n "$NS" set image "$DEP" manager=controller:$TAG >>"$LOG" 2>&1 || die "operator image"
+k -n "$NS" set image "$DEP" manager="$CONTROLLER_IMAGE" >>"$LOG" 2>&1 || die "operator image"
 k -n "$NS" rollout status "$DEP" --timeout=180s >>"$LOG" 2>&1 || die "operator rollout"
 
 step "4. the gateway with its usage ledger, and a key Secret that starts empty"
@@ -359,7 +384,7 @@ k apply --server-side -f "$WORK/gateway.yaml" >>"$LOG" 2>&1 || die "gateway"
 k -n "$NS" create secret generic gateway-api-keys >>"$LOG" 2>&1 || die "api keys"
 k -n "$NS" create configmap usage-prices --from-file=usage-prices.json=config/gateway/usage-prices.json >>"$LOG" 2>&1 || die "prices"
 k -n "$NS" create secret generic usage-token --from-literal=token="$USAGE_TOKEN" >>"$LOG" 2>&1 || die "usage token"
-k -n "$NS" set image deploy/gateway gateway=gateway:$TAG >>"$LOG" 2>&1 || die "gateway image"
+k -n "$NS" set image deploy/gateway gateway="$GATEWAY_IMAGE" >>"$LOG" 2>&1 || die "gateway image"
 k -n "$NS" patch deploy/gateway --type=json -p '[
   {"op":"add","path":"/spec/template/spec/containers/0/args","value":["--admission-mode=off","--usage-ledger-path=/var/lib/usage/usage.db","--usage-prices-path=/etc/usage/usage-prices.json","--usage-bearer-token-file=/etc/usage-token/token"]},
   {"op":"add","path":"/spec/template/spec/volumes","value":[{"name":"usage","emptyDir":{}},{"name":"prices","configMap":{"name":"usage-prices"}},{"name":"usage-token","secret":{"secretName":"usage-token"}}]},
@@ -399,7 +424,7 @@ spec:
   model:
     name: $MODEL
     storageUri: "$STUB_URI"
-  image: benchharness:$TAG
+  image: $STUB_IMAGE
   gpuCount: 0
   replicas: 1
   port: 8090
@@ -413,7 +438,7 @@ spec:
   model:
     name: $LONG_MODEL
     storageUri: "$LONG_URI"
-  image: benchharness:$TAG
+  image: $STUB_IMAGE
   gpuCount: 0
   replicas: 1
   port: 8090
@@ -453,7 +478,7 @@ control-api:
       - {name: gateway, url: "$USAGE", token-file: /etc/usage-token/token}
 EOF
 k -n "$CNS" create secret generic control-api-config --from-file=application.yaml="$WORK/application.yaml" --from-file=jwks.json="$WORK/jwks.json" >>"$LOG" 2>&1 || die "config"
-sed -e "s/GATEWAY_NS/$NS/g" -e "s/control-api:TAG/control-api:$TAG/" services/control-api/deploy/kind.yaml | k apply -f - >>"$LOG" 2>&1 || die "control API manifests"
+sed -e "s/GATEWAY_NS/$NS/g" -e "s#control-api:TAG#$CONTROL_API_IMAGE#" -e "s/imagePullPolicy: Never/imagePullPolicy: $PULL_POLICY/" services/control-api/deploy/kind.yaml | k apply -f - >>"$LOG" 2>&1 || die "control API manifests"
 k -n "$CNS" rollout status deploy/postgres --timeout=180s >>"$LOG" 2>&1 || die "postgres rollout"
 k -n "$CNS" rollout status deploy/control-api --timeout=300s >>"$LOG" 2>&1 || die "control API rollout"
 cpsql() { k -n "$CNS" exec deploy/postgres -- psql -U control_api -d control_api -v ON_ERROR_STOP=1 -tAc "$1"; }
@@ -463,7 +488,7 @@ k create namespace "$BNS" >>"$LOG" 2>&1 || die "namespace $BNS"
 k -n "$BNS" create secret generic billing-db --from-literal=password="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')" >>"$LOG" 2>&1 || die "billing db secret"
 # Billing verifies the control API with this CA; its key stays in the private directory.
 k -n "$BNS" create configmap control-api-ca --from-file=ca.crt="$WORK/ca.crt" >>"$LOG" 2>&1 || die "control API CA"
-sed -e "s/billing:TAG/billing:$TAG/" services/control-api/deploy/billing-kind.yaml | k apply -f - >>"$LOG" 2>&1 || die "billing manifests"
+sed -e "s#billing:TAG#$BILLING_IMAGE#" -e "s/imagePullPolicy: Never/imagePullPolicy: $PULL_POLICY/" services/control-api/deploy/billing-kind.yaml | k apply -f - >>"$LOG" 2>&1 || die "billing manifests"
 k -n "$BNS" rollout status deploy/billing-postgres --timeout=180s >>"$LOG" 2>&1 || die "billing postgres rollout"
 bpsql() { k -n "$BNS" exec deploy/billing-postgres -- psql -U billing -d billing -v ON_ERROR_STOP=1 -tAc "$1"; }
 # job_from_cronjob NAME JQ: a Job built from the CronJob's own template, so the run uses the shipped Pod spec.
@@ -811,14 +836,27 @@ archive() {
      cell: $cell, target: $target, dup_pairs: ($dup == 1), max_tokens: $maxtok,
      engine_is_stub: ($target == "kind" or $stub_engine == 1), abort_outcome: "incomplete"}' >"$d/settings.json" || die "record the settings"
 }
-# kill_container POD NS: SIGKILL the Pod's first container where the harness has the node (kind), or force-delete the
-# Pod where it does not (EKS), which the kubelet ends with the shortest grace it allows; fault.json says which.
+# killer_on NODE: a Pod that shares the node's process ids and can end one of them (hack/billing-e2e-kind/kill-process.sh).
+killer_on() {
+  k -n "$CLIENT_NS" delete pod killer --ignore-not-found --wait=true --timeout=60s >>"$LOG" 2>&1
+  jq -n --arg node "$1" '{apiVersion: "v1", kind: "Pod", metadata: {name: "killer"},
+    spec: {nodeName: $node, hostPID: true, restartPolicy: "Never", tolerations: [{operator: "Exists"}],
+      containers: [{name: "killer", image: "busybox:1.37.0", command: ["sleep", "3600"], securityContext: {privileged: true}}]}}' |
+    k -n "$CLIENT_NS" create -f - >>"$LOG" 2>&1 || return 1
+  k -n "$CLIENT_NS" wait --for=condition=Ready pod/killer --timeout=120s >>"$LOG" 2>&1
+}
+# kill_container POD NS: SIGKILL the Pod's first container where the harness has the node (kind) or a killer Pod on it
+# (existing), or force-delete the Pod where it has neither (EKS), which the kubelet ends with the shortest grace it allows;
+# fault.json says which.
 kill_container() {
   local pod=$1 ns=$2 cid
   if [ "$TARGET" = kind ]; then
     cid=$(docker exec "$CLUSTER-control-plane" crictl ps -q --label "io.kubernetes.pod.name=$pod" --label "io.kubernetes.pod.namespace=$ns" | head -1)
     [ -n "$cid" ] || return 1
     docker exec "$CLUSTER-control-plane" crictl stop -t 0 "$cid" >>"$LOG" 2>&1 && echo sigkill
+  elif [ "$TARGET" = existing ]; then
+    cid=$(k -n "$ns" get pod "$pod" -o jsonpath='{.status.containerStatuses[0].containerID}' 2>>"$LOG")
+    k -n "$CLIENT_NS" exec killer -- sh -c "$KILL_SH" kill "${cid##*://}" >>"$LOG" 2>&1 && echo sigkill
   else
     k -n "$ns" delete pod "$pod" --grace-period=0 --force >>"$LOG" 2>&1 && echo force-delete
   fi
