@@ -33,6 +33,11 @@ jobs:
   read-only:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    container:
+      image: ghcr.io/example/build@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    services:
+      db:
+        image: ghcr.io/example/db@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
     permissions:
       contents: read
     concurrency:

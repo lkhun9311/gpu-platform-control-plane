@@ -7,9 +7,10 @@ ROOT is the repository, or any directory that holds .github/workflows; every .ym
 Nothing here names a workflow or a job, so a workflow added tomorrow is held to the same rules without an edit.
 
   timeout      a job that runs steps has no timeout-minutes, so a hung step holds a runner for GitHub's six hours
-  permissions  a workflow has no top-level permissions, or grants write-all, so a job that forgets its own gets more than it needs
+  permissions  a workflow has no top-level permissions, or it or one of its jobs grants write-all, which is every right at once
   checkout     a checkout keeps the token in .git/config, where every later step of the job can read it
-  pin          an action, a reusable workflow or a container of another repository is not named by a full commit SHA or digest
+  pin          an action or a reusable workflow of another repository is not named by a full commit SHA, or a container
+               a workflow names (in uses, container or services) has no sha256 digest
   trigger      pull_request_target or workflow_run, which run with the base repository's rights on another's change
   cancel       a job with a write right can be cancelled half way by a newer run that is not a pull request's
 
@@ -75,6 +76,19 @@ def uses_problem(ref):
     return None
 
 
+def images(job):
+    """The container images a job names outside its steps, as (where, image)."""
+    out = []
+    container = job.get("container")
+    if isinstance(container, str):
+        out.append(("its container", container))
+    elif isinstance(container, dict):
+        out.append(("its container", str(container.get("image", ""))))
+    for service, spec in (job.get("services") or {}).items():
+        out.append((f"its service {service}", str((spec or {}).get("image", "")) if isinstance(spec, dict) else str(spec)))
+    return out
+
+
 def check_workflow(name, wf):
     """Findings as (rule, job or '-', message)."""
     out = []
@@ -106,6 +120,11 @@ def check_workflow(name, wf):
             t = job.get("timeout-minutes")
             if not isinstance(t, int) or isinstance(t, bool) or not 0 < t <= MAX_TIMEOUT:
                 out.append(("timeout", job_id, f"has no timeout-minutes between 1 and {MAX_TIMEOUT}" + ("" if t is None else f" (found {t!r})")))
+        if job.get("permissions") == "write-all":
+            out.append(("permissions", job_id, "grants write-all"))
+        for where, image in images(job):
+            if not DIGEST.search(image):
+                out.append(("pin", job_id, f"runs {where} from {image or 'an image that could not be read'}, which has no sha256 digest"))
         for n, step in enumerate(job.get("steps") or [], 1):
             ref = str((step or {}).get("uses", ""))
             if not ref:

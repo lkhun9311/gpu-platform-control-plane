@@ -94,6 +94,12 @@ expect failfast 'does not set fail-fast: false' "a matrix that cancels its other
 copy entry
 edit entry .github/workflows/ci.yml 's.replace("make infra-shard INFRA_SHARD=", "make infra-validate #")'
 expect entry 'no step of job infra-validate runs make infra-shard' "a job that does not run its shard"
+copy onename
+edit onename .github/workflows/ci.yml 's.replace("LEG: ${{ matrix.shard }}", "LEG: static")'
+expect onename 'runs make infra-shard with the shard of its own matrix leg' "a job whose every leg runs the same shard"
+copy literal
+edit literal .github/workflows/ci.yml 's.replace("make infra-shard INFRA_SHARD=\"$LEG\"", "make infra-shard INFRA_SHARD=static")'
+expect literal 'runs make infra-shard with the shard of its own matrix leg' "a job that names one shard in its command"
 
 copy newcheck
 printf '\ninfra-validate: a-new-check\n.PHONY: a-new-check\na-new-check:\n\tbash hack/test/a-new-check.sh\n' >>"$W/newcheck/Makefile"

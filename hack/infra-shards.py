@@ -249,9 +249,14 @@ def matrix_problems(root, shards):
     # GitHub cancels the other legs of a matrix when one fails unless this is false, and a cancelled shard checked nothing.
     if strategy.get("fail-fast") is not False:
         problems.append(f"{WORKFLOW}: job {JOB} does not set fail-fast: false")
-    runs = [s.get("run", "") for s in job.get("steps") or []]
-    if not any(re.search(r"\bmake infra-shard INFRA_SHARD=", r) for r in runs):
-        problems.append(f"{WORKFLOW}: no step of job {JOB} runs make infra-shard INFRA_SHARD=...")
+    # The leg must run the shard it is named for: a step that named one shard for every leg would leave the others unrun.
+    bound = False
+    for step in job.get("steps") or []:
+        m = re.fullmatch(r'make infra-shard INFRA_SHARD="\$([A-Za-z_][A-Za-z0-9_]*)"', str(step.get("run", "")).strip())
+        if m and (step.get("env") or {}).get(m.group(1)) == "${{ matrix.shard }}":
+            bound = True
+    if not bound:
+        problems.append(f"{WORKFLOW}: no step of job {JOB} runs make infra-shard with the shard of its own matrix leg")
     return problems
 
 
