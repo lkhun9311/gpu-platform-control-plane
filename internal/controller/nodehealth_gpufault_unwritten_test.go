@@ -89,3 +89,61 @@ func TestALatchWhoseWriteFailedStillHoldsTheNode(t *testing.T) {
 		t.Fatalf("%d latch(es) still remembered after they were written", len(g.r.GPUFault.unwritten))
 	}
 }
+
+// The same holds when the NodeHealth already carried a latch and the write that failed was of a longer one.
+// Mutation that must turn this red: use a remembered latch only when the NodeHealth carries none.
+func TestALongerLatchWhoseWriteFailedIsNotLostToTheOneAlreadyWritten(t *testing.T) {
+	failing := false
+	funcs := &interceptor.Funcs{Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch,
+		opts ...client.PatchOption) error {
+		if _, ok := obj.(*platformv1.NodeHealth); ok && failing {
+			return errors.New("the API server did not answer")
+		}
+		return c.Patch(ctx, obj, patch, opts...)
+	}}
+	g := servingRig(t, funcs)
+	scrape := func(body string) {
+		g.now = g.now.Add(time.Second)
+		o := scrapeOf(t, body)
+		g.store.recordSuccess("gpu-1", g.now, o.Assessment)
+	}
+
+	scrape(cardLines("GPU-A", 79) + cardLines("GPU-B", 0))
+	g.reconcile()
+	// GPU-A leaves the scrape and GPU-B faults, and the latch that names both cannot be written.
+	scrape(cardLines("GPU-B", 79))
+	failing = true
+	if _, err := g.r.Reconcile(context.Background(), ctrl.Request{Name: "nh-1"}); err == nil {
+		t.Fatal("the reconcile whose latch could not be written reported no error")
+	}
+	// Before the retry the scrape carries only GPU-A, all zero.
+	scrape(cardLines("GPU-A", 0))
+	failing = false
+	g.reconcile()
+	nh, node := g.state()
+	if !slices.ContainsFunc(node.Spec.Taints, isGPUFaultTaint) {
+		t.Fatal("the taint came off although GPU-B, which faulted, was never read clean")
+	}
+	if got := nh.Annotations[annGPUFaultFingerprint]; got != xidA+","+xidB {
+		t.Fatalf("fingerprint %q, want both cards", got)
+	}
+}
+
+// A remembered latch belongs to the NodeHealth it was decided for, and not to a later one of the same name.
+// Mutation that must turn this red: remember by name alone, or keep the entry when the NodeHealth is deleted.
+func TestARememberedLatchDoesNotOutliveItsNodeHealth(t *testing.T) {
+	cfg := &GPUFaultConfig{}
+	first := &platformv1.NodeHealth{ObjectMeta: metav1.ObjectMeta{Name: "nh-1", UID: "uid-1"}}
+	again := &platformv1.NodeHealth{ObjectMeta: metav1.ObjectMeta{Name: "nh-1", UID: "uid-2"}}
+	cfg.remember(first, gpuFaultDecision{latch: xidA})
+	if _, ok := cfg.remembered(again); ok {
+		t.Fatal("a NodeHealth made again under the same name was given the latch of the one before it")
+	}
+	if u, ok := cfg.remembered(first); !ok || u.latch != xidA {
+		t.Fatalf("remembered = %+v %v", u, ok)
+	}
+	cfg.forget(first)
+	if len(cfg.unwritten) != 0 {
+		t.Fatalf("%d entries left after the NodeHealth was forgotten", len(cfg.unwritten))
+	}
+}

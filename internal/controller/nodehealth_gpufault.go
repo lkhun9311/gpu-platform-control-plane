@@ -125,9 +125,9 @@ type GPUFaultConfig struct {
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 
-	// unwritten holds, by NodeHealth name, each latch that was decided and whose write to the NodeHealth failed.
+	// unwritten holds, by NodeHealth, each latch that was decided and whose write to the NodeHealth failed.
 	mu        sync.Mutex
-	unwritten map[string]unwrittenLatch
+	unwritten map[types.UID]unwrittenLatch
 }
 
 // unwrittenLatch is a latch the node was tainted for and the NodeHealth does not carry yet.
@@ -140,26 +140,27 @@ type unwrittenLatch struct {
 // The taint is on the node by then, and a reading that no longer showed the fault would otherwise be judged with no
 // latch at all and take the taint off a card that was never read clean.
 // It lasts as long as the operator process: a restart before the retry is not covered.
-func (c *GPUFaultConfig) remember(name string, d gpuFaultDecision) {
+// It is kept by UID, so a NodeHealth made again under the same name, which may name another node, starts with none.
+func (c *GPUFaultConfig) remember(nh *platformv1.NodeHealth, d gpuFaultDecision) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.unwritten == nil {
-		c.unwritten = map[string]unwrittenLatch{}
+		c.unwritten = map[types.UID]unwrittenLatch{}
 	}
-	c.unwritten[name] = unwrittenLatch{latch: d.latch, observedAt: d.observedAt}
+	c.unwritten[nh.UID] = unwrittenLatch{latch: d.latch, observedAt: d.observedAt}
 }
 
-// forget drops what remember kept, once the NodeHealth carries the decision.
-func (c *GPUFaultConfig) forget(name string) {
+// forget drops what remember kept, once the NodeHealth carries the decision or is deleted.
+func (c *GPUFaultConfig) forget(nh *platformv1.NodeHealth) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	delete(c.unwritten, name)
+	delete(c.unwritten, nh.UID)
 }
 
-func (c *GPUFaultConfig) remembered(name string) (unwrittenLatch, bool) {
+func (c *GPUFaultConfig) remembered(nh *platformv1.NodeHealth) (unwrittenLatch, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	u, ok := c.unwritten[name]
+	u, ok := c.unwritten[nh.UID]
 	return u, ok
 }
 
@@ -347,7 +348,7 @@ func acknowledges(acknowledged, held, fp string, a gpufault.Assessment) bool {
 	taken := strings.Split(acknowledged, ",")
 	// A part that is not card/field=value is kept in the comparison, so it can only make the match fail.
 	read := slices.DeleteFunc(slices.Clone(taken), func(part string) bool {
-		return strings.Contains(part, "/") && !a.Covers(part)
+		return isFaultPart(part) && !a.Covers(part)
 	})
 	if strings.Join(read, ",") != fp {
 		return false
@@ -360,13 +361,25 @@ func acknowledges(acknowledged, held, fp string, a gpufault.Assessment) bool {
 	return true
 }
 
+// isFaultPart reports whether a part of a fingerprint has its whole form: a card, a field and a whole number.
+func isFaultPart(part string) bool {
+	card, rest, ok := strings.Cut(part, "/")
+	field, value, hasValue := strings.Cut(rest, "=")
+	if !ok || !hasValue || card == "" || field == "" || value == "" {
+		return false
+	}
+	return strings.Trim(value, "0123456789") == ""
+}
+
 // decideGPUFaultFor reads the inputs of decideGPUFault off the NodeHealth and the store.
 func (r *NodeHealthReconciler) decideGPUFaultFor(nh *platformv1.NodeHealth) gpuFaultDecision {
 	obs, ok := r.GPUFault.Store.Get(nh.Spec.NodeName)
 	latched := nh.Annotations[annGPUFaultFingerprint]
 	// A latch whose write failed is the latch all the same: the node was tainted for it.
-	pending, unwritten := r.GPUFault.remembered(nh.Name)
-	unwritten = unwritten && latched == ""
+	// It stands in for whatever the NodeHealth carries, an earlier and shorter latch included, because it was
+	// decided after that one and from it.
+	pending, unwritten := r.GPUFault.remembered(nh)
+	unwritten = unwritten && latched != pending.latch
 	if unwritten {
 		latched = pending.latch
 	}

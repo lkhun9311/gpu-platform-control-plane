@@ -100,6 +100,10 @@ func (r *NodeHealthReconciler) finalize(ctx context.Context, nh *platformv1.Node
 	if err := r.Update(ctx, nh); err != nil {
 		return ctrl.Result{}, fmt.Errorf("remove finalizer from nodehealth %s: %w", nh.Name, err)
 	}
+	// A latch still waiting for its write goes with the NodeHealth it was decided for.
+	if r.GPUFault != nil {
+		r.GPUFault.forget(nh)
+	}
 	return ctrl.Result{}, nil
 }
 
@@ -241,11 +245,11 @@ func (r *NodeHealthReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			// for the retry.
 			// Keeping one that did reach it changes nothing, because the annotation is read first.
 			if gpuDecision.newLatch {
-				r.GPUFault.remember(nh.Name, *gpuDecision)
+				r.GPUFault.remember(&nh, *gpuDecision)
 			}
 			return ctrl.Result{}, err
 		}
-		r.GPUFault.forget(nh.Name)
+		r.GPUFault.forget(&nh)
 		result.RequeueAfter = requeue
 	}
 

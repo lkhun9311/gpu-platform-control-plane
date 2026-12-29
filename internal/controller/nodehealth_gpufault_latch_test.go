@@ -174,6 +174,12 @@ func TestAnAcknowledgementMustTakeEveryHeldCard(t *testing.T) {
 	if d := decide(onlyB, xidA, "not-a-part,"+both); d.taint != +1 {
 		t.Fatalf("an acknowledgement with a part that names nothing: taint %d, want no match", d.taint)
 	}
+	// A part that is not card/field=value never stands for a card that was not read.
+	for _, part := range []string{"bogus/", "bogus/field", "/field=1", "bogus/=1", "bogus/field=x"} {
+		if d := decide(onlyB, "", part+","+xidB); d.taint != +1 {
+			t.Fatalf("an acknowledgement with the part %q: taint %d, want no match", part, d.taint)
+		}
+	}
 }
 
 // latchPart is the form every part of a fingerprint has had since the latch was introduced: card, field and value.
