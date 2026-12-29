@@ -279,7 +279,7 @@ class Pick(unittest.TestCase):
                 g.write(json.dumps({"closed": 0}) + "\n")
             return client.pick(types.SimpleNamespace(load=d + "/load", stored=d + "/stored", at=T0 + 30, fault=fault))
 
-    # Mutations that turn this red: ask about the middle although lines were lost later; ask about a request that lost one.
+    # Mutations that turn this red: ask about the time given although lines were lost later; ask about a request that lost one.
     def test_a_loss_where_nothing_was_broken_is_asked_about_at_its_own_time(self):
         self.assertEqual(self.pick(short=range(80, 90)), "r79")
 

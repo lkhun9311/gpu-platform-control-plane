@@ -74,7 +74,7 @@ MUTANTS = (
 )
 # The report is asked about one request, and one from before the loss would say that a named loss was not named.
 CLIENT_MUTANTS = (
-    ("a loss is asked about at the middle", "            before = min(sent[i] for i in lost)\n", ""),
+    ("a loss is asked about at a time before it", "before = min(sent[i] for i in lost)", "pass"),
     ("a fault is asked about at the first loss", "    if not a.fault:", "    if True:"),
 )
 

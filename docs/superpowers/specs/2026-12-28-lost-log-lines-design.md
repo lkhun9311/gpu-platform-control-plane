@@ -5,7 +5,8 @@ Issue: #1144, part of #953.
 Scope: `internal/gateway` (request lines), `internal/incident`, `platformctl log-check`, `config/incident-logs`, `config/prometheus`, and `hack/log-loss`.
 
 Status: the code and its tests are done.
-The study is [registered](2026-12-28-log-loss-registration.md) and has not been run, so no figure below is a result.
+The study is [registered](2026-12-28-log-loss-registration.md), and [its first run](#the-first-registered-run) refuted one prediction.
+What it found is changed, and the changed system has only been rehearsed.
 
 ## Problem
 
@@ -173,13 +174,44 @@ The third rehearsal ran all eight cells once, with the rules as they are registe
   In the other three cells both rules give the same time.
 - The store grew by 18.3 bytes for each line, which is 0.051 GiB for a million stub requests.
 
+## The first registered run
+
+Three repetitions of all eight cells on kind, at 3eb3029fe, on 2026-12-29.
+**Verdict: refuted.**
+In `flood` the quiet tenant lost lines in every repetition, and the report that was asked for did not name them.
+No other cell refuted a prediction.
+
+Lines lost in each repetition:
+
+| Cell | Tenant | Lines sent in each | First | Second | Third |
+|---|---|---:|---:|---:|---:|
+| `healthy`, `store`, `collector` | each | 16,200 | 0 | 0 | 0 |
+| `rotate` | each | 81,000 | 0 | 0 | 0 |
+| `flood` | `team-a` | 16,200 | **540** | **146** | **960** |
+| `flood` | `team-b`, the flooder | 1,006,155 to 1,096,350 | 35,123 | 8,919 | 64,996 |
+| `collector-kill` | each | 16,200 | 12 | 36 | 12 |
+| `rotate-stopped` | each | 81,000 | 52,926 | 51,657 | 52,989 |
+| `node` | each | 1,728 to 1,731 | 0 | 0 | 0 |
+
+- `GatewayLogLinesMissing` fired in every cell that lost a line.
+  The numbers showed 35,664, 9,065 and 65,958 missing lines in `flood`, where the client's record showed 35,663, 9,065 and 65,956.
+- The store caught up 50.7 s, 49.7 s and 53.3 s after it came back in `store`, and in 5 s or less in the other cells that have such a time.
+- The store was killed at its memory limit during each flood, by the study's own question.
+  [The amendment](2026-12-28-log-loss-registration.md#amended-after-the-first-registered-run) has the cause, how it was checked and what was changed.
+
+`flood` and `rotate-stopped` were then rehearsed once with the changes, which is no result.
+The flood lost none of 1,112,445 lines and the store was not killed.
+`rotate-stopped` lost 36,333 of 81,000 lines of each tenant.
+
 ## Limits
 
-- No registered run has been made, so nothing here is a rate or a bound.
-- After the store was away, old lines went on arriving for 26 s.
+- The changed system has no registered run.
+- **A reader's question can still kill the store**, because the store has no bound on the memory of one question, and then the lines of the last second or more are lost.
+  The alert and the report name them.
+- After the store was away, old lines went on arriving for up to 53 s.
   A report made in that time can name lines as missing that are still on their way.
 - A log path that is broken for under two minutes and loses nothing may raise no alert.
-- In `node` 42, 40 and 40 requests of the last second and after it are unsettled, and whether a line of them was lost is not known.
+- In the rehearsals of `node` 42, 40 and 40 requests of the last second and after it are unsettled, and whether a line of them was lost is not known.
 - The flood was limited by 32 connections to stub engines on one machine.
   A faster gateway can fill a file sooner than the collector reads it.
 - On kind the client, the nodes and the store share one clock.

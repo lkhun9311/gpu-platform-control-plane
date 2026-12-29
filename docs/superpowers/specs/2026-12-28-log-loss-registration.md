@@ -1,7 +1,9 @@
 # Which log lines are lost in a failure, and is anybody told: registration
 
 Issue #1144.
-Status: **registered, not run.** A kind rehearsal with one repetition is no result.
+Status: **the first registered run, at 3eb3029fe on kind, refuted the prediction for `flood` in all three repetitions.**
+[The amendment](#amended-after-the-first-registered-run) says why and what was changed; the changed system is registered again and has not been run.
+A kind rehearsal with one repetition is no result.
 Any change to a prediction, a bound or a rule after the first registered run is an amendment and is written as one.
 Two predictions and nine rules were changed before any registered run, and [the last section](#changed-after-the-rehearsal) says why.
 
@@ -48,7 +50,7 @@ They run in this order, three times.
 | `store` | 20 | the store is gone for 180 s | nothing is lost, `GatewayLogNotChecked` fires |
 | `collector` | 20 | the collector is gone for 180 s and a new one reads the files again | nothing is lost, lines are stored twice, `GatewayLogSilent` fires |
 | `collector-kill` | 20 | the collector's process is killed once | at most 5 s of lines are lost |
-| `rotate-stopped` | 100 | the collector is gone for 180 s while the file is rotated at least twice | lines are lost, because the collector reads only the newest file of a container it has not met |
+| `rotate-stopped` | 100 | the collector is gone for 180 s while the file is rotated at least twice | lines are lost, because the collector reads the newest file and the one rotated last, and not those that are compressed |
 | `node` | 20 | the node is killed and never comes back | at most 5 s of lines are lost, `GatewayLogSilent` fires |
 
 ## What refutes it
@@ -82,6 +84,7 @@ The study needs all 24 cells.
 ## Catch-up and cost
 
 The store is asked every two seconds how many different lines of the cell it holds, and how many of them are over five seconds old.
+In `flood`, which has no catch-up, it is asked for the number of lines and not of different ones.
 The catch-up time runs from the moment the runner begins to take the fault away, so it includes the start of the Pod, to the first answer whose old lines are as many as those the store holds from before that same moment in the end.
 Only old lines are compared with old ones, so a line that has just come cannot stand for one that is still missing.
 It has the two seconds and the five in it.
@@ -131,3 +134,48 @@ Later reviews found six more rules that could let something pass, and they were 
 | One sample of each of the gateway's series in a cell is enough to believe that no alert fired | Prometheus may have lost the gateway before the fault, and then its silence says nothing | The series are there from the first minute to the end, or to the gateway's own end, with at most one scrape missing in a row |
 | Prometheus is asked for the value every 15 s | It repeats the last sample for five minutes, so a gateway it had lost still seemed to be read | It is asked for the samples themselves with the times they were taken |
 | Every rotation in the cell counts for `rotate-stopped` | The file may have been rotated only while the collector was there | Only a rotation while the collector was gone counts |
+
+## Amended after the first registered run
+
+The first registered run is a result and stays one: **a flood by one tenant cost the other tenant 540, 146 and 960 of its 16,200 lines.**
+The other 21 cells refuted nothing.
+Its table is in [the design](2026-12-28-lost-log-lines-design.md#the-first-registered-run).
+
+**The store was killed for its memory.**
+The kernel's log has a kill of the store at its limit of 512 MiB at the time of each hole: once in the first repetition, once in the second and twice in the third.
+The store answers for a line before the line is on its disk, so the collector never sent the lost ones again.
+
+**The study's own question used that memory.**
+Every two seconds it asked how many different line numbers there are, which the store can count only by keeping each of them.
+The shipped store was run alone at the same limit and with about as many lines, once for each question:
+
+| Question every two seconds | Most memory | Killed | Lines lost |
+|---|---:|---|---:|
+| none | 91 MiB | no | 0 |
+| how many lines | 119 MiB | no | 0 |
+| how many different lines | 495 MiB | yes | 31,200 |
+| how many different lines, and the store writes to its disk every second | 492 MiB | yes | 11,700 |
+
+So the run does not show that a flood alone costs a line, and it does show that one reader's question can cost everybody's.
+
+**The report was asked about the wrong request.**
+In a cell without a fault it was asked about a request from the 35th second, where the other cells have their fault.
+That is over 200 s before the first loss, so it had no reason to name one.
+With the stored lines of the three cells in a new store, and asked about the last request before the first loss, it named each hole with its number of lines.
+That is a second look at the same records and no part of the result.
+
+| Changed | From | To |
+|---|---|---|
+| The study's question in `flood` | different lines | lines |
+| The request that the report is asked about in a cell without a fault | the last that was answered before the 35th second | the last that was answered before the first lost one was sent; as before where none is lost |
+| How often the store writes to its disk | every 5 s, its default | every second |
+| Which files the collector reads | those named `.log` | the one rotated last too |
+| Why lines are lost in `rotate-stopped` | only the newest file is read | the compressed ones are not read |
+
+The last two changes are to the product.
+The file that was rotated last was not needed to explain the flood; it was found while looking for the cause.
+A collector that was paused over one rotation lost the 19,800 lines left in that file, and none with the change, each tried once.
+A pause over two rotations still loses a file.
+
+No prediction, bound or rule of refutation is changed.
+The whole study of 24 cells has to be run again for a verdict on the changed system.
