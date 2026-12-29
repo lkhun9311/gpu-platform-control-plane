@@ -73,14 +73,14 @@ func (g *stubGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no", http.StatusServiceUnavailable)
 			return
 		}
-		fmt.Fprintf(w, "# TYPE %s gauge\n%s %s\n", releasesteps.SeriesProcessStart, releasesteps.SeriesProcessStart, g.start)
-		fmt.Fprintf(w, "# TYPE %s gauge\n# TYPE %s counter\n", releasesteps.SeriesStepEpoch, releasesteps.SeriesStepPicks)
+		_, _ = fmt.Fprintf(w, "# TYPE %s gauge\n%s %s\n", releasesteps.SeriesProcessStart, releasesteps.SeriesProcessStart, g.start)
+		_, _ = fmt.Fprintf(w, "# TYPE %s gauge\n# TYPE %s counter\n", releasesteps.SeriesStepEpoch, releasesteps.SeriesStepPicks)
 		if g.current != "" {
-			fmt.Fprintf(w, "%s{namespace=\"tenant\",model=\"m\",epoch=%q} 1\n", releasesteps.SeriesStepEpoch, g.current)
+			_, _ = fmt.Fprintf(w, "%s{namespace=\"tenant\",model=\"m\",epoch=%q} 1\n", releasesteps.SeriesStepEpoch, g.current)
 		}
 		for epoch, c := range g.picks {
 			for outcome, n := range map[string]int64{releasesteps.OutcomeStarted: c[0] + c[1], releasesteps.OutcomeOK: c[0], releasesteps.OutcomeFailed: c[1], releasesteps.OutcomeUnjudged: 0} {
-				fmt.Fprintf(w, "%s{namespace=\"tenant\",name=\"m-2\",uid=%q,epoch=%q,outcome=%q} %d\n", releasesteps.SeriesStepPicks, g.uids["m-2"], epoch, outcome, n)
+				_, _ = fmt.Fprintf(w, "%s{namespace=\"tenant\",name=\"m-2\",uid=%q,epoch=%q,outcome=%q} %d\n", releasesteps.SeriesStepPicks, g.uids["m-2"], epoch, outcome, n)
 			}
 		}
 		return
@@ -174,8 +174,8 @@ func TestTheLoopRunsUnderTheShippedRules(t *testing.T) {
 		}
 		subjects := []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: name}}
 		for _, o := range []client.Object{cr, r,
-			&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name}, Subjects: subjects, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: name}},
-			&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: gatewayNS}, Subjects: subjects, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: name}}} {
+			&rbacv1.ClusterRoleBinding{Name: name, Subjects: subjects, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: name}},
+			&rbacv1.RoleBinding{Name: name, Namespace: gatewayNS, Subjects: subjects, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: name}}} {
 			if err := admin.Create(ctx, o); err != nil {
 				t.Fatal(err)
 			}
@@ -203,14 +203,14 @@ func TestTheLoopRunsUnderTheShippedRules(t *testing.T) {
 	}
 
 	for _, ns := range []string{gatewayNS, "tenant"} {
-		if err := admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}); err != nil {
+		if err := admin.Create(ctx, &corev1.Namespace{Name: ns}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// Three Pods carry the gateway's labels: one that runs, one whose container has ended, and one of another component that runs.
 	pod := func(name, component string, running bool) {
 		t.Helper()
-		p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: gatewayNS, Labels: map[string]string{"app.kubernetes.io/component": component}},
+		p := &corev1.Pod{Name: name, Namespace: gatewayNS, Labels: map[string]string{"app.kubernetes.io/component": component},
 			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "gateway", Image: "gateway:1"}}}}
 		if err := admin.Create(ctx, p); err != nil {
 			t.Fatal(err)
@@ -395,8 +395,8 @@ func TestTheLoopRunsUnderTheShippedRules(t *testing.T) {
 
 	// What the identity gained is this and no more.
 	for what, err := range map[string]error{
-		"delete a deployment":           shipped.Delete(ctx, &platformv1.InferenceDeployment{ObjectMeta: metav1.ObjectMeta{Namespace: "tenant", Name: "m-1"}}),
-		"create a deployment":           shipped.Create(ctx, &platformv1.InferenceDeployment{ObjectMeta: metav1.ObjectMeta{Namespace: "tenant", Name: "m-3"}}),
+		"delete a deployment":           shipped.Delete(ctx, &platformv1.InferenceDeployment{Namespace: "tenant", Name: "m-1"}),
+		"create a deployment":           shipped.Create(ctx, &platformv1.InferenceDeployment{Namespace: "tenant", Name: "m-3"}),
 		"read one Pod by name":          shipped.Get(ctx, types.NamespacedName{Namespace: gatewayNS, Name: "gateway-a"}, &corev1.Pod{}),
 		"list Pods of a tenant":         shipped.List(ctx, &corev1.PodList{}, client.InNamespace("tenant")),
 		"list Pods of every namespace":  shipped.List(ctx, &corev1.PodList{}),

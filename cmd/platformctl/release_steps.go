@@ -95,7 +95,7 @@ func (g *gatewayFlags) register(fs *flag.FlagSet) {
 
 func parseSelector(s string) (map[string]string, error) {
 	out := map[string]string{}
-	for _, pair := range strings.Split(s, ",") {
+	for pair := range strings.SplitSeq(s, ",") {
 		k, v, ok := strings.Cut(pair, "=")
 		if !ok || k == "" || v == "" {
 			return nil, fmt.Errorf("-gateway-selector %q: want k=v,k=v", s)
@@ -146,11 +146,11 @@ func (g *gatewayFlags) driver(c client.Client) (*releasesteps.Driver, error) {
 // parseSteps reads "10:1m,50:1m,100:5m" as weights and the time each is observed for.
 func parseSteps(s string) ([]releasesteps.Step, error) {
 	var out []releasesteps.Step
-	for _, part := range strings.Split(s, ",") {
+	for part := range strings.SplitSeq(s, ",") {
 		w, d, ok := strings.Cut(part, ":")
 		weight, err := strconv.Atoi(w)
 		if !ok || err != nil {
-			return nil, fmt.Errorf("-steps %q: want weight:duration,...", s)
+			return nil, fmt.Errorf("-steps %q: want weight:duration pairs split by commas", s)
 		}
 		observe, err := time.ParseDuration(d)
 		if err != nil {

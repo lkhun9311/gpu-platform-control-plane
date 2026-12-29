@@ -685,25 +685,15 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 		return v, nil
 	}
 
-	tokens, err := intParam("tokens", p.tokens)
-	if err != nil {
-		return err
-	}
-	ttftMs, err := intParam("ttft-ms", int(p.ttft/time.Millisecond))
-	if err != nil {
-		return err
-	}
-	itlMs, err := intParam("itl-ms", int(p.itl/time.Millisecond))
-	if err != nil {
-		return err
-	}
-	readyMs, err := intParam("ready-after-ms", int(p.readyAfter/time.Millisecond))
-	if err != nil {
-		return err
-	}
-	eosAfter, err := intParam("eos-after", p.eosAfter)
-	if err != nil {
-		return err
+	ttftMs, itlMs, readyMs := int(p.ttft/time.Millisecond), int(p.itl/time.Millisecond), int(p.readyAfter/time.Millisecond)
+	for key, field := range map[string]*int{
+		"tokens": &p.tokens, "ttft-ms": &ttftMs, "itl-ms": &itlMs, "ready-after-ms": &readyMs, "eos-after": &p.eosAfter,
+	} {
+		v, err := intParam(key, *field)
+		if err != nil {
+			return err
+		}
+		*field = v
 	}
 	if q.Has("max-running") {
 		n, err := intParam("max-running", 0)
@@ -725,11 +715,9 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 		}
 		p.failStatus = n
 	}
-	p.tokens = tokens
 	p.ttft = time.Duration(ttftMs) * time.Millisecond
 	p.itl = time.Duration(itlMs) * time.Millisecond
 	p.readyAfter = time.Duration(readyMs) * time.Millisecond
-	p.eosAfter = eosAfter
 	return nil
 }
 
@@ -1131,6 +1119,23 @@ func stubModels(p stubProfile) map[string]any {
 	return map[string]any{"object": "list", "data": []stubModel{{ID: p.model, Object: "model", Root: p.modelPath, Revision: p.revision}}}
 }
 
+// stubReadRequest returns a chat request's body, or false once it has answered the request with an error itself.
+// The body is read whole once, so the priority can be counted whatever the profile, and the usage profile decodes the
+// same bytes it always did.
+func stubReadRequest(w http.ResponseWriter, r *http.Request, profile stubProfile, stats *stubStats) ([]byte, bool) {
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "unreadable request body: "+err.Error(), http.StatusBadRequest)
+		return nil, false
+	}
+	stats.notePriority(stubPriorityLabel(raw))
+	if profile.failStatus != 0 {
+		http.Error(w, "the stub was told to fail every chat request", profile.failStatus)
+		return nil, false
+	}
+	return raw, true
+}
+
 // stubMux builds the stub backend's routes, separated from stubServe so the handlers can be exercised
 // without binding a port.
 //
@@ -1180,16 +1185,8 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			return true
 		}
 		promptTokens := 0
-		// The body is read whole once, so the priority can be counted whatever the profile, and the usage
-		// profile decodes the same bytes it always did.
-		raw, err := io.ReadAll(r.Body)
-		if err != nil {
-			http.Error(w, "unreadable request body: "+err.Error(), http.StatusBadRequest)
-			return
-		}
-		stats.notePriority(stubPriorityLabel(raw))
-		if profile.failStatus != 0 {
-			http.Error(w, "the stub was told to fail every chat request", profile.failStatus)
+		raw, ok := stubReadRequest(w, r, profile, stats)
+		if !ok {
 			return
 		}
 		sendUsage := profile.usage || profile.usageOnRequest && stubAsksUsage(raw)
