@@ -422,6 +422,9 @@ func TestMissingAndDamagedEvidence(t *testing.T) {
 	}
 	for name, bad := range map[string][2]string{
 		"an outcome the client does not write": {`{"step":0,"seq":0,"outcome":"ok"}` + "\n", `{"rows_written":1}`},
+		"a 429 under a status of 503":          {`{"step":0,"seq":0,"status":503,"outcome":"http_429"}` + "\n", `{"rows_written":1}`},
+		"a completed answer without a status":  {`{"step":0,"seq":0,"status":0,"outcome":"completed","done":true}` + "\n", `{"rows_written":1}`},
+		"no answer under a status":             {`{"step":0,"seq":0,"status":200,"outcome":"transport"}` + "\n", `{"rows_written":1}`},
 		"a row without an outcome":             {`{"step":0,"seq":0}` + "\n", `{"rows_written":1}`},
 		"a meta without the number of rows":    {cl, `{"rows_expected":2}`},
 	} {
@@ -467,11 +470,12 @@ func TestRecordsThatCannotBeRead(t *testing.T) {
 	// Each of these is a line no gateway writes, so none of its fields is believed.
 	whole := s.gateway[1]
 	for name, edit := range map[string][2]string{
-		"complete under a status that is not 2xx":  {`"status":200`, `"status":503`},
-		"last content after the handler returned":  {`"lastContentUnixNanos":`, `"lastContentUnixNanos":99`},
-		"first content before the request entered": {`"firstContentUnixNanos":`, `"firstContentUnixNanos":-`},
-		"the stream's end after the handler's":     {`"streamEndedUnixNanos":`, `"streamEndedUnixNanos":99`},
-		"first content after the last":             {`"firstContentUnixNanos":`, `"firstContentUnixNanos":9`},
+		"complete under a status that is not 2xx":      {`"status":200`, `"status":503`},
+		"last content after the handler returned":      {`"lastContentUnixNanos":`, `"lastContentUnixNanos":99`},
+		"first content before the request entered":     {`"firstContentUnixNanos":`, `"firstContentUnixNanos":-`},
+		"the stream's end after the handler's":         {`"streamEndedUnixNanos":`, `"streamEndedUnixNanos":99`},
+		"a first content wait shorter than its stamps": {`"firstContentWaitNanos":300000000`, `"firstContentWaitNanos":100000000`},
+		"first content after the last":                 {`"firstContentUnixNanos":`, `"firstContentUnixNanos":9`},
 	} {
 		broken := strings.Replace(whole, edit[0], edit[1], 1)
 		if broken == whole {

@@ -197,11 +197,19 @@ func TestRecordsTheReplayCannotPlaceAreRefused(t *testing.T) {
 	noWait.rec.Dones[0].FirstContentWaitNanos = 0
 	silent := &process{pod: "g0"}
 	silent.stream("a", "m", "", origin+minute, time.Second)
+	impossible := &process{pod: "g0"}
+	impossible.stream("a", "m", "complete", origin+minute, time.Second)
+	impossible.rec.Dones[0].Status = 503
+	atEnd := &process{pod: "g0"}
+	atEnd.stream("a", "m", "complete", origin+minute, time.Second)
+	atEnd.rec.Dones[0].FirstContentAtEnd = true
 	twin := &process{pod: "g0"}
 	twin.stream("a", "m", "complete", origin+minute+1, time.Second)
 	for name, procs := range map[string][]Process{
 		"a gateway older than the stream fields":    {old.process()},
 		"a done line without an outcome":            {silent.process()},
+		"a line the ledger believes in nothing":     {impossible.process()},
+		"first content timed at the handler's end":  {atEnd.process()},
 		"content without its wait":                  {noWait.process()},
 		"two processes of one Pod at the same time": {p.process(), twin.process()},
 	} {

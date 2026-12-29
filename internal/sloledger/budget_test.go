@@ -111,8 +111,9 @@ func TestAReaderOfTheBudgetStateTrustsOnlyTheCounts(t *testing.T) {
 		"missing evidence ignored": func(s string) string {
 			return strings.Replace(s, `"evidence_missing":[]`, `"evidence_missing":["x"]`, 1)
 		},
-		"two objects":   func(s string) string { return s + s },
-		"an empty file": func(string) string { return "" },
+		"a bracket after the object": func(s string) string { return s + "]" },
+		"two objects":                func(s string) string { return s + s },
+		"an empty file":              func(string) string { return "" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			edited := edit(good)

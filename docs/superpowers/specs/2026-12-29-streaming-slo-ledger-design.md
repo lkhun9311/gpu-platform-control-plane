@@ -43,7 +43,7 @@ The outcome, the model and the two times are what the gateway already decided or
 `streamEndedUnixNanos` is the end the outcome was decided by, because the handler returns only when the engine closes its connection.
 Request handling does not change.
 `streamOutcome` is always written, as `none` for a request counted under no stream outcome, so a done line without it is known to come from a gateway that could not say.
-A record without the fields is not guessed at: its request is unknown.
+A record without the fields is not guessed at: it counts as no gateway end, so its request is unknown unless a client row saw how it ended.
 A done line that no gateway writes, with a time that runs backwards or an answer complete under a status that is not 2xx, is believed in nothing.
 
 **The join.** The key is the request ID, and no time of one clock is ever subtracted from a time of the other.
@@ -63,7 +63,8 @@ First content and the gap are the gateway's to decide, because the bar is on its
 A client row alone proves neither: the client stamps a content line when it reads it, and the gateway when the whole event was flushed.
 
 **Duplicates and retries.** Identical lines are one line, so a file given twice changes nothing.
-Two different client rows for one schedule slot, one ID on two client rows, or more than one handling under one ID make those requests unknown.
+Two different client rows for one schedule slot, one ID on two client rows, or a client row whose ID the gateway handled more than once make those requests unknown.
+Without client rows each handling under a repeated ID is counted as the gateway counted it, because a caller may send one ID with every request.
 A client row without an ID cannot be paired.
 While such rows exist, or client rows are missing, or a row's transport sent its request twice, every unpaired gateway handling is unknown too: the row that would have confirmed or contradicted it is not there.
 One request can then be counted as two unknowns, which only widens the answer.
@@ -125,6 +126,11 @@ Ten were true and are fixed with a test each: a complete answer under a 503 and 
 One is a limit below: the replay begins a series when its first stream entered, and the gateway creates it a little later, at routing.
 One changed a comment in the gateway: with content that left only as the handler returned, the recorded wait is not the one the histogram observed, and the ledger calls it unknown.
 
+A third and last review raised eight.
+Five were true and are fixed with a test each: a first content wait shorter than its own stamps and a client row whose outcome contradicts its status are refused, the replay refuses every line the ledger believes in nothing and every first content timed at the handler's end, and the budget's reader refuses anything after the object.
+Two were this design saying less than it meant about repeated IDs and old records, and the two sentences above now say it.
+One is a limit below: content an engine sends after `[DONE]`.
+
 ## Limits
 
 - No committed evidence holds gateway request records, so the join and the replay have run only on rows written for the tests.
@@ -143,5 +149,6 @@ One changed a comment in the gateway: with content that left only as the handler
 - The comparison ran against promtool 2.55.1; Prometheus 3 leaves the first sample of a range out, which the replay does on request and which no promtool here has checked.
 - A budget state is never `ok` while an objective counted nothing, so client rows alone, or streams without content, freeze.
 - A 5xx the gateway sends before it has read the body is in no stream outcome; a client row still counts it as a lost request.
+- The gateway goes on timing content an engine sends after `[DONE]`, so such a stream can have a gap its reader never waited for.
 - One bar for every model; `spec.slo` is still not built.
 - No cluster has run any of this.

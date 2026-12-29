@@ -141,6 +141,9 @@ func contradictsItself(d *GatewayLine, class Verdict) bool {
 		return true
 	case d.LastContentUnixNanos != 0 && (d.LastContentUnixNanos < d.FirstContentUnixNanos || d.LastContentUnixNanos > d.EndedUnixNanos):
 		return true
+	case d.FirstContentWaitNanos != 0 && d.FirstContentWaitNanos < d.FirstContentUnixNanos-d.EnteredUnixNanos:
+		// The wait is counted from the handler's entry, which is before the entered stamp, so it is never the shorter of the two.
+		return true
 	}
 	return false
 }

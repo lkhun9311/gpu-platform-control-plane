@@ -102,7 +102,8 @@ func BuildSeries(procs []Process, cfg ReplayConfig) ([]*Series, error) {
 			if d.StreamOutcome == outcomeNone {
 				continue
 			}
-			if _, known := gatewayOutcomeClass[d.StreamOutcome]; !known || d.Model == "" || d.EnteredUnixNanos <= 0 || d.EndedUnixNanos < d.EnteredUnixNanos {
+			// A line the ledger believes in nothing is not replayed either, or the two would answer from different records.
+			if class, known := gatewayOutcomeClass[d.StreamOutcome]; !known || d.Model == "" || d.EnteredUnixNanos <= 0 || contradictsItself(d, class) {
 				return nil, fmt.Errorf("replay: the done line of request %s of %s cannot be placed in a series", d.RequestID, p.Pod)
 			}
 			g := group{d.Tenant, d.Model}
@@ -114,8 +115,9 @@ func BuildSeries(procs []Process, cfg ReplayConfig) ([]*Series, error) {
 			if d.FirstContentUnixNanos == 0 {
 				continue
 			}
-			if d.FirstContentWaitNanos <= 0 {
-				return nil, fmt.Errorf("replay: request %s of %s had content and no first content wait", d.RequestID, p.Pod)
+			if d.FirstContentWaitNanos <= 0 || d.FirstContentAtEnd {
+				// Content that left only as the handler returned was observed by the histogram later than the record timed it.
+				return nil, fmt.Errorf("replay: request %s of %s had content and no first content wait the histogram observed", d.RequestID, p.Pod)
 			}
 			incs = append(incs, increment{d.FirstContentUnixNanos, seriesCount + "\x00" + id})
 			if time.Duration(d.FirstContentWaitNanos) <= firstContentBar {

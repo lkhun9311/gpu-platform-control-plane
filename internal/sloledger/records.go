@@ -110,6 +110,25 @@ var clientOutcomes = map[string]bool{
 	clientTimeout: true, clientTransport: true, clientCancelled: true, clientUnsent: true,
 }
 
+// statusFits reports whether the client writes the outcome under the status.
+// A row whose two fields contradict each other is refused, because either could be the damaged one.
+func statusFits(outcome string, status int) bool {
+	switch outcome {
+	case clientCompleted, clientStreamCut:
+		return status == 200
+	case clientLimited:
+		return status == 429
+	case client5xx:
+		return status >= 500
+	case clientHTTPOther:
+		return status != 0 && status != 200 && status != 429 && status < 500
+	case clientTransport, clientUnsent:
+		return status == 0
+	}
+	// A timeout or a cancellation comes before the headers or after a 200.
+	return status == 0 || status == 200
+}
+
 // readLines returns the whole lines of r.
 //
 // A last line without its newline is dropped and reported, because a process killed in a write leaves exactly that.
@@ -199,6 +218,9 @@ func ReadClient(name string, rows, meta io.Reader) (*ClientRecords, error) {
 		}
 		if !clientOutcomes[row.Outcome] {
 			return nil, fmt.Errorf("%s: line %d has the outcome %q, which the client does not write", name, i+1, row.Outcome)
+		}
+		if !statusFits(row.Outcome, row.Status) {
+			return nil, fmt.Errorf("%s: line %d has the outcome %q under the status %d, which the client does not write", name, i+1, row.Outcome, row.Status)
 		}
 		c.Rows = append(c.Rows, row)
 	}

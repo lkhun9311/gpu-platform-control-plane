@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 )
 
 // The three answers an objective can have over a record set.
@@ -167,8 +168,9 @@ func ReadBudget(data []byte) (Budget, error) {
 	if err := dec.Decode(&b); err != nil {
 		return Budget{}, fmt.Errorf("budget state: %w", err)
 	}
-	if dec.More() {
-		return Budget{}, errors.New("budget state: more than one object")
+	// More reports nothing after a stray closing bracket, so the next token itself must be the end of the input.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return Budget{}, errors.New("budget state: something follows the object")
 	}
 	if b.Schema != BudgetSchema {
 		return Budget{}, fmt.Errorf("budget state: schema %q, want %q", b.Schema, BudgetSchema)
