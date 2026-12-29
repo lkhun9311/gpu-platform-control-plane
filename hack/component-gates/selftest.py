@@ -115,9 +115,25 @@ class Rules(unittest.TestCase):
         self.edit("services/control-api/build.gradle", "{ include '*.go' }", "{\n        include '*.go'\n    }")
         self.expect("inputs:", "over several lines")
 
+    def test_a_file_tree_filter_in_double_quotes(self):
+        self.edit("services/control-api/build.gradle", "inputs.files(fileTree('../../internal/controller/testdata'))",
+                  "inputs.files(fileTree(\"../../internal/controller/testdata\") { include \"inference-*.golden.json\" })")
+        self.expect("inputs:", "triton-pod-template.golden.json")
+
+    def test_a_gradle_input_taken_out_by_a_comment(self):
+        line = "inputs.file('../../hack/eks-gitops-session.sh')"
+        for commented in ("// " + line, "/* " + line + " */"):
+            with self.subTest(commented):
+                self.changed = {}
+                self.edit("services/billing/build.gradle", line, commented)
+                self.expect("inputs:", "eks-gitops-session.sh")
+
     def test_a_listed_test_names_one_more_file(self):
-        self.edit("web/console/src/report-words.test.ts", '"investigate.go"]', '"investigate.go", "../gateway/kvguard.go"]')
-        self.expect("paths:", "report-words.test.ts", "kvguard.go")
+        for quote in "\"'`":
+            with self.subTest(quote):
+                self.changed = {}
+                self.edit("web/console/src/report-words.test.ts", '"investigate.go"]', f'"investigate.go", {quote}../gateway/kvguard.go{quote}]')
+                self.expect("paths:", "report-words.test.ts", "kvguard.go")
 
     def test_a_listed_test_names_a_file_of_another_directory(self):
         self.edit("web/console/src/report-words.test.ts", '"investigate.go"]', '"investigate.go", "kvguard.go"]')

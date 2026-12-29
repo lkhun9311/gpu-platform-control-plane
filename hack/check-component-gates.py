@@ -282,7 +282,10 @@ def gradle_inputs(tree, directory):
     findings about lines this cannot read.
     """
     files, trees, sources, found = set(), [], set(), []
-    for line in tree.text(f"{directory}/build.gradle").splitlines():
+    # A line taken out by a comment declares nothing, and a string may be in either kind of quotes.
+    script = re.sub(r"/\*.*?\*/", "", tree.text(f"{directory}/build.gradle"), flags=re.S)
+    script = re.sub(r"(?<!:)//.*", "", script).replace('"', "'")
+    for line in script.splitlines():
         if not re.search(r"inputs\.files?|srcDir|fileTree", line):
             continue
         if line.count("{") != line.count("}") and "fileTree" in line:
@@ -320,7 +323,9 @@ def unlisted_names(tree, directory, test, reads):
     """
     found = []
     text = tree.text(test)
-    for name in sorted(set(re.findall(r'"([^"\n]+)"', text)) - NOT_READ.get(test, set())):
+    # Whatever stands between two quotes of one kind is looked at, so an apostrophe before a string hides nothing.
+    names = {m.group(2) for m in re.finditer(r"""(?=(["'`])([^"'`\n]+)\1)""", text)}
+    for name in sorted(names - NOT_READ.get(test, set())):
         named = []
         if name.startswith("../"):
             path = resolve(directory, name)
