@@ -384,7 +384,7 @@ watch_rotation() {
 
 # one_cell leaves what evidence there is; score.py decides whether it is enough.
 one_cell() {
-  local rep=$1 name=$2 rate=$3 flood=$4 fault=$5 node=$6 d=$OUT/$1-$2 w=/work/$1-$2 prefix pod begin at restored end before after_kill length rotate_pid id prom_ip
+  local rep=$1 name=$2 rate=$3 flood=$4 fault=$5 node=$6 d=$OUT/$1-$2 w=/work/$1-$2 prefix pod begin at restored end before after_kill length rotate_pid id prom_ip store_started
   mkdir "$d" || return 1
   prefix=r$rep-$name
   length=$((BEFORE_S + FAULT_S + AFTER_S))
@@ -422,6 +422,8 @@ one_cell() {
   fi
   sleep "$DRAIN_S"
   end=$(clock)
+  # The last start of the store: score.py must know that it did not start again while it caught up.
+  store_started=$(k -n "$LOGS" get pod log-store-0 -o json | jq -e '[.status.containerStatuses[].state.running.startedAt | fromdate] | max') || return 1
   kill "$rotate_pid" 2>/dev/null
   in_client touch "$w/stop-ledger" "$w/stop-watch" || return 1
   wait_for "the records to close" 60 in_client sh -c "tail -qn1 $w/ledger.jsonl $w/watch.jsonl | grep -c closed | grep -qx 2" || return 1
@@ -450,8 +452,8 @@ print(json.dumps({name: json.load(urllib.request.urlopen(url, timeout=20))}))' "
   done
   jq -s add "$d/samples.parts" >"$d/samples.json" && rm "$d/samples.parts" || return 1
   jq -n --arg cell "$name" --argjson rep "$rep" --arg prefix "$prefix" --arg pod "$pod" --argjson begin "$begin" --argjson fault "$at" --argjson restored "$restored" --argjson end "$end" \
-    --argjson rotated "$(sed -nE 's/^0\.log\.([0-9]{8}-[0-9]{6})(\.gz)?$/\1/p' "$d/files.txt" | sort -u | jq -R . | jq -sc .)" --argjson restarts "$((${after_kill:-$before} - before))" \
-    '{cell: $cell, rep: $rep, prefix: $prefix, pod: $pod, begin: $begin, fault: $fault, restored: $restored, end: $end, rotated: $rotated, collector_restarts: $restarts}' >"$d/meta.json"
+    --argjson rotated "$(sed -nE 's/^0\.log\.([0-9]{8}-[0-9]{6})(\.gz)?$/\1/p' "$d/files.txt" | sort -u | jq -R . | jq -sc .)" --argjson restarts "$((${after_kill:-$before} - before))" --argjson store_started "$store_started" \
+    '{cell: $cell, rep: $rep, prefix: $prefix, pod: $pod, begin: $begin, fault: $fault, restored: $restored, end: $end, rotated: $rotated, collector_restarts: $restarts, store_started: $store_started}' >"$d/meta.json"
 }
 
 BEFORE=$(store_size)

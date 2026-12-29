@@ -35,6 +35,8 @@ SCRAPE_GAP_S, FOUND_S = 31, 60
 EVAL_GAP_S = 46
 # The age at which the alert about the check itself begins to count.
 CHECKED_S = 60
+# The check leaves out the lines of its last half minute, so it can judge a recovery only this long after it; settle in internal/incident/lines.go.
+SETTLE_S = 30
 # How long every cell is under load.
 LOAD_S = BEFORE_S + FAULT_S + AFTER_S
 
@@ -182,6 +184,9 @@ def catch_up(meta, lines, watch):
     for r in lines:
         times.setdefault((r["log_writer"], r["line_no"]), seconds(r["_time"]))
     asked = [w for w in watch if w["t"] >= meta["restored"]]
+    # A store that starts again can drop a line it held while another arrives, and the counts would not show it.
+    if any("held" in w and w["t"] < meta["store_started"] for w in asked):
+        raise NoResult("the store started again after it had answered")
     last, caught = meta["restored"], None
     for w in asked:
         if w["t"] - last > WATCH_GAP_S:
@@ -232,8 +237,10 @@ def told(d, meta, cell):
     failed = [v for s in series["failed"] for v in s["values"]]
     if any(float(v) > 0 for _, v in failed) or not any(t >= meta["end"] for t, _ in failed):
         raise NoResult("an evaluation of the log alerts failed or was not recorded")
+    # The number that is judged, and the time of the check it is from, which one scrape shows together.
     # While the store does not answer, the check goes on showing the numbers it had.
-    checked = max((float(v[1]) for s in series["checked"] for v in s["values"]), default=0)
+    read, missing = max((v for s in mine["missing"] for v in s["values"]), key=lambda v: v[0])
+    checked = max((float(v[1]) for s in series["checked"] for v in s["values"] if v[0] == read), default=0)
     if checked < meta["end"] - CHECKED_S:
         raise NoResult("the log check had no answer near the end, so its numbers are old")
     alerts = sorted({s["metric"]["alertname"] for s in series["alerts"]
@@ -244,7 +251,7 @@ def told(d, meta, cell):
     left = r["report"]["leftOut"] or []
     if any("could not be read" in x for x in left):
         raise NoResult("the report could not read the store")
-    return alerts, int(float(mine["missing"][-1]["values"][-1][1])), [x for x in left if f'gateway Pod "{pod}"' in x], checked
+    return alerts, int(float(missing)), [x for x in left if f'gateway Pod "{pod}"' in x], checked
 
 
 def judge(cell, tenants, alerts, missing, named, unsettled, length_s):
@@ -302,7 +309,7 @@ def score(d, name):
         tenants[t] = {"sent": len(want), "stored": len(want) - lost, "lost": lost, "twice": records[t] - len(distinct[t])}
     alerts, missing, named, checked = told(d, meta, cell)
     catch = None if cell["fault"] in (None, "node") else catch_up(meta, lines, watch)
-    if catch is not None and checked < meta["restored"] + catch:
+    if catch is not None and checked < meta["restored"] + catch + SETTLE_S:
         raise NoResult("the log check had no answer after the store caught up, so its numbers are old")
     refuted = judge(cell, tenants, alerts, missing, named, len(unsettled), meta["end"] - meta["begin"])
     return {"tenants": tenants, "unsettled_requests": len(unsettled), "catch_up_s": catch, "alerts": alerts,

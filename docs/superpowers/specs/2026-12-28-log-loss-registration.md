@@ -180,13 +180,19 @@ A pause over two rotations still loses a file.
 No prediction, bound or rule of refutation is changed.
 The whole study of 24 cells has to be run again for a verdict on the changed system.
 
-A review after that, on 2026-12-29 and before the second registered run, changed three more things.
+Two reviews after that, on 2026-12-29 and before the second registered run, changed nine more things.
 
 | First written | What it could hide | Now |
 |---|---|---|
 | Prometheus was asked whether it had read the gateway, and not whether it had evaluated the alerts | Alerts that nobody evaluated are as quiet as alerts with no reason to fire | The rules are evaluated for the whole cell with no more than 46 s between two evaluations that are seen, and none of them fails; anything else is no result |
 | A cell without a fault whose first request lost a line had no earlier request to ask the report about | The runner stopped there, so the loss gave no result where it refutes the prediction | The report is asked about that first request |
 | The report counted lines in steps that did not begin and end with the time it was asked about | A line that was lost just before that time counted as a loss within it | The steps are cut at both ends of that time |
+| The number of failed evaluations was read at the end of the cell | An evaluation could fail and be counted after that reading | It is read 20 s after the end, and a sample from the end or later is needed |
+| Nothing said how old the log check's last answer was | Numbers from before the end could be judged as the last ones | The check had an answer in the last 60 s |
+| The store could hold more old lines than in the end | It had lost some of them, and the catch-up time says nothing then | That is no result |
+| The number of missing lines and the time of the last check were read apart | A new time could stand beside an old number | Both are of one scrape |
+| The check had only to be later than the catch-up | It leaves out the last 30 s, so it could have missed the recovered lines | It is at least 30 s later |
+| Equal counts of old lines were the catch-up even if the store had started again | One line could be gone and another still on its way | A store that starts again after its first answer is no result |
 
-The last one is a change to the product.
+The third one is a change to the product.
 It was checked against the shipped store with one line that was lost 3 s before the time: the report named it with the steps cut elsewhere and names nothing now.

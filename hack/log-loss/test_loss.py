@@ -41,7 +41,7 @@ class Cell:
     def __init__(self, name):
         self.name, c = name, CELLS[name]
         self.cell = c
-        self.meta = {"cell": name, "prefix": "p", "pod": POD, "begin": T0, "fault": FAULT, "restored": RESTORED, "end": END, "rotated": [stamp(FAULT + 20), stamp(FAULT + 90)] if "rotations" in c else [], "collector_restarts": int(c["fault"] == "collector-kill")}
+        self.meta = {"cell": name, "prefix": "p", "pod": POD, "begin": T0, "fault": FAULT, "restored": RESTORED, "end": END, "rotated": [stamp(FAULT + 20), stamp(FAULT + 90)] if "rotations" in c else [], "collector_restarts": int(c["fault"] == "collector-kill"), "store_started": RESTORED + 1 if c["fault"] == "store" else T0 - 600}
         self.load, self.ledger, self.stored, n = {}, {}, [], 0
         stop = FAULT if c["fault"] == "node" else T0 + 270
         for t in TENANTS:
@@ -99,7 +99,7 @@ class Cell:
                    for k, to in (("written", gone), ("newest", END), ("missing", END))}
         ran = [[t, str(t - 2)] for t in range(int(T0) - 5, int(END) + 1, 15) if not self.unscraped("evaluated", t)]
         scraped |= {"evaluated": [{"metric": {}, "values": ran}], "failed": [{"metric": {}, "values": [[self.last, self.failures]]}],
-                    "checked": [{"metric": {}, "values": [[END, str(self.checked)]]}]}
+                    "checked": [{"metric": {}, "values": [[t, str(min(t - 5, self.checked))] for t, _ in scraped["missing"][0]["values"]]}]}
         prom = {"alerts": {"status": "success", "data": {"result": alerts}}, **{k: {"status": "success", "data": {"result": r}} for k, r in scraped.items()}}
         files = {
             "meta.json": self.meta, "samples.json": prom, "report.json": {"id": "x", "exit": 0, "stderr": "", "report": {"leftOut": self.gaps}},
@@ -162,9 +162,30 @@ class Holds(unittest.TestCase):
         got = c.score()["catch_up_s"]
         self.assertTrue(14 <= got <= 16, got)
         # The check's numbers count only when it had an answer after that.
-        c.checked = RESTORED + got - 1
+        c.checked = RESTORED + got + s.SETTLE_S - 1
         with unittest.mock.patch.object(s, "CHECKED_S", END - RESTORED), self.assertRaisesRegex(s.NoResult, "after the store caught up"):
             c.score()
+
+    def test_the_number_and_the_time_of_its_check_are_of_one_scrape(self):
+        """The last scrape has the time of a new check and no number, so the number before it is as old as its own check."""
+        c = Cell("store")
+
+        def apart(prom):
+            count, at = prom["missing"]["data"]["result"][0]["values"], prom["checked"]["data"]["result"][0]["values"]
+            count.pop()
+            at[-2][1] = str(END - s.CHECKED_S - 1)
+            return prom
+        c.edit["samples.json"] = apart
+        with self.assertRaisesRegex(s.NoResult, "no answer near the end"):
+            c.score()
+
+    def test_a_store_that_started_again_has_not_kept_its_lines_for_certain(self):
+        for name in ("store", "collector", "collector-kill"):
+            with self.subTest(cell=name):
+                c = Cell(name)
+                c.meta["store_started"] = END - 40
+                with self.assertRaisesRegex(s.NoResult, "started again"):
+                    c.score()
 
     def test_a_store_that_lost_what_it_held_has_not_caught_up(self):
         c = Cell("store")
