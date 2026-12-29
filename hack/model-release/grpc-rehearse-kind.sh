@@ -69,6 +69,9 @@ if [ "${TARGET:-throwaway}" != throwaway ]; then
   exit 2
 fi
 TARGET=throwaway
+# STEPS=gate runs the release gate's two releases, hack/model-release/gate-kind-steps.sh, in place of the checks below.
+STEPS=${STEPS:-all}
+case "$STEPS" in all | gate) ;; *) echo "STEPS=$STEPS is not all or gate" >&2; exit 2 ;; esac
 # A suffix of this run, so every cluster-scoped object it creates has a name no other run uses.
 RUN=$(date -u +%Y%m%d%H%M%S)-$RANDOM
 # Every object own_create makes carries this label, so teardown finds one whose create returned no name.
@@ -94,12 +97,13 @@ KUEUE_VERSION=v0.18.3
 OPNS=gpu-platform-control-plane-system
 AUDIENCE=control-api
 # The run's ID in the name makes a clash with another run unlikely; teardown still removes only the nodes ko_create recorded.
-KIND_CLUSTER=grpc-release-$RUN
+KIND_CLUSTER=${REHEARSE_CLUSTER:-grpc-release-$RUN}
 KCTX=kind-$KIND_CLUSTER
 STUB_IMAGE=benchharness:$TAG
 RNS=relrh-serving
 # The run's own suffix is in the name, so two runs started in one second do not write over each other's evidence.
 REC=hack/model-release/grpc-runs/$RUN-tenant
+[ "$STEPS" = all ] || REC=hack/model-release/grpc-runs/$RUN-$STEPS
 OWN_CLUSTER=0
 OWNED=()
 CREATE_TRIED=0
@@ -427,7 +431,7 @@ for tool in docker kind kubectl jq python3 git ss curl openssl; do command -v "$
 # The Makefile's pinned kustomize, installed into bin/ when absent.
 [ -x bin/kustomize ] || make kustomize >>"$WORK/build.log" 2>&1 || die "make kustomize"
 KUSTOMIZE=$PWD/bin/kustomize
-[ -z "$(git status --porcelain -- services/control-api hack/model-release/grpc-rehearse-kind.sh cmd internal api config)" ] \
+[ -z "$(git status --porcelain -- services/control-api hack/model-release/grpc-rehearse-kind.sh hack/model-release/gate-kind-steps.sh cmd internal api config)" ] \
   || die "uncommitted changes under services/control-api, cmd, internal, api, config or this script; the rehearsed code must be a commit"
 # The step with two replicas forwards the next port too, and a port found taken there would waste the whole run.
 listening=$(ss -ltn | awk '{print $4}')
@@ -436,6 +440,7 @@ for port in "$GRPC_PORT" "$((GRPC_PORT + 1))"; do
 done
 {
   echo "target=$TARGET"
+  echo "steps=$STEPS"
   echo "commit=$(git rev-parse HEAD)"
   echo "go_and_config_diff_from_origin_dev=$(git diff --name-only origin/dev -- cmd internal api config | wc -l) files"
   echo "release_namespace=$RNS"
@@ -752,6 +757,10 @@ forward
 READER=t-viewer READ_NS=$RNS READ_NAME=$NAME WRITER=t-admin
 answers || die "the gRPC port does not answer through the port-forward: $(tail -1 "$WORK/probe.jsonl")"
 
+if [ "$STEPS" = gate ]; then
+  # shellcheck source=hack/model-release/gate-kind-steps.sh
+  . hack/model-release/gate-kind-steps.sh
+else
 step "3b. the transport"
 # Each refusal is asked of the port that has just answered the same call, so it is the transport's and not an outage.
 mkdir "$WORK/other" && grpc_tls_ca "$WORK/other" >>"$LOG" 2>&1 || die "a second CA"
@@ -1185,6 +1194,8 @@ refused_token UNAUTHENTICATED expired "$(cat "$WORK/token-short")"
 cli "$READER" "${READ[@]}" > "$WORK/good.jsonl"
 jq -e -s 'length > 0 and all(.[]; has("state"))' "$WORK/good.jsonl" >/dev/null || die "the good token is not accepted beside the expired one"
 record expired_token_refused true
+
+fi
 
 step "18. verdict and cleanup"
 # jq assembles the verdict, so the file is JSON by construction and each value keeps its own type.
