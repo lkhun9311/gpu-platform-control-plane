@@ -854,7 +854,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// The correlation field is the gateway's, so the engine never sees it, whether or not diagnostics are on.
 	if meta.HasCorrelation {
 		if err := stripCorrelation(r); err != nil {
-			s.fail(w, tenant, meta.Model, http.StatusBadRequest)
+			s.fail(w, tenant, unresolvedModelLabel, http.StatusBadRequest)
 			return
 		}
 		// The body a held request keeps is the rewritten one, so that is the length the hold budget is charged.
@@ -867,7 +867,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	tr.observeRecordStage(began)
 	if err != nil {
 		log.FromContext(ctx).Error(err, "cannot write the request record")
-		s.fail(w, tenant, meta.Model, http.StatusServiceUnavailable)
+		// The model has not been resolved yet, so its name is not a label value (unresolvedModelLabel).
+		s.fail(w, tenant, unresolvedModelLabel, http.StatusServiceUnavailable)
 		return
 	}
 
