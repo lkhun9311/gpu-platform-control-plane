@@ -54,6 +54,9 @@ type arriveLine struct {
 	// ArrivedUnixNanos is when the gateway finished reading the body: after every client-side delay, header and
 	// body alike, which is why dispatch lag is measured from here and not from a client stamp.
 	ArrivedUnixNanos int64 `json:"arrivedUnixNanos"`
+	// Stream says whether the body asked for a stream.
+	// It is always written, so a request that was in flight when the process died is known to be in the streaming objectives or out of them.
+	Stream bool `json:"stream"`
 }
 
 // requestTimes collects one request's stamps as the handler passes them; zero means the stage was not reached.
@@ -124,6 +127,15 @@ type doneLine struct {
 	EndpointPicked string `json:"endpointPicked,omitempty"`
 	EndpointServed string `json:"endpointServed,omitempty"`
 	EndpointPickID string `json:"endpointPickId,omitempty"`
+	// StreamOutcome is the outcome the request was counted under in stream_outcomes_total, absent when it asked for no stream.
+	// Status and CutShort cannot stand in for it: a stream that ended cleanly without [DONE] and one that carried an engine's error event are both an uncut 200.
+	StreamOutcome string `json:"streamOutcome,omitempty"`
+	// Model is the label StreamOutcome was counted under, so it is the unresolved sentinel until a deployment was found.
+	Model string `json:"model,omitempty"`
+	// MaxContentGapNanos is the longest wait between two content events that reached the client, absent when there were fewer than two.
+	MaxContentGapNanos int64 `json:"maxContentGapNanos,omitempty"`
+	// LastContentUnixNanos is when the last content event reached the client, so the wait from it to the end can be read too.
+	LastContentUnixNanos int64 `json:"lastContentUnixNanos,omitempty"`
 }
 
 // nanos keeps an unreached stage at zero rather than at the zero Time's large negative Unix value.
@@ -135,8 +147,8 @@ func nanos(t time.Time) int64 {
 }
 
 // arrive writes and syncs the arrive line, returning when it is on disk.
-func (r *RequestRecorder) arrive(rid, tenant string, at time.Time) error {
-	b, err := json.Marshal(arriveLine{Ev: "arrive", RequestID: rid, Tenant: tenant, ArrivedUnixNanos: at.UnixNano()})
+func (r *RequestRecorder) arrive(rid, tenant string, at time.Time, stream bool) error {
+	b, err := json.Marshal(arriveLine{Ev: "arrive", RequestID: rid, Tenant: tenant, ArrivedUnixNanos: at.UnixNano(), Stream: stream})
 	if err != nil {
 		return err
 	}
@@ -178,6 +190,9 @@ type requestTrace struct {
 	diag *diagnosticsRing
 	// correlation is the body's CorrelationField and traceID the request span's trace, both kept only for diagnostics.
 	correlation, traceID string
+	// asked says the body asked for a stream, and outcome is then the trace that counts it; nil when it did not.
+	asked   bool
+	counted *streamTrace
 }
 
 // startTrace begins a trace at handler entry and returns the writer the handler must use from then on.
@@ -225,7 +240,7 @@ func (tr *requestTrace) arrived() error {
 		// Diagnostics alone write nothing at arrival, so there is no record stage to stamp.
 		return nil
 	}
-	if err := tr.rec.arrive(tr.line.RequestID, tr.line.Tenant, tr.t.arrived); err != nil {
+	if err := tr.rec.arrive(tr.line.RequestID, tr.line.Tenant, tr.t.arrived, tr.asked); err != nil {
 		return err
 	}
 	tr.t.recorded = time.Now()
@@ -314,6 +329,15 @@ func (tr *requestTrace) resent(phase, result string) {
 	}
 }
 
+// streamed takes the trace that counts a streaming request, so the done line names the outcome the counter was given.
+//
+// The handler defers this trace's finish before the stream trace's, so the outcome is settled when the done line is written.
+func (tr *requestTrace) streamed(stream bool, so *streamTrace) {
+	if tr != nil {
+		tr.asked, tr.counted = stream, so
+	}
+}
+
 // watch takes the response's content timing, whose first flushed content event is the record's first content.
 //
 // A write is not the stamp: it lands in the server's buffer, and the client receives nothing until the flush (pilot scope review 10, finding 1).
@@ -350,6 +374,12 @@ func (tr *requestTrace) finish() {
 	l.ReleasedUnixNanos = nanos(tr.t.released)
 	l.FirstContentUnixNanos = nanos(tr.t.firstContent)
 	l.EndedUnixNanos = nanos(tr.t.ended)
+	if tr.counted != nil {
+		l.StreamOutcome, l.Model = tr.counted.outcome, tr.counted.model
+	}
+	if tr.stream != nil {
+		l.MaxContentGapNanos, l.LastContentUnixNanos = tr.stream.maxGap.Nanoseconds(), nanos(tr.stream.last)
+	}
 	h := tr.status.Header()
 	l.EndpointPicked, l.EndpointServed, l.EndpointPickID = h.Get(HeaderEndpointPicked), h.Get(HeaderEndpointServed), h.Get(HeaderEndpointPickID)
 	// A failed write cannot be answered to a client that has already been served; the analysis finds the
