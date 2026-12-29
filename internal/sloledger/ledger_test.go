@@ -444,6 +444,12 @@ func TestRecordsThatCannotBeRead(t *testing.T) {
 		t.Fatalf("got %+v, want a record of a gateway older than the stream fields kept as one unknown request", res.Requests)
 	}
 
+	// The same gateway killed with the request in flight: only the arrive line, and it does not say whether a stream was asked for.
+	res = scoreText(t, strings.SplitAfter(old, "\n")[0], "", -1, true, false)
+	if len(res.Requests) != 1 || res.Requests[0].Why != WhyOldRecord {
+		t.Fatalf("got %+v, want an old arrive line without an end kept as one unknown request", res.Requests)
+	}
+
 	// A done line with no outcome at all was written by a gateway that could not say, even when its arrive line is not there to show it.
 	alone := `{"ev":"done","requestId":"a","status":200,"enteredUnixNanos":1,"endedUnixNanos":9}` + "\n"
 	res = scoreText(t, alone, "", -1, true, false)

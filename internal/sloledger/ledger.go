@@ -290,86 +290,95 @@ func joint(v [3]Verdict) Verdict {
 
 type slot struct{ step, seq int }
 
+// add puts one request in the ledger under each objective.
+func (res *Result) add(id string, v [3]Verdict, why string) {
+	q := Request{ID: id, Why: why}
+	copy(q.V[:], v[:])
+	q.V[GoodRequest] = joint(v)
+	res.Requests = append(res.Requests, q)
+	res.Why[why]++
+	for o, verdict := range q.V {
+		switch verdict {
+		case Good:
+			res.Counts[o].Good++
+		case Bad:
+			res.Counts[o].Bad++
+		case Excluded:
+			res.Counts[o].Excluded++
+		default:
+			res.Counts[o].Unknown++
+		}
+	}
+}
+
+var allUnknown = [3]Verdict{Unknown, Unknown, Unknown}
+
+// addClient puts the client's requests in the ledger, each joined with the gateway's handlings under its id.
+//
+// It returns the ids it used, and demote: whether a gateway handling without a client row may still have one that cannot be found.
+func (res *Result) addClient(client *ClientRecords, byID map[string][]handling) (paired map[string]bool, demote bool) {
+	paired = map[string]bool{}
+	rows, conflicts := bySlot(client.Rows)
+	for range conflicts {
+		res.add("", allUnknown, WhyClientConflict)
+	}
+	// The handling of a slot that has no usable row is left without its witness.
+	demote = len(conflicts) > 0
+	// Counted over every row, the conflicting ones too: an id that a contradicted slot also names is no longer one request's.
+	idSlots := map[string]map[slot]bool{}
+	for _, r := range client.Rows {
+		if r.Outcome != clientUnsent && r.RequestID != "" {
+			if idSlots[r.RequestID] == nil {
+				idSlots[r.RequestID] = map[slot]bool{}
+			}
+			idSlots[r.RequestID][slot{r.Step, r.Seq}] = true
+		}
+	}
+	for i := range rows {
+		r := &rows[i]
+		switch {
+		case r.Outcome == clientUnsent:
+			res.Outside["client rows never sent"]++
+		case r.RequestID == "":
+			demote = true
+			v, why := join(r, nil)
+			res.add("", v, why)
+		case len(idSlots[r.RequestID]) > 1:
+			// One id on two requests names neither of them.
+			paired[r.RequestID] = true
+			res.add(r.RequestID, allUnknown, WhyClientConflict)
+		default:
+			paired[r.RequestID] = true
+			v, why := join(r, byID[r.RequestID])
+			res.add(r.RequestID, v, why)
+		}
+		// The client never retries, so more than one attempt is its transport sending the request again.
+		// The gateway may then hold a second handling under another id, which no row can be paired with.
+		demote = demote || r.Attempts > 1
+	}
+	held := len(rows) + len(conflicts)
+	switch {
+	case client.Written >= 0 && held > client.Written:
+		res.Missing = append(res.Missing, "the client file holds more rows than its meta says were written")
+	case client.Written >= 0:
+		for range client.Written - held {
+			res.add("", allUnknown, WhyMissingRow)
+		}
+		demote = demote || client.Written > held
+	case client.Truncated:
+		res.Missing = append(res.Missing, "the client file is truncated and no meta file says how many rows it had")
+	}
+	return paired, demote
+}
+
 // Score joins the records and counts them.
 // Either argument may be nil, and not both.
 func Score(gw *GatewayRecords, client *ClientRecords) *Result {
 	res := &Result{Why: map[string]int{}, Outside: map[string]int{}}
-	add := func(id string, v [3]Verdict, why string) {
-		q := Request{ID: id, Why: why}
-		copy(q.V[:], v[:])
-		q.V[GoodRequest] = joint(v)
-		res.Requests = append(res.Requests, q)
-		res.Why[why]++
-		for o, verdict := range q.V {
-			switch verdict {
-			case Good:
-				res.Counts[o].Good++
-			case Bad:
-				res.Counts[o].Bad++
-			case Excluded:
-				res.Counts[o].Excluded++
-			default:
-				res.Counts[o].Unknown++
-			}
-		}
-	}
-	unknown := [3]Verdict{Unknown, Unknown, Unknown}
-
 	byID, order := handlingsByID(gw, res)
-	paired := map[string]bool{}
-	// demote says that a gateway handling without a client row may still have one that cannot be found.
-	demote := false
+	paired, demote := map[string]bool{}, false
 	if client != nil {
-		rows, conflicts := bySlot(client.Rows)
-		for range conflicts {
-			add("", unknown, WhyClientConflict)
-		}
-		// The handling of a slot that has no usable row is left without its witness.
-		demote = len(conflicts) > 0
-		// Counted over every row, the conflicting ones too: an id that a contradicted slot also names is no longer one request's.
-		idSlots := map[string]map[slot]bool{}
-		for _, r := range client.Rows {
-			if r.Outcome != clientUnsent && r.RequestID != "" {
-				if idSlots[r.RequestID] == nil {
-					idSlots[r.RequestID] = map[slot]bool{}
-				}
-				idSlots[r.RequestID][slot{r.Step, r.Seq}] = true
-			}
-		}
-		for i := range rows {
-			r := &rows[i]
-			switch {
-			case r.Outcome == clientUnsent:
-				res.Outside["client rows never sent"]++
-			case r.RequestID == "":
-				demote = true
-				v, why := join(r, nil)
-				add("", v, why)
-			case len(idSlots[r.RequestID]) > 1:
-				// One id on two requests names neither of them.
-				paired[r.RequestID] = true
-				add(r.RequestID, unknown, WhyClientConflict)
-			default:
-				paired[r.RequestID] = true
-				v, why := join(r, byID[r.RequestID])
-				add(r.RequestID, v, why)
-			}
-			// The client never retries, so more than one attempt is its transport sending the request again.
-			// The gateway may then hold a second handling under another id, which no row can be paired with.
-			demote = demote || r.Attempts > 1
-		}
-		held := len(rows) + len(conflicts)
-		switch {
-		case client.Written >= 0 && held > client.Written:
-			res.Missing = append(res.Missing, "the client file holds more rows than its meta says were written")
-		case client.Written >= 0:
-			for range client.Written - held {
-				add("", unknown, WhyMissingRow)
-			}
-			demote = demote || client.Written > held
-		case client.Truncated:
-			res.Missing = append(res.Missing, "the client file is truncated and no meta file says how many rows it had")
-		}
+		paired, demote = res.addClient(client, byID)
 	}
 	gatewayOnly := 0
 	for _, id := range order {
@@ -380,14 +389,14 @@ func Score(gw *GatewayRecords, client *ClientRecords) *Result {
 			gatewayOnly++
 			switch {
 			case demote:
-				add(id, unknown, WhyUnpaired)
+				res.add(id, allUnknown, WhyUnpaired)
 			case h.old:
-				add(id, unknown, WhyOldRecord)
+				res.add(id, allUnknown, WhyOldRecord)
 			case h.done == nil:
-				add(id, unknown, WhyInFlight)
+				res.add(id, allUnknown, WhyInFlight)
 			default:
 				v, why := gatewayVerdicts(h.done)
-				add(id, v, why)
+				res.add(id, v, why)
 			}
 		}
 	}

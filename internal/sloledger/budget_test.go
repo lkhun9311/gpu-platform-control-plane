@@ -138,3 +138,26 @@ func TestAReaderRefusesCountsThatWouldOverflow(t *testing.T) {
 		t.Fatal("a budget of 2^55 losses that says ok was read without an error")
 	}
 }
+
+// One objective edited to ok while another is still spent leaves the state as it was, so only the objective's own check can see it.
+func TestAReaderRecomputesEachObjectiveAndNotOnlyTheState(t *testing.T) {
+	s := &set{}
+	for range 200 {
+		s.add(stories[0])
+	}
+	for range 3 {
+		s.add(stories[1])
+	}
+	// Twenty stalls put the gap over its budget too.
+	for range 20 {
+		s.add(stories[8])
+	}
+	good := string(mustJSON(t, s.score(t, -1).Budget()))
+	edited := strings.Replace(good, `"result":"MISSED","state":"spent"`, `"result":"MET","state":"ok"`, 1)
+	if strings.Count(good, `"result":"MISSED","state":"spent"`) < 2 || edited == good {
+		t.Fatalf("the fixture does not have two spent objectives:\n%s", good)
+	}
+	if _, err := ReadBudget([]byte(edited)); err == nil {
+		t.Fatal("no error")
+	}
+}

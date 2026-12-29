@@ -70,6 +70,50 @@ type increment struct {
 	key string
 }
 
+// group is the tenant and model whose series the gateway creates together.
+type group struct{ tenant, model string }
+
+// increments reads from one process's records when each of its counters went up, when each group's first stream entered, and its last stamp.
+func increments(p Process) (incs []increment, begins map[group]int64, last int64, err error) {
+	begins = map[group]int64{}
+	for i := range p.Records.Arrives {
+		last = max(last, p.Records.Arrives[i].ArrivedUnixNanos)
+		if p.Records.Arrives[i].Stream == nil {
+			return nil, nil, 0, fmt.Errorf("replay: request %s of %s has no stream field, so its gateway is older than the outcome in the record", p.Records.Arrives[i].RequestID, p.Pod)
+		}
+	}
+	for i := range p.Records.Dones {
+		d := &p.Records.Dones[i]
+		last = max(last, d.EndedUnixNanos)
+		if d.StreamOutcome == outcomeNone {
+			continue
+		}
+		// A line the ledger believes in nothing is not replayed either, or the two would answer from different records.
+		if class, known := gatewayOutcomeClass[d.StreamOutcome]; !known || d.Model == "" || d.EnteredUnixNanos <= 0 || contradictsItself(d, class) {
+			return nil, nil, 0, fmt.Errorf("replay: the done line of request %s of %s cannot be placed in a series", d.RequestID, p.Pod)
+		}
+		g := group{d.Tenant, d.Model}
+		if at, seen := begins[g]; !seen || d.EnteredUnixNanos < at {
+			begins[g] = d.EnteredUnixNanos
+		}
+		id := p.Pod + "\x00" + d.Tenant + "\x00" + d.Model + "\x00"
+		incs = append(incs, increment{d.EndedUnixNanos, seriesOutcomes + "\x00" + id + d.StreamOutcome})
+		if d.FirstContentUnixNanos == 0 {
+			continue
+		}
+		if d.FirstContentWaitNanos <= 0 || d.FirstContentAtEnd {
+			// Content that left only as the handler returned was observed by the histogram later than the record timed it.
+			return nil, nil, 0, fmt.Errorf("replay: request %s of %s had content and no first content wait the histogram observed", d.RequestID, p.Pod)
+		}
+		incs = append(incs, increment{d.FirstContentUnixNanos, seriesCount + "\x00" + id})
+		if time.Duration(d.FirstContentWaitNanos) <= firstContentBar {
+			incs = append(incs, increment{d.FirstContentUnixNanos, seriesBucket + "\x00" + id})
+		}
+	}
+	sort.Slice(incs, func(i, j int) bool { return incs[i].at < incs[j].at })
+	return incs, begins, last, nil
+}
+
 // BuildSeries turns done lines into the counters the gateway exported while it wrote them.
 //
 // A stream outcome is counted when the handler returns, and a first content when it is flushed, so those are the stamps used.
@@ -86,45 +130,10 @@ func BuildSeries(procs []Process, cfg ReplayConfig) ([]*Series, error) {
 	// A restarted Pod's earlier process comes first, so its samples are appended in the order of time.
 	sort.SliceStable(ordered, func(i, j int) bool { return firstStamp(ordered[i].Records) < firstStamp(ordered[j].Records) })
 	for _, p := range ordered {
-		type group struct{ tenant, model string }
-		begins := map[group]int64{}
-		var incs []increment
-		last := int64(0)
-		for i := range p.Records.Arrives {
-			last = max(last, p.Records.Arrives[i].ArrivedUnixNanos)
-			if p.Records.Arrives[i].Stream == nil {
-				return nil, fmt.Errorf("replay: request %s of %s has no stream field, so its gateway is older than the outcome in the record", p.Records.Arrives[i].RequestID, p.Pod)
-			}
+		incs, begins, last, err := increments(p)
+		if err != nil {
+			return nil, err
 		}
-		for i := range p.Records.Dones {
-			d := &p.Records.Dones[i]
-			last = max(last, d.EndedUnixNanos)
-			if d.StreamOutcome == outcomeNone {
-				continue
-			}
-			// A line the ledger believes in nothing is not replayed either, or the two would answer from different records.
-			if class, known := gatewayOutcomeClass[d.StreamOutcome]; !known || d.Model == "" || d.EnteredUnixNanos <= 0 || contradictsItself(d, class) {
-				return nil, fmt.Errorf("replay: the done line of request %s of %s cannot be placed in a series", d.RequestID, p.Pod)
-			}
-			g := group{d.Tenant, d.Model}
-			if at, seen := begins[g]; !seen || d.EnteredUnixNanos < at {
-				begins[g] = d.EnteredUnixNanos
-			}
-			id := p.Pod + "\x00" + d.Tenant + "\x00" + d.Model + "\x00"
-			incs = append(incs, increment{d.EndedUnixNanos, seriesOutcomes + "\x00" + id + d.StreamOutcome})
-			if d.FirstContentUnixNanos == 0 {
-				continue
-			}
-			if d.FirstContentWaitNanos <= 0 || d.FirstContentAtEnd {
-				// Content that left only as the handler returned was observed by the histogram later than the record timed it.
-				return nil, fmt.Errorf("replay: request %s of %s had content and no first content wait the histogram observed", d.RequestID, p.Pod)
-			}
-			incs = append(incs, increment{d.FirstContentUnixNanos, seriesCount + "\x00" + id})
-			if time.Duration(d.FirstContentWaitNanos) <= firstContentBar {
-				incs = append(incs, increment{d.FirstContentUnixNanos, seriesBucket + "\x00" + id})
-			}
-		}
-		sort.Slice(incs, func(i, j int) bool { return incs[i].at < incs[j].at })
 		end := ceilTo(last, step)
 		for g, began := range begins {
 			id := p.Pod + "\x00" + g.tenant + "\x00" + g.model + "\x00"
