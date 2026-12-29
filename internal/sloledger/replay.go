@@ -142,7 +142,7 @@ type planned struct {
 
 // plan lists the series a process exported, which are exactly those the gateway created.
 func plan(pod string, begins map[group]int64, created map[string]int64) []planned {
-	var out []planned
+	out := make([]planned, 0, len(begins)*(2+len(gatewayOutcomeClass))+len(created))
 	for g, began := range begins {
 		id := pod + "\x00" + g.tenant + "\x00" + g.model + "\x00"
 		out = append(out,
