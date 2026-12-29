@@ -100,6 +100,7 @@ var _ = Describe("the served revision of a deployment", func() {
 	// Mutation: leave the weight out of the refusal.
 	DescribeTable("says when the weights keep every request from the deployment", func(weight string, others int, refused bool) {
 		if weight != "" {
+			infd.Labels = map[string]string{releasesteps.OwnerLabel: releasesteps.OwnerValue}
 			infd.Annotations = map[string]string{releasesteps.WeightAnnotation: strings.Replace(weight, "DIGEST", releasesteps.ArtifactDigest(&infd.Spec), 1)}
 		}
 		objs := both()

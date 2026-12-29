@@ -19,6 +19,7 @@ package releasesteps
 import (
 	"encoding/json"
 	"math/rand/v2"
+	"strings"
 	"testing"
 	"time"
 )
@@ -124,10 +125,22 @@ func oracle(s State, in Inputs) Action {
 		return ActionFreeze
 	case s.Phase == PhaseSettling:
 		return ActionWait
-	case mayGoOn:
+	case mayGoOn && allAnswered(in):
 		return next
 	}
 	return ActionWait
+}
+
+// allAnswered says whether the inputs name gateway processes and each of them gave its counts.
+func allAnswered(in Inputs) bool {
+	n := 0
+	for _, id := range in.Gateways {
+		if strings.HasSuffix(id, "@unread") {
+			return false
+		}
+		n++
+	}
+	return n > 0
 }
 
 // unwitnessed says whether the inputs name a gateway process the record does not.
@@ -342,6 +355,9 @@ func TestModelCheckAgainstTheOracle(t *testing.T) {
 			// The gateways are replaced now and then, so a new process shows up in the middle of a step.
 			if r.IntN(3) > 0 {
 				in.Gateways = []string{"gw-a@1", "gw-b@" + string(rune('1'+len(s.Verdicts)%3+r.IntN(2)))}
+				if r.IntN(10) == 0 {
+					in.Gateways[1] = "gw-b@unread"
+				}
 			}
 
 			before := asJSON(t, s)

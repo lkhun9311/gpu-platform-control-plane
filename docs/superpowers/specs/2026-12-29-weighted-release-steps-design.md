@@ -78,6 +78,7 @@ It starts only beside an old revision that is proven too and carries no weight o
 A rollback needs a proof for the old revision whose answering replicas are at least those that answered when the release began.
 It also needs the model to have no third backend, because the rest of the traffic would go there unproven.
 A step that passed is held while there is one, so a release neither goes on nor completes beside a deployment nobody judged.
+A held step goes on only in a look that read every gateway replica, because the requests of the hold are judged by the look for a failure alone.
 
 **The record** is one JSON annotation on the candidate, `platform.lkhun9311.github.io/release-steps`: plan, both identities, step, phase, epoch number, phase start, verdicts with their counts.
 The weight and the record change in one update guarded by the resourceVersion that was read.
@@ -89,6 +90,7 @@ The driver reads it from a file that holds one of the three words, and a file th
 **Who may write the weight and the record.**
 Both annotations are held by the admission policy `release-owned-fields` (`config/policy`), next to the fields that say what a deployment serves.
 On an object that carries `platform.lkhun9311.github.io/release-owner=control-api`, only the release identity adds, changes or removes either of them.
+The gateway reads a weight only from such an object, and one on any other object counts as zero.
 No object is created with them, or given the label while it carries them, by anybody: a weight that was there before the hand-over says nothing of who wrote it.
 A release starts only when the candidate and the old revision both carry the label, so every weight the gateway applies in a release was written under the rule.
 The gateway reads an epoch only in the form the driver writes, `<release id>-<candidate>.<number>`, and a weight with any other epoch is 0. A pick made under such a weight is counted nowhere.

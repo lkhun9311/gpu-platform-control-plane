@@ -50,6 +50,7 @@ func weightedPair(annotation string) (stable, candidate *platformv1.InferenceDep
 		d := &platformv1.InferenceDeployment{
 			Spec: platformv1.InferenceDeploymentSpec{Model: platformv1.InferenceModel{Name: "model-m"}, Image: image, Port: 8080},
 		}
+		d.Labels = map[string]string{releasesteps.OwnerLabel: releasesteps.OwnerValue}
 		d.Namespace, d.Name, d.UID, d.CreationTimestamp = "vision", name, types.UID(uid), metav1.NewTime(time.Unix(created, 0))
 		return d
 	}
@@ -105,6 +106,15 @@ func TestTrafficOfGivesNothingToAWeightItCannotTrust(t *testing.T) {
 	c.Spec.Image = "engine:3"
 	if got := trafficOf(c); !got.Declared() || got.Weight() != 0 || got.Epoch() != "r1.2" {
 		t.Errorf("a weight given to another spec = %+v", got)
+	}
+	// Only a release may give a weight, and the label is what holds the annotation for it.
+	//
+	// Mutation that turns this red: read the weight without asking for the label.
+	_, own := weightedPair("")
+	own.Labels = nil
+	own.Annotations = map[string]string{releasesteps.WeightAnnotation: shareOf(own, 100, "r1.2")}
+	if got := trafficOf(own); !got.Declared() || got.Weight() != 0 {
+		t.Errorf("a weight nobody but the owner of the deployment gave = %+v", got)
 	}
 	// A value nothing here wrote is no weight either.
 	for _, v := range []trafficShare{"another", "200/e", "-1/e", "x"} {

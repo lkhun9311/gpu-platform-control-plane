@@ -83,6 +83,7 @@ func (t trafficShare) Epoch() string {
 //
 // A value that cannot be read is a weight of zero, so a mistake takes traffic away from a candidate and never gives it any.
 // So is a value given to another spec: the weight was earned by what the deployment served when it was judged.
+// So is one on a deployment without the release owner's label, because only a release may give a weight.
 func trafficOf(d *platformv1.InferenceDeployment) trafficShare {
 	v, ok := d.Annotations[releasesteps.WeightAnnotation]
 	if !ok {
@@ -92,7 +93,7 @@ func trafficOf(d *platformv1.InferenceDeployment) trafficShare {
 	if !ok {
 		return declaredShare(0, "")
 	}
-	if sh.Digest != releasesteps.ArtifactDigest(&d.Spec) {
+	if sh.Digest != releasesteps.ArtifactDigest(&d.Spec) || d.Labels[releasesteps.OwnerLabel] != releasesteps.OwnerValue {
 		return declaredShare(0, sh.Epoch)
 	}
 	return declaredShare(sh.Weight, sh.Epoch)

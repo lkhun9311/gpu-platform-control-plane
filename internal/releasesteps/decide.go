@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -110,6 +111,8 @@ const (
 	ReasonBudgetUnknown    = "budget-unknown"
 	// ReasonOtherBackend holds a release while the model has a deployment that is neither its candidate nor its old revision.
 	ReasonOtherBackend = "other-backend"
+	// ReasonEvidenceUnread keeps a held release where it is while a gateway replica cannot be read.
+	ReasonEvidenceUnread = "evidence-unread"
 	// ReasonCandidateUnproven holds a passed step whose candidate was not shown to answer with its artifact still.
 	ReasonCandidateUnproven = "candidate-unproven"
 	ReasonObserving         = "observing"
@@ -454,6 +457,9 @@ func (s State) goOn(in Inputs, v Verdict) Decision {
 	// A replica that came up since with another artifact would take the larger share unjudged, so each replica is asked again before the weight goes up.
 	case !last && !in.CandidateProof.holds(s.Candidate, s.CandidateArtifact, 1, in.Now, s.Plan.ProofMaxAge):
 		reason = ReasonCandidateUnproven
+	// The requests of a hold are judged by the look for a failure alone, which finds nothing in counts that nobody could read.
+	case s.Phase == PhaseHeld && !everyProcessRead(in.Gateways):
+		reason = ReasonEvidenceUnread
 	}
 	if reason != "" {
 		if s.Phase == PhaseHeld {
@@ -560,4 +566,9 @@ func Decide(s State, in Inputs) Decision {
 	default:
 		return s.goOn(in, VerdictNone)
 	}
+}
+
+// everyProcessRead reports whether the reading names a gateway process and none of those it lists gave no answer.
+func everyProcessRead(gateways []string) bool {
+	return len(gateways) > 0 && !slices.ContainsFunc(gateways, func(id string) bool { return strings.HasSuffix(id, "@"+UnreadProcess) })
 }

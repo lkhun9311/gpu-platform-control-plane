@@ -198,7 +198,7 @@ func TestDecide(t *testing.T) {
 		{"settling: a failure after 100 rolls back", lastStep, in(judge, BudgetOK, proven(judge), counts("r1.5", 100, 80, 20, 0)), ActionRollBack, VerdictFail, ReasonErrorRate, nil},
 		{"settling: the watch does not complete while the budget is spent", lastStep, in(judge, BudgetSpent, nil, counts("r1.5", 100, 100, 0, 0)), ActionHold, VerdictPass, ReasonBudgetSpent, nil},
 
-		{"held: goes on when the budget is ok, without a second verdict", held, in(late.Add(time.Hour), BudgetOK, nil), ActionAdvance, VerdictNone, "",
+		{"held: goes on when the budget is ok, without a second verdict", held, read(in(late.Add(time.Hour), BudgetOK, nil)), ActionAdvance, VerdictNone, "",
 			func(t *testing.T, n State) {
 				if n.Step != 1 || n.Seq != 3 || n.Phase != PhaseObserving || len(n.Verdicts) != 1 {
 					t.Errorf("next = %+v", n)
@@ -460,7 +460,7 @@ func TestAWeightGoesUpOnlyForACandidateThatStillAnswersWithItsArtifact(t *testin
 		if again := Decide(d.Next, in(p)); again.Action != ActionWait || again.Reason != ReasonCandidateUnproven {
 			t.Errorf("%s, held: %s (%s)", name, again.Action, again.Reason)
 		}
-		if then := Decide(d.Next, in(candProven(judge))); then.Action != ActionAdvance || then.Next.Weight() != 50 {
+		if then := Decide(d.Next, read(in(candProven(judge)))); then.Action != ActionAdvance || then.Next.Weight() != 50 {
 			t.Errorf("%s, then proven: %s", name, then.Action)
 		}
 	}
@@ -517,8 +517,34 @@ func TestAThirdDeploymentHoldsAStepThatPassedUntilItIsGone(t *testing.T) {
 			continue
 		}
 		in.OtherBackends = 0
-		if d = Decide(d.Next, in); d.Action != c.then {
+		if d = Decide(d.Next, read(in)); d.Action != c.then {
 			t.Errorf("%s: after it was gone the step did %s for %q, want %s", name, d.Action, d.Reason, c.then)
+		}
+	}
+}
+
+// read is the inputs with every gateway process read.
+func read(in Inputs) Inputs {
+	in.Gateways = []string{"gw-a@1", "gw-b@1"}
+	return in
+}
+
+// A failure of the requests that were sent during a hold may be in the counts that could not be read.
+//
+// Mutation that turns this red: go on from a hold without asking whether the gateways were read.
+func TestAHoldDoesNotEndOnCountsThatNobodyCouldRead(t *testing.T) {
+	d := Decide(settling(), Inputs{Now: settling().Since.Add(10 * time.Second), Candidate: cand, Budget: BudgetSpent, Evidence: []Evidence{counts("r1.1", 100, 100, 0, 0)}})
+	if d.Action != ActionHold {
+		t.Fatalf("the step did %s for %q, want a hold", d.Action, d.Reason)
+	}
+	now := d.Next.Since.Add(time.Minute)
+	for name, gateways := range map[string][]string{"no answer at all": nil, "one replica unread": {"gw-a@1", ProcessID("gw-b", UnreadProcess)}} {
+		in := Inputs{Now: now, Candidate: cand, Budget: BudgetOK, CandidateProof: candProven(now), Gateways: gateways}
+		if got := Decide(d.Next, in); got.Action != ActionWait || got.Reason != ReasonEvidenceUnread {
+			t.Errorf("%s: the hold did %s for %q", name, got.Action, got.Reason)
+		}
+		if got := Decide(d.Next, read(in)); got.Action != ActionAdvance {
+			t.Errorf("%s, then all read: the hold did %s for %q", name, got.Action, got.Reason)
 		}
 	}
 }
