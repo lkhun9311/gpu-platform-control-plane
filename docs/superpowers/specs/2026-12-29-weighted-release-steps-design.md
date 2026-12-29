@@ -77,6 +77,7 @@ A release starts only with such a proof for the candidate, so a rollout that has
 It starts only beside an old revision that is proven too and carries no weight of an earlier release.
 A rollback needs a proof for the old revision whose answering replicas are at least those that answered when the release began.
 It also needs the model to have no third backend, because the rest of the traffic would go there unproven.
+A step that passed is held while there is one, so a release neither goes on nor completes beside a deployment nobody judged.
 
 **The record** is one JSON annotation on the candidate, `platform.lkhun9311.github.io/release-steps`: plan, both identities, step, phase, epoch number, phase start, verdicts with their counts.
 The weight and the record change in one update guarded by the resourceVersion that was read.

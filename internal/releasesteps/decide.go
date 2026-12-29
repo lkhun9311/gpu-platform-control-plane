@@ -108,6 +108,8 @@ const (
 	ReasonUnproven         = "rollback-target-unproven"
 	ReasonBudgetSpent      = "budget-spent"
 	ReasonBudgetUnknown    = "budget-unknown"
+	// ReasonOtherBackend holds a release while the model has a deployment that is neither its candidate nor its old revision.
+	ReasonOtherBackend = "other-backend"
 	// ReasonCandidateUnproven holds a passed step whose candidate was not shown to answer with its artifact still.
 	ReasonCandidateUnproven = "candidate-unproven"
 	ReasonObserving         = "observing"
@@ -441,6 +443,9 @@ func (s State) rollBackOrFreeze(in Inputs, cause string, v Verdict) Decision {
 func (s State) goOn(in Inputs, v Verdict) Decision {
 	reason, last := "", s.Step == len(s.Plan.Steps)-1
 	switch {
+	// The requests that the candidate does not get may go to a deployment nobody judged, and a completed release would say that the model is served by what passed.
+	case in.OtherBackends != 0:
+		reason = ReasonOtherBackend
 	case in.Budget == BudgetSpent:
 		reason = ReasonBudgetSpent
 	case in.Budget != BudgetOK:

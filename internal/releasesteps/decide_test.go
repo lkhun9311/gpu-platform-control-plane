@@ -499,3 +499,26 @@ func TestAReleaseIDUsedAgainForAnotherObjectNamesOtherEpochs(t *testing.T) {
 		t.Fatalf("the gateway does not read %s", long.Epoch(999999999))
 	}
 }
+
+// Mutation that turns this red: leave the third deployment out of what holds a step that passed.
+func TestAThirdDeploymentHoldsAStepThatPassedUntilItIsGone(t *testing.T) {
+	last := with(settling(), func(s *State) { s.Step, s.Judged, s.Seq = 2, 5, 6 })
+	for name, c := range map[string]struct {
+		from  State
+		epoch string
+		then  Action
+	}{"in the middle": {settling(), "r1.1", ActionAdvance}, "at the end": {last, "r1.5", ActionComplete}} {
+		now := c.from.Since.Add(10 * time.Second)
+		in := Inputs{Now: now, Candidate: cand, Budget: BudgetOK, CandidateProof: candProven(now), OtherBackends: 1,
+			Evidence: []Evidence{counts(c.epoch, 100, 100, 0, 0)}}
+		d := Decide(c.from, in)
+		if d.Action != ActionHold || d.Reason != ReasonOtherBackend || d.Next.Weight() != c.from.Weight() {
+			t.Errorf("%s: with a third deployment the step did %s for %q", name, d.Action, d.Reason)
+			continue
+		}
+		in.OtherBackends = 0
+		if d = Decide(d.Next, in); d.Action != c.then {
+			t.Errorf("%s: after it was gone the step did %s for %q, want %s", name, d.Action, d.Reason, c.then)
+		}
+	}
+}

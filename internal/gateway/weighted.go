@@ -251,18 +251,8 @@ func (r *router) routeByWeight(targets []*BackendRef, model string, fresh func()
 	if declared < 0 {
 		return nil, routingDecision{}, false
 	}
-	serving := make([]*BackendRef, 0, len(targets))
-	for _, t := range targets {
-		// HoldCap enters its backend as the head of the old ordering only, so with one in the set that ordering stays.
-		if t.Admission == AdmissionHoldCap {
-			return nil, routingDecision{}, false
-		}
-		if !t.Traffic.Declared() || t.Traffic.Weight() > 0 {
-			serving = append(serving, t)
-		}
-	}
-	// With nothing else to serve, sending nowhere would turn a rollback into an outage.
-	if len(serving) == 0 {
+	// HoldCap enters its backend as the head of the old ordering only, so with one in the set that ordering stays.
+	if slices.ContainsFunc(targets, func(t *BackendRef) bool { return t.Admission == AdmissionHoldCap }) {
 		return nil, routingDecision{}, false
 	}
 	r.mu.Lock()
@@ -279,6 +269,18 @@ func (r *router) routeByWeight(targets []*BackendRef, model string, fresh func()
 	}
 	set := r.creditEpoch(key, view.epoch, view.weights)
 	epoch := set.current
+	// What serves is read from the weights as they are now.
+	// A backend whose weight went to zero since the candidates were read would otherwise stay in the list as a fallback.
+	serving := make([]*BackendRef, 0, len(targets))
+	for _, t := range targets {
+		if !t.Traffic.Declared() || (t.Traffic.Weight() > 0 && set.weights[routeKey(t)] > 0) {
+			serving = append(serving, t)
+		}
+	}
+	// With nothing else to serve, sending nowhere would turn a rollback into an outage.
+	if len(serving) == 0 {
+		return nil, routingDecision{}, false
+	}
 	// Each weighted backend earns its percent of every request and is picked when a whole request has come together.
 	// After n requests it has been picked for the whole part of n times its weight over 100, which is where the bound of one request comes from.
 	var pick, rest *BackendRef

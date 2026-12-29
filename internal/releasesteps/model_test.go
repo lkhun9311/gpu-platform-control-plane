@@ -91,9 +91,9 @@ func oracle(s State, in Inputs) Action {
 	if over || in.Now.Before(s.Since) {
 		return ActionWait
 	}
-	next, mayGoOn := ActionAdvance, in.Budget == BudgetOK && witnessCandidate(s, in)
+	next, mayGoOn := ActionAdvance, in.Budget == BudgetOK && in.OtherBackends == 0 && witnessCandidate(s, in)
 	if s.Step == len(s.Plan.Steps)-1 {
-		next, mayGoOn = ActionComplete, in.Budget == BudgetOK
+		next, mayGoOn = ActionComplete, in.Budget == BudgetOK && in.OtherBackends == 0
 	}
 	switch {
 	case s.Phase == PhaseFrozen && witnessProof(s, in):

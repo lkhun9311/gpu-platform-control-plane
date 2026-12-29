@@ -762,3 +762,21 @@ func TestAWeightThatCannotBeReadIsCountedInNoEpoch(t *testing.T) {
 		t.Fatalf("counts = %v, want none, because a reader refuses a scrape that holds a count of no epoch", r.steps)
 	}
 }
+
+// Mutation that turns this red: build the list that comes back from the weights the candidates were read with.
+func TestABackendRolledBackSinceTheReadIsNoFallback(t *testing.T) {
+	r := newRouter(DefaultRoutingConfig())
+	targets := refsAt(50, "r1.1")
+	now := stepView{epoch: "r1.2", weights: weightsOf(refsAt(0, "r1.2"))}
+	for range 3 {
+		ordered, dec, ok := r.routeByWeight(targets, "model-m", func() (stepView, bool) { return now, true })
+		if !ok || len(ordered) != 1 || ordered[0].Name != "m" {
+			t.Fatalf("routeByWeight = %v, %v, want the old revision alone", ordered, ok)
+		}
+		dec.done()
+	}
+	// With the candidate alone there is nowhere else to send a request, so the weights are set aside as before.
+	if _, _, ok := r.routeByWeight(targets[1:], "model-m", func() (stepView, bool) { return now, true }); ok {
+		t.Fatal("a rollback with nothing else to serve left the request without the old ordering")
+	}
+}
