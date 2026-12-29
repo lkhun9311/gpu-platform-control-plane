@@ -48,10 +48,12 @@ LONG=600
 begin
 # Counted before anything is built.
 # The run's own output is left out when OUT lies inside the repository, because it is not what the images are built from.
+# A git that cannot answer stops the run, because an empty answer would read as a clean tree.
 case $OUT/ in
-  "$PWD"/*) DIRTY=$(git status --porcelain -- . ":(exclude)${OUT#"$PWD"/}" | wc -l) ;;
-  *) DIRTY=$(git status --porcelain | wc -l) ;;
+  "$PWD"/*) changed=$(git status --porcelain -- . ":(exclude)${OUT#"$PWD"/}") || die "git status" ;;
+  *) changed=$(git status --porcelain) || die "git status" ;;
 esac
+DIRTY=$(grep -c . <<<"$changed" || true)
 log "== images, built from this commit"
 images
 image tlsstub ./cmd/benchharness benchharness '["/benchharness","stub-serve","--addr=:8090","--metrics","--tokens-from-request","--itl-ms=400","--stub-request-log=engine"]'
@@ -211,14 +213,15 @@ check readers "$r" "$(jq -cn --argjson m "${m:-null}" --argjson o "${o:-null}" '
 log "== through the gateway"
 # ask ID TOKENS [MODEL] [CONTENT] sends one streaming request through the gateway and prints what came back, with when it began and ended.
 # The body has the probe's own fields in the probe's order, so with CONTENT probe and two tokens it is the intruder's request byte for byte.
-# done is true only when [DONE] is the last line that was sent, and errorEvents counts error objects anywhere in the answer.
+# done is true only when [DONE] was sent once and is the last line, and errorEvents counts error objects anywhere in the answer.
 ask() {
   # shellcheck disable=SC2016 # it expands in the Pod
   k -n "$EDGE" --request-timeout=0 exec client -- sh -c 'b=$(date +%s); out=$(curl -sN --max-time 400 -w "CODE%{http_code}" -H "X-Request-Id: $1" -H "Authorization: Bearer key-a" -H "Content-Type: application/json" \
     -d "{\"model\":\"$4\",\"stream\":true,\"max_tokens\":$2,\"messages\":[{\"role\":\"user\",\"content\":\"$5\"}]}" "$3"); rc=$?
     last=$(printf "%s" "${out%CODE*}" | tr -d "\r" | grep -v "^[[:space:]]*\$" | tail -n 1)
-    done=false; [ "$last" = "data: [DONE]" ] && done=true
-    echo "{\"began\":$b,\"ended\":$(date +%s),\"curl\":$rc,\"status\":${out##*CODE},\"done\":$done,\"tokens\":$(printf "%s" "$out" | grep -c "\"content\":\"[^\"]"),\"errorEvents\":$(printf "%s" "$out" | grep -c "\"error\":{"),\"error\":\"$(printf "%s" "$out" | sed -n "s/.*\"error\":{\"code\":\"\([a-z_]*\)\".*/\1/p")\"}"' \
+    dones=$(printf "%s" "${out%CODE*}" | tr -d "\r" | grep -c "^data: \[DONE\]\$")
+    done=false; [ "$last" = "data: [DONE]" ] && [ "$dones" = 1 ] && done=true
+    echo "{\"began\":$b,\"ended\":$(date +%s),\"curl\":$rc,\"status\":${out##*CODE},\"done\":$done,\"tokens\":$(printf "%s" "$out" | grep -c "\"content\":\"[^\"]"),\"errorEvents\":$(printf "%s" "$out" | grep -c "\"error\"[[:space:]]*:[[:space:]]*{"),\"error\":\"$(printf "%s" "$out" | sed -n "s/.*\"error\":{\"code\":\"\([a-z_]*\)\".*/\1/p")\"}"' \
     _ "$1" "$2" "http://gateway.$SYS.svc:8080/v1/chat/completions" "${3:-chat}" "${4:-hello}" 2>>"$LOG"
 }
 whole() { [ "$(jq --argjson n "$2" '.status == 200 and .curl == 0 and .done and .tokens == $n and .errorEvents == 0' <<<"${1:-null}")" = true ]; }
@@ -248,6 +251,9 @@ served() { k -n "$A" logs -l "$CHAT_PODS" -c engine-proxy --tail=-1 2>>"$LOG" | 
 # gateway_pod prints the gateway's Pods that are not going away, each with its restart count.
 # A gateway that restarted would hold the new certificate without having reloaded it, so the renewal is judged on the same Pod.
 gateway_pod() { k -n "$SYS" get pods -l app.kubernetes.io/component=gateway -o json | jq -c '[.items[] | select(.metadata.deletionTimestamp == null) | {name: .metadata.name, restarts: ([.status.containerStatuses[]?.restartCount] | add)}]'; }
+# engine_pods prints the UIDs of the engine's Pods that are not going away.
+# A Pod that replaced the engine would start with the new certificate and no restart, so the renewal is judged on the same Pod.
+engine_pods() { k -n "$A" get pods -l "$CHAT_PODS" -o json | jq -c '[.items[] | select(.metadata.deletionTimestamp == null) | .metadata.uid] | sort'; }
 # new_pair PAIR says whether the proxy's last served pair is the two renewed certificates.
 new_pair() { [ -n "$1" ] && [ "$1" = "$after" ]; }
 command -v openssl >/dev/null || die "missing tool openssl"
@@ -258,6 +264,7 @@ before="$(serial "$SYS" gateway-engine-client-tls) $(serial "$A" "$ENGINE_SECRET
 ask warm-1 2 >/dev/null
 first=$(served)
 gatewayBefore=$(gateway_pod)
+enginesBefore=$(engine_pods)
 ask renewal-long "$LONG" >"$OUT/results/long.json" &
 LONG_PID=$!
 for _ in $(seq 1 30); do [ "$(seen "$A" chat renewal-long)" = 1 ] && break; sleep 1; done
@@ -298,6 +305,8 @@ r=pass
 whole "$long" "$LONG" || r=fail
 whole "$later" 2 || r=fail
 gatewayAfter=$(gateway_pod)
+enginesAfter=$(engine_pods)
+[ "$(jq -n --argjson b "${enginesBefore:-null}" --argjson a "${enginesAfter:-null}" '($b | length) == 1 and $b == $a')" = true ] || r=fail
 [ "$first" = "$before" ] && new_pair "$seenPair" || r=fail
 # A stream that had ended before the new certificates were in use would show nothing.
 [ "$running" = true ] && [ "$restarts" = 0 ] && [ "$followed" = 3 ] || r=fail
@@ -305,8 +314,8 @@ gatewayAfter=$(gateway_pod)
 [ "$(jq --argjson r "$renewedAt" --argjson l "$laterAt" '.began <= $r and .ended >= $l' <<<"${long:-null}")" = true ] || r=fail
 [ "$(jq -n --argjson b "${gatewayBefore:-null}" --argjson a "${gatewayAfter:-null}" '($b | length) == 1 and $b == $a and $b[0].restarts == 0')" = true ] || r=fail
 check renewal "$r" "$(jq -cn --argjson long "${long:-null}" --argjson later "${later:-null}" --arg b "$before" --arg f "$first" --arg a "$after" --arg s "$seenPair" --argjson running "$running" --argjson restarts "${restarts:-null}" --argjson at "$laterAt" --argjson ra "$renewedAt" --argjson fo "$followed" \
-  --argjson gb "${gatewayBefore:-null}" --argjson ga "${gatewayAfter:-null}" \
-  '{stream: $long, later: $later, renewedAt: $ra, laterAt: $at, servedAfterwards: $fo, streamStillRunning: $running, restarts: $restarts, gateway: {before: $gb, after: $ga}, certificates: {issuedBefore: $b, servedBefore: $f, issuedAfter: $a, servedAfter: $s}}')"
+  --argjson gb "${gatewayBefore:-null}" --argjson ga "${gatewayAfter:-null}" --argjson eb "${enginesBefore:-null}" --argjson ea "${enginesAfter:-null}" \
+  '{stream: $long, later: $later, renewedAt: $ra, laterAt: $at, servedAfterwards: $fo, streamStillRunning: $running, restarts: $restarts, gateway: {before: $gb, after: $ga}, enginePods: {before: $eb, after: $ea}, certificates: {issuedBefore: $b, servedBefore: $f, issuedAfter: $a, servedAfter: $s}}')"
 
 r=pass
 # The judgement that accepted the later request's pair has to refuse the pair served before the renewal.
