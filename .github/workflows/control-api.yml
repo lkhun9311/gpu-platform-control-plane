@@ -2,8 +2,9 @@ name: Control API
 
 # internal/usage writes the export this service reads, and GatewayExportContractTest reads its golden, so a change
 # there runs this suite too.
-# The engine's command line, its goldens and the served revision design are read by EngineCommandLineTest and
-# ServedEvidenceTest; build.gradle declares each as a test input, and hack/check-component-gates.py holds this list to it.
+# The tests also read the controller's Go files and goldens, the engine's flags, two served revision designs and the
+# incident collector's configuration.
+# hack/check-component-gates.py lists which test reads what, and holds this filter and build.gradle's test inputs to it.
 on:
   push:
     paths:
@@ -11,20 +12,24 @@ on:
       - services/control-api/**
       - hack/check-control-api-test-count.py
       - internal/usage/**
-      - internal/controller/inference_engine.go
+      - internal/controller/*.go
       - internal/controller/testdata/**
       - internal/engineargs/**
       - docs/superpowers/specs/2026-12-26-served-revision-check-design.md
+      - docs/superpowers/specs/2026-12-28-triton-served-revision-design.md
+      - config/incident-logs/collector-config.yaml
   pull_request:
     paths:
       - .github/workflows/control-api.yml
       - services/control-api/**
       - hack/check-control-api-test-count.py
       - internal/usage/**
-      - internal/controller/inference_engine.go
+      - internal/controller/*.go
       - internal/controller/testdata/**
       - internal/engineargs/**
       - docs/superpowers/specs/2026-12-26-served-revision-check-design.md
+      - docs/superpowers/specs/2026-12-28-triton-served-revision-design.md
+      - config/incident-logs/collector-config.yaml
 
 permissions: {}
 

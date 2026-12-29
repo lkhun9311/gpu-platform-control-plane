@@ -130,14 +130,21 @@ tasks.named('test') {
     // ReleaseIntentTest sends thousands of requests through one.
     // It is read when the server class loads, so a test that set it would depend on running first.
     systemProperty 'sun.net.httpserver.nodelay', 'true'
-    // GatewayExportContractTest reads the gateway's export golden from outside this project.
-    // Without declaring it, a changed golden leaves the test task up to date and its old pass stands.
+    // The tests below read files from outside this project.
+    // Without declaring each, a changed file leaves the test task up to date and its old pass stands.
+    // hack/check-component-gates.py holds this list and the workflow's path filter to what the tests read.
+    // GatewayExportContractTest reads the gateway's export golden.
     inputs.file('../../internal/usage/testdata/export-page.json')
-    // ServedEvidenceTest holds the design's table of evidence to its own cases.
+    // ServedEvidenceTest holds the two designs' tables of evidence to its own cases.
     inputs.file('../../docs/superpowers/specs/2026-12-26-served-revision-check-design.md')
-    // EngineCommandLineTest reads the renderer's goldens and its flags, for the same reason.
-    inputs.files('../../internal/controller/inference_engine.go', '../../internal/engineargs/engineargs.go')
-    inputs.files(fileTree('../../internal/controller/testdata') { include 'inference-*.golden.json' })
+    inputs.file('../../docs/superpowers/specs/2026-12-28-triton-served-revision-design.md')
+    // EngineCommandLineTest reads the renderer's flags, and TenantDeploymentStateTest every reason the controller's files name.
+    inputs.file('../../internal/engineargs/engineargs.go')
+    inputs.files(fileTree('../../internal/controller') { include '*.go' })
+    // The renderer's goldens, and the Triton Pod template TritonReleaseTest and TritonRepositoryTest read.
+    inputs.files(fileTree('../../internal/controller/testdata'))
+    // RequestEvidenceTest reads the collector's configuration for the fields the request log keeps.
+    inputs.file('../../config/incident-logs/collector-config.yaml')
     testLogging {
         events 'failed'
         exceptionFormat 'full'

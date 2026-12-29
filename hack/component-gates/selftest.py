@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 """Breaks each rule of hack/check-component-gates.py and hack/vuln-scan.py on purpose and expects the finding.
 
-A rule that reads the wrong key finds nothing and looks like a pass, so each one is shown a copy of the tree with one fault.
+A rule that reads the wrong key finds nothing and looks like a pass, so each one is shown the tree with one fault.
 Run from anywhere: python3 -I -B hack/component-gates/selftest.py
 """
 import importlib.util
 import pathlib
 import re
-import shutil
 import sys
-import tempfile
 import unittest
 
 HACK = pathlib.Path(__file__).resolve().parent.parent
@@ -26,59 +24,49 @@ def load(name, file):
 gates = load("component_gates", "check-component-gates.py")
 scan = load("vuln_scan", "vuln-scan.py")
 
-# What the rules read, copied so a fault never touches the working tree.
-COPIED = [
-    ".github/workflows",
-    "services/control-api/README.md",
-    "services/control-api/build.gradle",
-    "services/control-api/src/main",
-    "services/billing/README.md",
-    "services/billing/build.gradle",
-    "services/billing/src/main",
-    "web/console/README.md",
-    "web/console/src",
-    "internal/gateway/metrics.go",
-    "internal/incident",
-    "hack/vuln-scan/trivyignore.yaml",
-]
+IGNORE = "hack/vuln-scan/trivyignore.yaml"
+SSE = "services/billing/src/main/kotlin/Stream.kt"
+
+
+def acceptances(*ids):
+    """An ignore file of this test's own, so the cases do not depend on what is accepted today."""
+    return gates.yaml.safe_dump({"vulnerabilities": [{"id": i, "statement": "absent", "expired_at": "2099-01-01"} for i in ids]})
 
 
 class Rules(unittest.TestCase):
-    def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
-        self.root = pathlib.Path(self.dir.name)
-        for path in COPIED:
-            src, dst = ROOT / path, self.root / path
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            if src.is_dir():
-                shutil.copytree(src, dst)
-            else:
-                shutil.copy(src, dst)
+    """Each case hands the rules the real tree with one file changed in memory, so nothing is written."""
 
-    def tearDown(self):
-        self.dir.cleanup()
+    def setUp(self):
+        self.changed = {}
 
     def edit(self, path, old, new, count=1):
-        file = self.root / path
-        text = file.read_text(encoding="utf-8")
+        text = self.changed.get(path) or (ROOT / path).read_text(encoding="utf-8")
         self.assertEqual(text.count(old), count, f"{path}: expected {count} of {old!r}")
-        file.write_text(text.replace(old, new), encoding="utf-8")
+        self.changed[path] = text.replace(old, new)
 
     def findings(self):
-        return gates.check(gates.Tree(self.root))
+        return gates.check(gates.Tree(ROOT, self.changed))
 
     def expect(self, *needles):
         found = self.findings()
         self.assertTrue(any(all(n in line for n in needles) for line in found), f"no finding with {needles} in {found}")
 
-    def test_the_copy_is_clean(self):
+    def test_the_tree_is_clean(self):
         self.assertEqual(self.findings(), [])
 
     def test_proto_dropped_from_billing(self):
         self.edit(".github/workflows/billing.yml", "      - services/control-api/src/main/proto/**\n", "", 2)
         self.expect("paths:", "billing.yml", "src/main/proto")
 
-    def test_golden_dropped_from_control_api(self):
+    def test_proto_filter_narrowed_to_one_level(self):
+        self.edit(".github/workflows/billing.yml", "services/control-api/src/main/proto/**", "services/control-api/src/main/proto/*", 2)
+        self.expect("paths:", "billing.yml", ".proto")
+
+    def test_controller_files_dropped_from_control_api(self):
+        self.edit(".github/workflows/control-api.yml", "      - internal/controller/*.go\n", "", 2)
+        self.expect("paths:", "control-api.yml", "internal/controller/")
+
+    def test_goldens_dropped_from_control_api(self):
         self.edit(".github/workflows/control-api.yml", "      - internal/controller/testdata/**\n", "", 2)
         self.expect("paths:", "control-api.yml", "internal/controller/testdata")
 
@@ -86,10 +74,33 @@ class Rules(unittest.TestCase):
         self.edit(".github/workflows/control-api.yml", "      - internal/usage/**\n", "", 2)
         self.expect("paths:", "control-api.yml", "internal/usage")
 
-    def test_new_gradle_input_is_noticed(self):
-        self.edit("services/billing/build.gradle", "    inputs.file('../../hack/eks-gitops-session.sh')\n",
-                  "    inputs.file('../../hack/eks-gitops-session.sh')\n    inputs.file('../../internal/usage/export.go')\n")
-        self.expect("paths:", "billing.yml", "internal/usage/export.go")
+    def test_collector_configuration_dropped_from_control_api(self):
+        self.edit(".github/workflows/control-api.yml", "      - config/incident-logs/collector-config.yaml\n", "", 2)
+        self.expect("paths:", "control-api.yml", "collector-config.yaml")
+
+    def test_own_directory_narrowed(self):
+        self.edit(".github/workflows/control-api.yml", "      - services/control-api/**\n", "      - services/control-api/src/**\n", 2)
+        self.expect("paths:", "control-api.yml", "services/control-api/build.gradle")
+
+    def test_gradle_input_dropped(self):
+        self.edit("services/control-api/build.gradle", "    inputs.file('../../config/incident-logs/collector-config.yaml')\n", "")
+        self.expect("inputs:", "collector-config.yaml", "RequestEvidenceTest")
+
+    def test_billing_gradle_input_dropped(self):
+        self.edit("services/billing/build.gradle", "    inputs.file('../../hack/eks-gitops-session.sh')\n", "")
+        self.expect("inputs:", "eks-gitops-session.sh", "SessionRecordingTest")
+
+    def test_new_outside_read_in_a_jvm_test(self):
+        self.changed["services/billing/src/test/kotlin/NewTest.kt"] = 'val p = java.nio.file.Path.of("../../go.mod")\n'
+        self.expect("paths:", "NewTest.kt", "OUTSIDE_READS")
+
+    def test_a_listed_test_that_stopped_reading(self):
+        self.changed["web/console/src/report-words.test.ts"] = "export {};\n"
+        self.expect("paths:", "report-words.test.ts", "holds no path")
+
+    def test_a_listed_file_that_is_gone(self):
+        self.changed["internal/gateway/metrics.go"] = None
+        self.expect("paths:", "metric-names.test.ts", "matches no file")
 
     def test_metric_names_dropped_from_console(self):
         self.edit(".github/workflows/console.yml", "      - internal/gateway/metrics.go\n", "", 2)
@@ -100,12 +111,16 @@ class Rules(unittest.TestCase):
         self.expect("paths:", "console.yml", "different lists")
 
     def test_new_outside_read_in_a_console_test(self):
-        (self.root / "web/console/src/new.test.ts").write_text('const p = process.cwd() + "/../../go.mod";\n', encoding="utf-8")
-        self.expect("paths:", "new.test.ts", "CONSOLE_OUTSIDE_READS")
+        self.changed["web/console/src/new.test.ts"] = 'const p = process.cwd() + "/../../go.mod";\n'
+        self.expect("paths:", "new.test.ts", "OUTSIDE_READS")
 
     def test_service_change_must_run_the_lint(self):
         self.edit(".github/workflows/jvm-gates.yml", "      - services/billing/**\n", "", 2)
-        self.expect("paths:", "jvm-gates.yml", "services/billing/build.gradle")
+        self.expect("paths:", "jvm-gates.yml", "services/billing/")
+
+    def test_accepted_list_change_must_run_the_scan(self):
+        self.edit(".github/workflows/jvm-gates.yml", "      - hack/vuln-scan/**\n", "", 2)
+        self.expect("paths:", "jvm-gates.yml", "hack/vuln-scan/")
 
     def test_readme_command_differs(self):
         self.edit("web/console/README.md", "`npm run lint`", "`npm run eslint`")
@@ -125,10 +140,10 @@ class Rules(unittest.TestCase):
 
     def test_action_pinned_to_a_tag(self):
         # Whatever commit the action is pinned to today, so an update of the pin does not fail this case.
-        file = self.root / ".github/workflows/console.yml"
-        text, swapped = re.subn(r"actions/setup-node@[0-9a-f]{40}", "actions/setup-node@v7", file.read_text(encoding="utf-8"))
-        self.assertEqual(swapped, 4)
-        file.write_text(text, encoding="utf-8")
+        path = ".github/workflows/console.yml"
+        text, swapped = re.subn(r"actions/setup-node@[0-9a-f]{40}", "actions/setup-node@v7", (ROOT / path).read_text(encoding="utf-8"))
+        self.assertGreater(swapped, 0)
+        self.changed[path] = text
         self.expect("shape:", "console.yml", "not pinned")
 
     def test_checkout_keeps_the_credential(self):
@@ -143,29 +158,29 @@ class Rules(unittest.TestCase):
         self.edit(".github/workflows/image-scan.yml", "  push:\n    branches: [dev, main]\n", "  push:\n")
         self.expect("shape:", "image-scan.yml", "dev and main")
 
-    def test_runs_on_a_schedule(self):
+    def test_runs_on_another_event(self):
         self.edit(".github/workflows/image-scan.yml", "  pull_request:\n", "  pull_request:\n  workflow_dispatch:\n")
         self.expect("shape:", "image-scan.yml", "nothing else")
 
     def test_an_accepted_feature_appears(self):
-        (self.root / "services/billing/src/main/kotlin/Stream.kt").write_text("val e = SseEmitter()\n", encoding="utf-8")
+        self.changed[IGNORE] = acceptances("CVE-2026-47890", "CVE-2026-59313")
+        self.changed[SSE] = "val e = SseEmitter()\n"
         self.expect("ignored:", "Stream.kt", "SseEmitter")
 
     def test_a_feature_may_return_once_its_acceptance_is_gone(self):
-        (self.root / "services/billing/src/main/kotlin/Stream.kt").write_text("val e = SseEmitter()\n", encoding="utf-8")
-        file = self.root / "hack/vuln-scan/trivyignore.yaml"
-        doc = gates.yaml.safe_load(file.read_text(encoding="utf-8"))
-        doc["vulnerabilities"] = [e for e in doc["vulnerabilities"] if e["id"] not in ("CVE-2026-47890", "CVE-2026-59313")]
-        file.write_text(gates.yaml.safe_dump(doc), encoding="utf-8")
+        self.changed[IGNORE] = acceptances("CVE-2026-47884")
+        self.changed[SSE] = "val e = SseEmitter()\n"
         self.assertEqual(self.findings(), [])
 
     def test_one_of_two_acceptances_still_refuses_the_feature(self):
-        (self.root / "services/billing/src/main/kotlin/Stream.kt").write_text("val e = SseEmitter()\n", encoding="utf-8")
-        file = self.root / "hack/vuln-scan/trivyignore.yaml"
-        doc = gates.yaml.safe_load(file.read_text(encoding="utf-8"))
-        doc["vulnerabilities"] = [e for e in doc["vulnerabilities"] if e["id"] != "CVE-2026-47890"]
-        file.write_text(gates.yaml.safe_dump(doc), encoding="utf-8")
+        self.changed[IGNORE] = acceptances("CVE-2026-59313")
+        self.changed[SSE] = "val e = SseEmitter()\n"
         self.expect("ignored:", "Stream.kt", "CVE-2026-59313")
+
+    def test_an_empty_acceptance_list_refuses_nothing(self):
+        self.changed[IGNORE] = "vulnerabilities: []\n"
+        self.changed[SSE] = "val e = SseEmitter()\n"
+        self.assertEqual(self.findings(), [])
 
 
 class Globs(unittest.TestCase):

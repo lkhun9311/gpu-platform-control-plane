@@ -5,18 +5,22 @@
   check-component-gates.py --table   the table of changed file to the pull request jobs that run for it
 
 Rules:
-  paths    a file a component's tests read from outside its own directory is in the path filter of each of its workflows,
-           and a workflow's push and pull request filters are the same list
+  paths    every file a component's tests read from outside its own directory, and every file of its own, passes the path
+           filter of each of its workflows, and a workflow's push and pull request filters are the same list;
+           a test that holds a path leaving its project must be listed in OUTSIDE_READS with what it reads
+  inputs   every outside file a JVM service's tests read is an input of its Gradle test task, so a change reruns the tests
   readme   every command a gate job runs is in the component's README, so the README names what CI runs
   shape    each gate workflow runs on pull requests and on pushes to dev and main only, grants no more than contents: read,
            bounds every job with a timeout, pins every action to a commit and keeps no credential after checkout
   ignored  a library finding is accepted in hack/vuln-scan/trivyignore.yaml because a feature is absent,
            so that feature must stay absent from the services' sources for as long as the acceptance is in the file
 
+The paths rule is checked against the real files, not against an example name, so a filter narrowed to one level is seen.
 The workflows are read with PyYAML, which hack/python-ci-requirements.txt pins.
 """
 import pathlib
 import re
+import subprocess
 import sys
 
 import yaml
@@ -24,11 +28,73 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORKFLOWS = ".github/workflows"
 
-# The workflows this file answers for, and the directory each component's own files live in.
+# The workflows this file answers for, the directory each component's own files live in, and its test sources.
+# also names what a workflow runs for besides the component: the scan's own script and lists.
 COMPONENTS = {
-    "control-api": {"dir": "services/control-api", "workflows": ["control-api.yml", "jvm-gates.yml"]},
-    "billing": {"dir": "services/billing", "workflows": ["billing.yml", "jvm-gates.yml"]},
-    "console": {"dir": "web/console", "workflows": ["console.yml"]},
+    "control-api": {
+        "dir": "services/control-api",
+        "tests": ["services/control-api/src/test/**/*.java", "services/control-api/src/test/**/*.kt"],
+        "workflows": {"control-api.yml": [], "jvm-gates.yml": ["hack/vuln-scan.py", "hack/vuln-scan/**"]},
+    },
+    "billing": {
+        "dir": "services/billing",
+        "tests": ["services/billing/src/test/**/*.java", "services/billing/src/test/**/*.kt"],
+        "workflows": {"billing.yml": [], "jvm-gates.yml": ["hack/vuln-scan.py", "hack/vuln-scan/**"]},
+    },
+    "console": {
+        "dir": "web/console",
+        "tests": ["web/console/src/**/*.test.ts", "web/console/src/**/*.test.tsx"],
+        "workflows": {"console.yml": []},
+    },
+}
+# The workflows whose jobs read the tests' outside files; the lint and the library scan read the service's directory only.
+TEST_WORKFLOWS = {"control-api.yml", "billing.yml", "console.yml"}
+# A test source that holds one of these may read a file outside its project.
+LEAVES_THE_PROJECT = {
+    "control-api": re.compile(r'"\.\./'),
+    "billing": re.compile(r'"\.\./'),
+    "console": re.compile(r"process\.cwd\(\)"),
+}
+# Each such test, with the repository files it reads as path filters would name them.
+# An empty list is a test whose dotted string is a name it sends, not a file it opens.
+# A test that leaves its project and is not here is a finding, so a new outside read cannot go unlisted.
+OUTSIDE_READS = {
+    "services/control-api/src/test/java/io/github/lkhun9311/gpuaas/controlapi/GatewayExportContractTest.java": [
+        "internal/usage/testdata/export-page.json",
+    ],
+    "services/control-api/src/test/java/io/github/lkhun9311/gpuaas/controlapi/RequestEvidenceTest.java": [
+        "config/incident-logs/collector-config.yaml",
+    ],
+    "services/control-api/src/test/java/io/github/lkhun9311/gpuaas/controlapi/release/EngineCommandLineTest.java": [
+        "internal/controller/testdata/**",
+        "internal/controller/inference_engine.go",
+        "internal/controller/inference_engine_tls.go",
+        "internal/engineargs/engineargs.go",
+    ],
+    "services/control-api/src/test/java/io/github/lkhun9311/gpuaas/controlapi/release/ServedEvidenceTest.java": [
+        "docs/superpowers/specs/2026-12-26-served-revision-check-design.md",
+        "docs/superpowers/specs/2026-12-28-triton-served-revision-design.md",
+    ],
+    "services/control-api/src/test/java/io/github/lkhun9311/gpuaas/controlapi/release/TritonRepositoryTest.java": [
+        "internal/controller/testdata/triton-pod-template.golden.json",
+    ],
+    "services/control-api/src/test/kotlin/io/github/lkhun9311/gpuaas/controlapi/release/grpc/TritonReleaseTest.kt": [
+        "internal/controller/testdata/triton-pod-template.golden.json",
+    ],
+    # Every Go file of the controller that is not a test, for the reasons it gives a deployment.
+    "services/control-api/src/test/kotlin/io/github/lkhun9311/gpuaas/controlapi/release/TenantDeploymentStateTest.kt": [
+        "internal/controller/*.go",
+    ],
+    "services/control-api/src/test/kotlin/io/github/lkhun9311/gpuaas/controlapi/release/grpc/ModelReleaseGrpcTest.kt": [],
+    "services/control-api/src/test/kotlin/io/github/lkhun9311/gpuaas/controlapi/release/kubernetes/KubernetesAdaptersTest.kt": [],
+    "services/billing/src/test/kotlin/io/github/lkhun9311/gpuaas/billing/batch/StaleAfterDeadlineTest.kt": [
+        "services/control-api/deploy/billing-kind.yaml",
+    ],
+    "services/billing/src/test/kotlin/io/github/lkhun9311/gpuaas/billing/infracost/SessionRecordingTest.kt": [
+        "hack/eks-gitops-session.sh",
+    ],
+    "web/console/src/api/metric-names.test.ts": ["internal/gateway/metrics.go"],
+    "web/console/src/report-words.test.ts": ["internal/incident/decide.go", "internal/incident/investigate.go"],
 }
 # The jobs whose commands the README must name, with the README and what the job's variables stand for.
 README_JOBS = [
@@ -47,12 +113,6 @@ README_JOBS = [
 ]
 # The workflows added with these gates; the older ones are not held to the shape rule here.
 SHAPED = ["console.yml", "jvm-gates.yml", "image-scan.yml", "gate-wiring.yml"]
-# The console tests that read a file outside web/console, with what each reads.
-# A test that reads the working directory and is not named here is a finding, so a new outside read cannot go unlisted.
-CONSOLE_OUTSIDE_READS = {
-    "web/console/src/api/metric-names.test.ts": ["internal/gateway/metrics.go"],
-    "web/console/src/report-words.test.ts": ["internal/incident/decide.go", "internal/incident/investigate.go"],
-}
 # What each acceptance in trivyignore.yaml says the services do not have.
 # A feature is refused only while its acceptance is in the file, so it can come back with the library that fixes it.
 ABSENT_FEATURES = {
@@ -70,8 +130,10 @@ EXAMPLES = [
     "services/control-api/deploy/billing-kind.yaml",
     "services/billing/src/main/kotlin/Example.kt",
     "internal/usage/testdata/export-page.json",
-    "internal/controller/inference_engine.go",
-    "internal/controller/testdata/inference-vllm.golden.json",
+    "internal/controller/inference_engine_tls.go",
+    "internal/controller/inferencedeployment_controller.go",
+    "internal/controller/testdata/triton-pod-template.golden.json",
+    "config/incident-logs/collector-config.yaml",
     "internal/engineargs/engineargs.go",
     "hack/eks-gitops-session.sh",
     "internal/gateway/metrics.go",
@@ -120,16 +182,43 @@ def matches(filters, path):
 
 
 class Tree:
-    """The files the rules read, so the self-test can hand in a changed copy."""
+    """The files the rules read.
 
-    def __init__(self, root=ROOT):
+    changed maps a path to its new text, or to None for a file taken away, so the self-test can show a rule one fault
+    without writing a copy of the repository.
+    """
+
+    def __init__(self, root=ROOT, changed=None):
         self.root = pathlib.Path(root)
+        self.changed = dict(changed or {})
+        self._files = None
 
     def text(self, path):
+        if path in self.changed:
+            if self.changed[path] is None:
+                raise FileNotFoundError(path)
+            return self.changed[path]
         return (self.root / path).read_text(encoding="utf-8")
 
+    def files(self):
+        """Every file a clean checkout holds, plus the ones not yet added that no ignore rule hides."""
+        if self._files is None:
+            out = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=self.root,
+                                 check=True, capture_output=True).stdout.decode()
+            listed = {f for f in out.split("\0") if f and (self.root / f).is_file()}
+            listed |= {f for f, text in self.changed.items() if text is not None}
+            listed -= {f for f, text in self.changed.items() if text is None}
+            if not listed:
+                sys.exit("component gates: git listed no file, so nothing was checked")
+            self._files = sorted(listed)
+        return self._files
+
     def exists(self, path):
-        return (self.root / path).exists()
+        return path in self.files()
+
+    def glob(self, pattern):
+        regex = glob_regex(pattern)
+        return [f for f in self.files() if regex.match(f)]
 
     def workflow(self, name):
         doc = yaml.safe_load(self.text(f"{WORKFLOWS}/{name}"))
@@ -138,10 +227,7 @@ class Tree:
         return doc
 
     def workflow_names(self):
-        return sorted(p.name for p in (self.root / WORKFLOWS).glob("*.yml"))
-
-    def glob(self, pattern):
-        return sorted(str(p.relative_to(self.root)) for p in self.root.glob(pattern))
+        return [f.rsplit("/", 1)[-1] for f in self.glob(f"{WORKFLOWS}/*.yml")]
 
 
 def trigger(doc, event):
@@ -165,40 +251,80 @@ def runs_for(doc, event, path):
     return "paths" not in settings or matches(settings["paths"], path)
 
 
-def gradle_outside_reads(tree, directory):
-    """The files a service's Gradle build declares as inputs from outside its own directory, as repository paths."""
-    text = tree.text(f"{directory}/build.gradle")
-    found = set()
-    for call in re.findall(r"(?:inputs\.files?|srcDir|fileTree)\s*\(?([^\n]*)", text):
-        for quoted in re.findall(r"'(\.\./[^']*)'", call):
+def gradle_inputs(tree, directory):
+    """What a service's build.gradle reads from outside its directory.
+
+    Returns the single files, the directories a file tree is taken from, and the directories compiled as source.
+    A file tree's include and exclude lines are not read: a file under its directory counts as declared.
+    """
+    files, trees, sources = set(), set(), set()
+    for line in tree.text(f"{directory}/build.gradle").splitlines():
+        if not re.search(r"inputs\.files?|srcDir|fileTree", line):
+            continue
+        in_tree = set(re.findall(r"fileTree\('(\.\./[^']*)'", line))
+        in_source = set(re.findall(r"srcDir\s*\(?\s*'(\.\./[^']*)'", line))
+        for quoted in re.findall(r"'(\.\./[^']*)'", line):
             parts = []
             for part in (directory + "/" + quoted).split("/"):
                 if part == "..":
                     parts.pop()
                 else:
                     parts.append(part)
-            found.add("/".join(parts))
-    return sorted(found)
+            (sources if quoted in in_source else trees if quoted in in_tree else files).add("/".join(parts))
+    return files, trees, sources
 
 
-def outside_reads(tree, component):
-    """One example file per outside read of a component: a directory stands for a file inside it."""
-    directory = COMPONENTS[component]["dir"]
-    reads = []
-    if tree.exists(f"{directory}/build.gradle"):
-        for path in gradle_outside_reads(tree, directory):
-            reads.append(path if "." in path.rsplit("/", 1)[-1] else path + "/example")
-    if component == "console":
-        for paths in CONSOLE_OUTSIDE_READS.values():
-            reads += paths
-    return reads
+def reads_of(tree, component):
+    """The outside files a component's tests read, each with the test that reads it, and the findings about the list."""
+    found, reads = [], {}
+    spec = COMPONENTS[component]
+    tests = [f for pattern in spec["tests"] for f in tree.glob(pattern)]
+    if not tests:
+        found.append(f"paths: {spec['dir']} has no test source, so its outside reads were not looked for")
+    leaving = {f for f in tests if LEAVES_THE_PROJECT[component].search(tree.text(f))}
+    listed = {f for f in OUTSIDE_READS if f.startswith(spec["dir"] + "/")}
+    for test in sorted(leaving - listed):
+        found.append(f"paths: {test} holds a path that leaves {spec['dir']} and is not in OUTSIDE_READS")
+    for test in sorted(listed - leaving):
+        found.append(f"paths: {test} is in OUTSIDE_READS and holds no path that leaves {spec['dir']}")
+    for test in sorted(listed & leaving):
+        text = tree.text(test)
+        for pattern in OUTSIDE_READS[test]:
+            hits = tree.glob(pattern)
+            if not hits:
+                found.append(f"paths: {test} is said to read {pattern}, which matches no file")
+            # The file's name or its directory must be in the test, or the list has drifted from what the test reads.
+            fixed = pattern.split("*", 1)[0].rstrip("/")
+            if fixed.rsplit("/", 1)[-1] not in text and fixed not in text:
+                found.append(f"paths: {test} does not name {pattern}")
+            for path in hits:
+                reads.setdefault(path, test)
+    return reads, found
 
 
 def check_paths(tree):
     found = []
     for component, spec in COMPONENTS.items():
-        reads = outside_reads(tree, component)
-        for name in spec["workflows"]:
+        reads, problems = reads_of(tree, component)
+        found += problems
+        own = tree.glob(spec["dir"] + "/**")
+        if not own:
+            found.append(f"paths: {spec['dir']} holds no file")
+        compiled = set()
+        if tree.exists(f"{spec['dir']}/build.gradle"):
+            files, trees, sources = gradle_inputs(tree, spec["dir"])
+            undeclared = sorted(p for p in reads if p not in files and not any(p.startswith(d + "/") for d in trees | sources))
+            for path in undeclared[:5]:
+                found.append(f"inputs: {spec['dir']}/build.gradle does not declare {path}, which {reads[path].rsplit('/', 1)[-1]} reads")
+            if len(undeclared) > 5:
+                found.append(f"inputs: {spec['dir']}/build.gradle misses {len(undeclared) - 5} more file(s) its tests read")
+            # A directory compiled as source is read whole by the build, whichever test then uses it.
+            for directory in sources:
+                hits = tree.glob(directory + "/**")
+                if not hits:
+                    found.append(f"paths: {spec['dir']}/build.gradle compiles {directory}, which holds no file")
+                compiled |= set(hits)
+        for name, also in spec["workflows"].items():
             doc = tree.workflow(name)
             push, pull = trigger(doc, "push"), trigger(doc, "pull_request")
             if push is None or pull is None:
@@ -206,30 +332,16 @@ def check_paths(tree):
                 continue
             if push.get("paths") != pull.get("paths"):
                 found.append(f"paths: {name} filters push and pull_request with different lists")
-            # The lint and the dependency scan read the service's own directory only; the tests are what read outside it.
-            if name == "jvm-gates.yml":
-                reads_here = [f"{spec['dir']}/build.gradle"]
-            else:
-                reads_here = reads + [f"{spec['dir']}/example", f"{WORKFLOWS}/{name}"]
-            for path in reads_here:
-                if not runs_for(doc, "pull_request", path):
-                    found.append(f"paths: {name} does not run when {path} changes, and {component} reads it")
-    listed = set(CONSOLE_OUTSIDE_READS)
-    reading = {p for p in tree.glob("web/console/src/**/*.test.ts*") if "process.cwd()" in tree.text(p)}
-    for path in sorted(reading - listed):
-        found.append(f"paths: {path} reads outside web/console and is not in CONSOLE_OUTSIDE_READS")
-    for path in sorted(listed - reading):
-        found.append(f"paths: {path} is in CONSOLE_OUTSIDE_READS and no longer reads the working directory")
-    for test, paths in CONSOLE_OUTSIDE_READS.items():
-        if test not in reading:
-            continue
-        for path in paths:
-            if not tree.exists(path):
-                found.append(f"paths: {test} is said to read {path}, which does not exist")
-            # The directory or the file's name must be in the test, or the list has drifted from what it reads.
-            text = tree.text(test)
-            if path.rsplit("/", 1)[-1] not in text and path.rsplit("/", 1)[0].rsplit("/", 1)[-1] not in text:
-                found.append(f"paths: {test} does not name {path}")
+            needed = set(own) | {f"{WORKFLOWS}/{name}"}
+            for pattern in also:
+                needed |= set(tree.glob(pattern))
+            if name in TEST_WORKFLOWS:
+                needed |= set(reads) | compiled
+            missed = sorted(p for p in needed if not runs_for(doc, "pull_request", p))
+            for path in missed[:5]:
+                found.append(f"paths: {name} does not run when {path} changes, and {component} reads it")
+            if len(missed) > 5:
+                found.append(f"paths: {name} misses {len(missed) - 5} more file(s) that {component} reads")
     return found
 
 
