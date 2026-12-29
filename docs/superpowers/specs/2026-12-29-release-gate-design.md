@@ -194,12 +194,12 @@ The row for #965 is in `2026-12-23-grpc-identity-design.md`.
 ### Kind run
 
 `STEPS=gate REHEARSE_CLUSTER=relci bash hack/model-release/grpc-rehearse-kind.sh`, on a cluster of its own that was deleted at the end.
-The record is `hack/model-release/grpc-runs/20261229110037-1289-gate/`, of commit `378919481`.
+The record is `hack/model-release/grpc-runs/20261229113523-14554-gate/`, of commit `31caaefd4`, which has the final gate and the final checks.
 
 | Leg | Result | Raw |
 |---|---|---|
 | Candidate r2, served by both replicas | exit 0; READY at generation 2 after 8 messages; no rollback | `gate-pass.jsonl` |
-| Candidate r3 on an image that cannot be pulled | exit 10; three PROGRESSING messages and no READY, with the gate's own line that it was PROGRESSING when the 90 s budget ended; rollback of generation 3 written as generation 4; READY there with both replicas naming r2 with the image and image ID they had at the baseline | `gate-fail.jsonl` |
+| Candidate r3 on an image that cannot be pulled | exit 10; one NOT_OBSERVED and two PROGRESSING messages and no READY, with the gate's own line that it was PROGRESSING when the 90 s budget ended; rollback of generation 3 written as generation 4; READY there with both replicas naming r2 with the image and image ID they had at the baseline | `gate-fail.jsonl` |
 | The failure seen without the gate | one Pod of the candidate in `ErrImagePull` | `gate-fail-candidate-pods.json` |
 | The server's own record | three applied writes by the caller `t-admin`, each under its operation ID and expected generation 1, 2 and 3; the file leaves out the caller's full identity and the expected UID | `gate-audit.jsonl` |
 | Field managers | the two kubectl field managers are dated before the gate started, and the API's client after; this is who owns fields at the end and not a history of writes | `gate-managed-fields.json` |
@@ -209,6 +209,7 @@ That the gate cannot write with kubectl rests on how it is started, with an empt
 `images.json` has the image IDs of the API, the operator and the gateway, and each READY message has the image ID of every engine Pod.
 The model is a stub profile, so nothing here is a claim about a GPU or a real engine.
 
-An earlier run, `20261229105248-7665-gate` of commit `ad5d29202`, passed both legs and then failed at its last check, which read the field managers with a command that leaves them out.
-Its record is kept; its unscrubbed dump of the cluster's state is not.
+Two earlier runs are kept beside it.
+`20261229105248-7665-gate`, of commit `ad5d29202`, passed both legs and then failed at its last check, which read the field managers with a command that leaves them out; its dump of the cluster's state is not kept.
+`20261229110037-1289-gate`, of commit `378919481`, passed with the same exit codes and generations, before the last two guards and the stricter checks were added.
 The workflow job `grpc-gate` in `model-release.yml` runs the same script with the default cluster name and a lower memory floor, and has not been run on a hosted runner.
