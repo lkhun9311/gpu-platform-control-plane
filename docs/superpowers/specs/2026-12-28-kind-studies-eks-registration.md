@@ -148,7 +148,7 @@ Two records of 2026-12-29 are kept under `results/kind-studies-eks-rehearsal`.
 | Record | Code | Outcome |
 |---|---|---|
 | `20261229T153518Z` | this branch with the three changes below taken out | FAIL: the study ended at the definitions after 25 s, with the conflict of run 1 |
-| `20261229T171027Z` | this branch | PASS: ten cells ran in 1312 s, each a result, and the four predictions held |
+| `20261229T202926Z` | this branch | PASS: ten cells ran in 1336 s, each a result, and the four predictions held |
 
 The logs of a record have this machine's paths and the cluster's addresses replaced before it is sealed.
 The raw files of the cells are packed into one `cells.tar.xz` beside the verdict, and the seal covers that archive.
