@@ -192,7 +192,7 @@ var _ = Describe("redisLimiter against a real Redis", Ordered, func() {
 	ctx := context.Background()
 
 	BeforeAll(func() {
-		c, err := testcontainers.Run(ctx, redisTestImage,
+		c, err := startRedis(ctx,
 			testcontainers.WithExposedPorts("6379/tcp"),
 			testcontainers.WithWaitStrategy(wait.ForListeningPort("6379/tcp").WithStartupTimeout(60*time.Second)))
 		Expect(err).NotTo(HaveOccurred(), "these specs need Docker to start Redis; they fail rather than skip without it")
