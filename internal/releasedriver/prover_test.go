@@ -38,8 +38,8 @@ func chat() *platformv1.InferenceDeployment {
 }
 
 const two = `{"namespace":"ns","name":"chat","uid":"uid-chat","generation":7,"model":"m","uncovered":[],"refusal":"","replicas":[
- {"pod":"a","answered":true,"artifact":"stub://chat/r2","revision":"abc"},
- {"pod":"b","answered":true,"artifact":"stub://chat/r2","revision":"abc"}]}`
+ {"pod":"a","podUID":"uid-a","answered":true,"artifact":"stub://chat/r2","revision":"abc"},
+ {"pod":"b","podUID":"uid-b","answered":true,"artifact":"stub://chat/r2","revision":"abc"}]}`
 
 // proverFor answers every question with status and body, and records what it was asked.
 func proverFor(t *testing.T, status int, body string) (*ServedProver, *http.Request) {
@@ -93,11 +93,11 @@ func TestAnAnswerThatLeavesSomethingOpenIsNoProof(t *testing.T) {
 	for name, body := range map[string]string{
 		"a replica that serves something else":       change(`"revision":"abc"},`, `"revision":"abd"},`),
 		"a later replica that serves something else": change(`"revision":"abc"}]`, `"revision":"abd"}]`),
-		"a replica that gave no answer":              change(`{"pod":"b","answered":true,"artifact":"stub://chat/r2","revision":"abc"}`, `{"pod":"b","answered":false,"reason":"no_answer"}`),
+		"a replica that gave no answer":              change(`{"pod":"b","podUID":"uid-b","answered":true,"artifact":"stub://chat/r2","revision":"abc"}`, `{"pod":"b","podUID":"uid-b","answered":false,"reason":"no_answer"}`),
 		"a replica short of what answered before": change(`,
- {"pod":"b","answered":true,"artifact":"stub://chat/r2","revision":"abc"}`, ``),
-		"a replica that is on its way out":         change(`{"pod":"b",`, `{"pod":"b","draining":true,`),
-		"a draining replica with another artifact": change(`{"pod":"b","answered":true,"artifact":"stub://chat/r2"`, `{"pod":"b","draining":true,"answered":true,"artifact":"stub://chat/r1"`),
+ {"pod":"b","podUID":"uid-b","answered":true,"artifact":"stub://chat/r2","revision":"abc"}`, ``),
+		"a replica that is on its way out":         change(`{"pod":"b","podUID":"uid-b",`, `{"pod":"b","podUID":"uid-b","draining":true,`),
+		"a draining replica with another artifact": change(`{"pod":"b","podUID":"uid-b","answered":true,"artifact":"stub://chat/r2"`, `{"pod":"b","podUID":"uid-b","draining":true,"answered":true,"artifact":"stub://chat/r1"`),
 		"a way to it nobody asked":                 change(`"uncovered":[]`, `"uncovered":["1 endpoint(s) were not asked"]`),
 		"a gateway that refuses its requests":      change(`"refusal":""`, `"refusal":"traffic_weight_zero: no request is sent to it"`),
 		"an answer that does not say what is open": change(`"uncovered":[],`, ``),
@@ -126,13 +126,21 @@ func TestAnAnswerThatLeavesSomethingOpenIsNoProof(t *testing.T) {
 	}{
 		"a later replica that serves something else": {change(`"revision":"abc"}]`, `"revision":"abd"}]`), 1, 1},
 		"a replica with no answer beside one that names nothing": {`{"namespace":"ns","name":"chat","uid":"uid-chat","generation":7,"uncovered":[],"refusal":"",
-			"replicas":[{"pod":"a","answered":true},{"pod":"b","answered":false}]}`, 0, 2},
+			"replicas":[{"pod":"a","podUID":"uid-a","answered":true},{"pod":"b","podUID":"uid-b","answered":false}]}`, 0, 2},
 		"a replica that answers and names no artifact": {`{"namespace":"ns","name":"chat","uid":"uid-chat","generation":7,"uncovered":[],"refusal":"",
-			"replicas":[{"pod":"a","answered":true}]}`, 0, 1},
+			"replicas":[{"pod":"a","podUID":"uid-a","answered":true}]}`, 0, 1},
 		"a replica that names no artifact before one that does": {`{"namespace":"ns","name":"chat","uid":"uid-chat","generation":7,"uncovered":[],"refusal":"",
-			"replicas":[{"pod":"a","answered":true},{"pod":"b","answered":true,"artifact":"x"}]}`, 1, 1},
+			"replicas":[{"pod":"a","podUID":"uid-a","answered":true},{"pod":"b","podUID":"uid-b","answered":true,"artifact":"x"}]}`, 1, 1},
+		"one Pod asked at its two addresses": {`{"namespace":"ns","name":"chat","uid":"uid-chat","generation":7,"uncovered":[],"refusal":"",
+			"replicas":[{"pod":"a","podUID":"uid-a","answered":true,"artifact":"x"},{"pod":"a","podUID":"uid-a","answered":true,"artifact":"x"}]}`, 1, 0},
+		"one Pod whose two addresses answer differently": {`{"namespace":"ns","name":"chat","uid":"uid-chat","generation":7,"uncovered":[],"refusal":"",
+			"replicas":[{"pod":"a","podUID":"uid-a","answered":true,"artifact":"x"},{"pod":"a","podUID":"uid-a","answered":true,"artifact":"y"}]}`, 1, 1},
+		"an answer from no Pod that can be told from another": {`{"namespace":"ns","name":"chat","uid":"uid-chat","generation":7,"uncovered":[],"refusal":"",
+			"replicas":[{"pod":"a","podUID":"uid-a","answered":true,"artifact":"x"},{"pod":"b","answered":true,"artifact":"x"}]}`, 1, 1},
+		"an artifact whose name reads like another's revision": {`{"namespace":"ns","name":"chat","uid":"uid-chat","generation":7,"uncovered":[],"refusal":"",
+			"replicas":[{"pod":"a","podUID":"uid-a","answered":true,"artifact":"model","revision":"v2"},{"pod":"b","podUID":"uid-b","answered":true,"artifact":"model@v2"}]}`, 1, 1},
 		"only replicas on their way out": {`{"namespace":"ns","name":"chat","uid":"uid-chat","generation":7,"uncovered":[],"refusal":"",
-			"replicas":[{"pod":"a","answered":true,"draining":true,"artifact":"x"}]}`, 0, 1},
+			"replicas":[{"pod":"a","podUID":"uid-a","answered":true,"draining":true,"artifact":"x"}]}`, 0, 1},
 	} {
 		p, _ := proverFor(t, http.StatusOK, c.body)
 		if proof, err := p.Prove(t.Context(), chat()); err != nil || proof.Answering != c.answering || proof.Others != c.others {
@@ -140,7 +148,7 @@ func TestAnAnswerThatLeavesSomethingOpenIsNoProof(t *testing.T) {
 		}
 	}
 	// A draining replica that agrees is not held against the rest, and stands in for none of them.
-	p, _ := proverFor(t, http.StatusOK, change(`"replicas":[`, `"replicas":[{"pod":"0","draining":true,"answered":true,"artifact":"stub://chat/r2","revision":"abc"},`))
+	p, _ := proverFor(t, http.StatusOK, change(`"replicas":[`, `"replicas":[{"pod":"0","podUID":"uid-0","draining":true,"answered":true,"artifact":"stub://chat/r2","revision":"abc"},`))
 	if proof, err := p.Prove(t.Context(), chat()); err != nil || proof.Answering != 2 || proof.Others != 0 || !holds(proof) {
 		t.Errorf("a draining replica that agrees: %+v, %v", proof, err)
 	}
@@ -189,5 +197,21 @@ func TestACheckThatDidNotRunGivesNoProof(t *testing.T) {
 	p.Now = func() time.Time { return asked.Add(-time.Hour) }
 	if proof, _ := p.Prove(t.Context(), chat()); proof == nil || holds(proof) {
 		t.Error("a proof stamped an hour ago holds")
+	}
+}
+
+// What a replica serves has one name, and two that differ in either part have two.
+func TestArtifactOfNamesAnArtifactAndItsRevisionApart(t *testing.T) {
+	names := map[string][2]string{}
+	for _, pair := range [][2]string{{"model", ""}, {"model", "v2"}, {"model@v2", ""}, {"model%40v2", ""}, {"model@", "v2"}, {"model", "@v2"}, {"model@v2", "v2"}, {"s3://b/m", "a@b"}} {
+		name := ArtifactOf(pair[0], pair[1])
+		if other, taken := names[name]; taken {
+			t.Errorf("%q and %q are both named %q", other, pair, name)
+		}
+		names[name] = pair
+	}
+	// The usual address reads as it is written.
+	if got := ArtifactOf("stub://chat/r2?tokens=2&say=x", ""); got != "stub://chat/r2?tokens=2&say=x" {
+		t.Errorf("an address with neither sign = %q", got)
 	}
 }

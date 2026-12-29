@@ -319,14 +319,18 @@ scenario() {
   pod=$(driver_pod)
   follow "$pod" "$dir"
   rm -f "$dir/stop"
-  python3 -I "$SRC/loadgen.py" --url "$GW/v1/chat/completions" --key "$KEY" --model "$model" --words stable,candidate \
-    --rows "$dir/rows.jsonl" --stop-file "$dir/stop" --rate "$RATE" --max-s 900 >>"$LOG" 2>&1 &
-  local load=$!
-  BG_PIDS+=("$load")
+  local load=
+  start_load() {
+    python3 -I "$SRC/loadgen.py" --url "$GW/v1/chat/completions" --key "$KEY" --model "$model" --words stable,candidate \
+      --rows "$dir/rows.jsonl" --stop-file "$dir/stop" --rate "$RATE" --max-s 900 >>"$LOG" 2>&1 &
+    load=$!
+    BG_PIDS+=("$load")
+  }
   watch_weight "$cand" "$dir" &
   BG_PIDS+=($!)
   # Before the release the candidate is an ordinary second deployment, and the client's rows from here on show what it got.
-  sleep 5
+  # The unproven scenario sends nothing yet: its candidate fails at the first request, and the old revision has to be down by then.
+  [ "$name" = unproven ] || { start_load; sleep 5; }
   if ! ctl start "${GW_FLAGS[@]}" -namespace "$SERVING_NS" -candidate "$cand" -stable "$stable" -release "$name" \
         -steps "10:${STEP_S}s,50:${STEP_S}s,100:${STEP_S}s" -candidate-artifact "$curi" -min-samples 20 -max-error-permille 50 \
         -grace "${GRACE_S}s" -proof-max-age 60s >"$dir/start.json" 2>"$dir/start.err"; then
@@ -370,11 +374,16 @@ scenario() {
         sleep 5 ;;
       unproven)
         # The operator is stopped first, or it would bring the old revision's replica straight back.
-        sleep 3
         run k -n "$NS" scale "$OPDEP" --replicas=0
         run k -n "$SERVING_NS" scale deploy "$stable" --replicas=0
         at=$(now)
-        st=$(await_record "$cand" '.record.phase == "frozen" and .record.rollbackDue == true' $((STEP_S + GRACE_S + 120))); ok=$?
+        # The first request is sent only once the served revision check finds no replica of the old revision that stays.
+        until [ "$(ctl served "${GW_FLAGS[@]}" -namespace "$SERVING_NS" -name "$stable" 2>>"$LOG" | jq -r .Answering)" = 0 ]; do
+          [ "$(date +%s)" -ge $(( ${at%.*} + 15 )) ] && { log "  the old revision still answers"; ok=1; break; }
+          sleep 0.5
+        done
+        start_load
+        st=$(await_record "$cand" '.record.phase == "frozen" and .record.rollbackDue == true' $((STEP_S + GRACE_S + 120))) || ok=1
         blocked=$(now)
         sleep 20
         status "$cand" | jq --argjson at "$blocked" --argjson until "$(now)" '. + {at: $at, heldUntil: $until}' >"$dir/status-blocked.json"
@@ -388,8 +397,7 @@ scenario() {
   fi
   status "$cand" >"$dir/status-final.json" || echo null >"$dir/status-final.json"
   touch "$dir/stop"
-  wait "$load" 2>/dev/null
-  echo "$?" >"$dir/loadgen.exit"
+  if [ -n "$load" ]; then wait "$load" 2>/dev/null; echo "$?" >"$dir/loadgen.exit"; else echo "not started" >"$dir/loadgen.exit"; fi
   stop_bg
   # Every driver process's lines about this candidate, each marked with the Pod that wrote it.
   : >"$dir/driver-events.jsonl"

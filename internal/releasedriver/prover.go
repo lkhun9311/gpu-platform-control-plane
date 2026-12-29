@@ -49,6 +49,7 @@ type servedAnswer struct {
 	Uncovered  *[]string `json:"uncovered"`
 	Refusal    *string   `json:"refusal"`
 	Replicas   []struct {
+		PodUID   string `json:"podUID"`
 		Draining bool   `json:"draining"`
 		Answered bool   `json:"answered"`
 		Artifact string `json:"artifact"`
@@ -125,7 +126,11 @@ func (p *ServedProver) Prove(ctx context.Context, d *platformv1.InferenceDeploym
 }
 
 // ArtifactOf names what one replica said it serves: the address it loaded, and the revision when the engine reports one.
+//
+// Both parts are the engine's own words, so the address is written with its "@" and "%" escaped.
+// The first "@" of a name then always parts the two, and an address that ends like a revision is not taken for one.
 func ArtifactOf(artifact, revision string) string {
+	artifact = strings.NewReplacer("%", "%25", "@", "%40").Replace(artifact)
 	if revision == "" {
 		return artifact
 	}
@@ -152,11 +157,15 @@ func proofOf(d *platformv1.InferenceDeployment, a *servedAnswer, asked time.Time
 			break
 		}
 	}
+	// The gateway asks a Pod at each of its addresses, so a Pod is counted once however many of them answered.
+	// An answer that names no Pod could be a second address of one already counted, and counts with those that differ.
+	counted := map[string]bool{}
 	for _, r := range a.Replicas {
 		switch {
-		case !found || !r.Answered || r.Artifact == "" || ArtifactOf(r.Artifact, r.Revision) != p.Artifact:
+		case !found || !r.Answered || r.Artifact == "" || r.PodUID == "" || ArtifactOf(r.Artifact, r.Revision) != p.Artifact:
 			p.Others++
-		case !r.Draining:
+		case !r.Draining && !counted[r.PodUID]:
+			counted[r.PodUID] = true
 			p.Answering++
 		}
 	}

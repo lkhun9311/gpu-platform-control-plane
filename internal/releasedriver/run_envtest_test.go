@@ -91,7 +91,7 @@ func (g *stubGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"namespace": "tenant", "name": name, "uid": g.uids[name], "generation": 1, "uncovered": []string{}, "refusal": "",
-		"replicas": []map[string]any{{"pod": name + "-0", "answered": g.serving[name], "artifact": "art-" + name}}})
+		"replicas": []map[string]any{{"pod": name + "-0", "podUID": "uid-" + name + "-0", "answered": g.serving[name], "artifact": "art-" + name}}})
 }
 
 // shippedDriverRBAC reads the rules config/release-steps gives the release identity.
@@ -360,9 +360,17 @@ func TestTheLoopRunsUnderTheShippedRules(t *testing.T) {
 		t.Fatalf("the last round did %s, weight %q", a, weight())
 	}
 	// A release that is over is still found, and the gateway is not asked on its account.
+	// What the reader kept of its counts is dropped with it.
+	reader := second.Driver.Evidence.(*releasesteps.GatewayEvidence)
+	if reader.Remembered() != 1 {
+		t.Fatalf("while the release ran the reader kept the counts of %d backends", reader.Remembered())
+	}
 	asked := gw.scrapes
 	if n, err := second.Round(ctx); err != nil || n != 1 || gw.scrapes != asked {
 		t.Fatalf("after the end a round found %d releases and read the gateway %d times: %v", n, gw.scrapes-asked, err)
+	}
+	if reader.Remembered() != 0 {
+		t.Fatalf("after the end the reader still keeps the counts of %d backends", reader.Remembered())
 	}
 	// Each step was taken once: the weights the two drivers wrote, in order, with no epoch twice.
 	var wrote []string

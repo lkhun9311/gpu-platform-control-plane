@@ -24,7 +24,7 @@ def write(d, name, value):
             json.dump(value, f)
 
 
-def failing_run(d, failed_every=10, late_failures=0, weight=0, phase="rolled-back", affected=None, rollback_at=9.0):
+def failing_run(d, failed_every=10, late_failures=0, weight=0, phase="rolled-back", affected=None, rollback_at=9.0, seen_at_zero=True, write_took=0.3):
     """A failing candidate at weight 10 until the rollback, at 20 requests a second for 40 seconds."""
     rows = []
     for i in range(800):
@@ -37,7 +37,8 @@ def failing_run(d, failed_every=10, late_failures=0, weight=0, phase="rolled-bac
               "verdicts": [{"step": 0, "epoch": "failing.1", "verdict": "fail", "reason": "error-rate"}]}
     write(d, "status-final.json", {"weight": weight, "affected": failed if affected is None else affected, "record": record})
     write(d, "rows.jsonl", rows)
-    write(d, "timeline.jsonl", [{"at": T0 + 1, "weight": "10/d/failing.1"}, {"at": T0 + rollback_at + 1, "weight": "0/d/failing.2"}])
+    write(d, "timeline.jsonl", [{"at": T0 + 1, "weight": "10/d/failing.1"}] +
+          ([{"at": T0 + rollback_at + write_took, "weight": "0/d/failing.2"}] if seen_at_zero else []))
     write(d, "driver-events.jsonl", [{"action": "roll-back", "epoch": "failing.2", "process": "a"}])
 
 
@@ -67,7 +68,11 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(out["figures"]["failedShareBeforeRollback"]["of"], 40)
 
     def test_a_slow_rollback_fails(self):
-        self.assertIn("the weight was 0 within 10 seconds of the first failed answer", self.failed(self.judge("failing", rollback_at=10.5)))
+        name = "the weight was seen at 0 within 10 seconds of the first failed answer"
+        self.assertIn(name, self.failed(self.judge("failing", rollback_at=10.5)))
+        # The record's time alone is no evidence that the weight changed: the object has to have been seen at 0.
+        self.assertIn(name, self.failed(self.judge("failing", seen_at_zero=False)))
+        self.assertIn(name, self.failed(self.judge("failing", rollback_at=9.0, write_took=2.0)))
 
     def test_a_failure_after_the_rollback_fails(self):
         self.assertIn("from three seconds after the rollback every answer is the old revision's", self.failed(self.judge("failing", late_failures=1)))

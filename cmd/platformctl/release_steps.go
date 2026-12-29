@@ -196,7 +196,7 @@ func releaseSteps(out io.Writer, args []string) error {
 	fs.Int64Var(&plan.MaxErrorPermille, "max-error-permille", 10, "the highest share of failed requests a step may have, in thousandths")
 	fs.DurationVar(&plan.Grace, "grace", time.Minute, "how long after a step ends its requests may take to finish before the release freezes")
 	fs.DurationVar(&plan.ProofMaxAge, "proof-max-age", time.Minute, "how old an answer of the replicas may be when it is used")
-	candidateArtifact := fs.String("candidate-artifact", "", "what the candidate's replicas must answer with: the artifact that was evaluated")
+	candidateArtifact := fs.String("candidate-artifact", "", "what the candidate's replicas must answer with: the artifact that was evaluated, named as served prints it")
 	stableArtifact := fs.String("stable-artifact", "", "what the old revision's replicas must answer with; empty takes what they all answer now")
 	interval := fs.Duration("interval", 2*time.Second, "the time between two rounds of run")
 	timeout := fs.Duration("timeout", time.Minute, "give up one start, abort, close, status or served after this long")

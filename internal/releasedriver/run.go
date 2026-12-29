@@ -144,6 +144,8 @@ type Runner struct {
 	Report func(Event)
 	// last is what was reported of each candidate, so a wait that repeats is said once.
 	last map[types.UID]string
+	// read is the namespace of each candidate whose counts were read, so that what the reader keeps of it is dropped when its release ends.
+	read map[types.UID]string
 }
 
 // Round steps each release once and returns how many it found.
@@ -154,7 +156,7 @@ func (r *Runner) Round(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("list the inferencedeployments: %w", err)
 	}
 	if r.last == nil {
-		r.last = map[types.UID]string{}
+		r.last, r.read = map[types.UID]string{}, map[types.UID]string{}
 	}
 	found, seen := 0, map[types.UID]bool{}
 	for i := range list.Items {
@@ -167,7 +169,7 @@ func (r *Runner) Round(ctx context.Context) (int, error) {
 		if st, _, err := releasesteps.ReadState(d); err == nil && st.Over() {
 			continue
 		}
-		seen[d.UID] = true
+		seen[d.UID], r.read[d.UID] = true, d.Namespace
 		dec, err := r.Driver.Step(ctx, client.ObjectKeyFromObject(d))
 		ev := Event{Time: r.Driver.Now(), Namespace: d.Namespace, Candidate: d.Name, Action: string(dec.Action), Verdict: string(dec.Verdict), Reason: dec.Reason}
 		// A record that could not be read leaves Next empty, and then there is no plan to read a weight from.
@@ -189,6 +191,18 @@ func (r *Runner) Round(ctx context.Context) (int, error) {
 	for uid := range r.last {
 		if !seen[uid] {
 			delete(r.last, uid)
+		}
+	}
+	// A release that ended or whose candidate is gone is read no more, so the reader keeps nothing of it.
+	forgetter, forgets := r.Driver.Evidence.(interface {
+		Forget(namespace, backendUID string)
+	})
+	for uid, namespace := range r.read {
+		if !seen[uid] {
+			if forgets {
+				forgetter.Forget(namespace, string(uid))
+			}
+			delete(r.read, uid)
 		}
 	}
 	return found, nil

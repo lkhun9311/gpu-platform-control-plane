@@ -142,10 +142,13 @@ def judge(scenario, d):
         c.add("before the rollback the client's failed answers are at most the first weight's share of its requests, and one for each gateway process",
               n > 0 and 0 < len(bad) <= allowed, [len(bad), round(allowed, 1), n])
         # Declared before the first run: three looks of the driver at two seconds each, and the asking of the old revision.
+        # The time is the first look that found weight 0 on the object, because the record's own time is taken before its write.
         first = min((r["ended"] for r in rows if r["status"] >= 500), default=None)
-        figures["secondsFromFirstFailureToRollback"] = None if first is None else round(back - first, 1)
-        c.add("the weight was 0 within %d seconds of the first failed answer" % ROLLBACK_BOUND_S,
-              first is not None and back - first <= ROLLBACK_BOUND_S, figures["secondsFromFirstFailureToRollback"])
+        zero = min((t["at"] for t in timeline if t.get("weight", "").startswith("0/")), default=None)
+        took = None if first is None or zero is None else round(zero - first, 1)
+        figures["secondsFromFirstFailureToRollback"] = took
+        c.add("the weight was seen at 0 within %d seconds of the first failed answer" % ROLLBACK_BOUND_S,
+              took is not None and took <= ROLLBACK_BOUND_S, took)
         late = window(rows, back + 3, math.inf)
         s2, n2 = share(late, lambda r: r["status"] != 200 or r["said"] != "stable")
         figures["requestsNotStableAfterRollback"] = {"share": s2, "of": n2}

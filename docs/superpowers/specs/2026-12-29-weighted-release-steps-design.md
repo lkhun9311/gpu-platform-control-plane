@@ -71,6 +71,8 @@ No write lowers a weight except the one rollback, and none leaves `rolled back`,
 It names the object's UID and digest, the artifact the answering replicas reported, how many answered with it, how many differed or could not be asked, whether every way to the object was covered, and when.
 It holds when the object is the recorded one, the artifact is the one recorded at the start, nothing differed, everything was covered, and it is no older than `proofMaxAge`.
 A replica that answers and names no artifact counts with those that differ, and a release does not start beside an old revision whose artifact has no name.
+The gateway asks a Pod at each of its addresses, and the proof counts the Pod once.
+The artifact's name is the address the engine loaded, with `@` and `%` escaped, and then `@` and the revision when the engine reports one.
 A release starts only with such a proof for the candidate, so a rollout that has not finished cannot be judged by the old Pods' answers.
 It starts only beside an old revision that is proven too and carries no weight of an earlier release.
 A rollback needs a proof for the old revision whose answering replicas are at least those that answered when the release began.
@@ -239,6 +241,9 @@ The design and the diff were each read by a second engine that was asked to refu
 | A process first seen while a cohort settles vanishes before the next look | fixed: it goes on record, as does a replica that gave no answer |
 | A count that went back across a look that failed is compared with nothing | fixed: the earlier count is kept |
 | The first step is stamped before the gateways were read | fixed: the clock is read after every source answered |
+| A Pod with two addresses counts as two replicas of the old revision | fixed: a Pod is counted once, and an answer that names no Pod counts with those that differ |
+| An address that ends in `@v2` reads like another address at revision `v2` | fixed: the address is escaped in the artifact's name |
+| The reader keeps the counts of releases that are over | fixed: the loop drops them when a release ends or its candidate is gone |
 | A pass seen after the grace still promotes | rejected: the cohort is closed, so the evidence is whole; the grace bounds the wait |
 | A gateway that cannot speak the candidate's TLS charges the candidate | rejected: the requests picked for it fail, and that is what the verdict is about |
 | A model whose policy the shared store refuses is refused with weights too | rejected: it was refused before, and the weights do not change it |

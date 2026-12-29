@@ -175,6 +175,13 @@ func witnessRead(w string, ids []string) bool {
 	return slices.Contains(ids, w)
 }
 
+// Remembered is how many backends the reader keeps earlier counts of.
+func (g *GatewayEvidence) Remembered() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.last)
+}
+
 // Forget drops what is remembered of a backend, for a release that is over.
 func (g *GatewayEvidence) Forget(namespace, backendUID string) {
 	g.mu.Lock()
