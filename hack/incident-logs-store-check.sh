@@ -83,6 +83,9 @@ with open(d + "/0.log", "w") as f:
 PY
 }
 numbered gateway-whole 40 closed 0-0 60
+# The kubelet rotated this one's file while no collector ran, so the older half has a time after its name.
+WHOLE="$WORK/pods/${P}_gateway-whole_$U/gateway"
+head -20 "$WHOLE/0.log" >"$WHOLE/0.log.20261229-004124" && sed -i 1,20d "$WHOLE/0.log"
 numbered gateway-hole 40 closed 21-28 60
 numbered gateway-gone 40 open 0-0 120
 # An engine: plain text, a line in the gateway's own format, JSON with text under msg, and one fact many times.

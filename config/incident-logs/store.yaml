@@ -82,6 +82,9 @@ spec:
             # Whichever comes first, and the byte bound leaves room on the volume for merges.
             - -retentionPeriod=7d
             - -retention.maxDiskSpaceUsageBytes=2GiB
+            # The store answers for a line before it is on the disk, and what is only in memory dies with the process.
+            # The collector does not send such a line again, so this is as short as the store allows.
+            - -inmemoryDataFlushInterval=1s
             - -httpListenAddr=127.0.0.1:9429
           securityContext: *restricted
           resources:

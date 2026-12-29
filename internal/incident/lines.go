@@ -212,10 +212,14 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 		start, end := from.Add(-around), to.Add(around)
 		about := func(g LineGap) bool { return !g.From.After(end) && !g.To.Before(start) }
 		// A process with no line in all that time shows only in what it wrote before and after.
-		lives, asked, err := s.spans(ctx, fmt.Sprintf("_time:7d _msg:in(%q, %q, %q)", gateway.LogOpened, gateway.LogMark, gateway.LogClosed), 8*24*time.Hour)
+		lives, again, err := s.spans(ctx, fmt.Sprintf("_time:7d _msg:in(%q, %q, %q)", gateway.LogOpened, gateway.LogMark, gateway.LogClosed), 8*24*time.Hour)
 		if err != nil {
 			unread(err)
 			return
+		}
+		// A store that holds none of these lines gives no time with them, and the first answer's stands.
+		if again.After(asked) {
+			asked = again
 		}
 		judged := end
 		if latest := asked.Add(-settle - quiet); latest.Before(judged) {

@@ -15,11 +15,16 @@ extensions:
 receivers:
   filelog/platform:
     # An install under other namespaces changes these four, or its lines are not collected.
+    # The end of each pattern takes the file the kubelet rotated last too, which has a time after .log.
+    # Without it a collector that was away over one rotation never reads the rest of that file.
     include:
-      - /var/log/pods/gpu-platform-control-plane-system_gateway-*_*/gateway/*.log
-      - /var/log/pods/gpu-platform-control-plane-system_*controller-manager-*_*/manager/*.log
-      - /var/log/pods/control-api_control-api-*_*/control-api/*.log
-      - /var/log/pods/billing_billing-*_*/billing/*.log
+      - /var/log/pods/gpu-platform-control-plane-system_gateway-*_*/gateway/*.log*
+      - /var/log/pods/gpu-platform-control-plane-system_*controller-manager-*_*/manager/*.log*
+      - /var/log/pods/control-api_control-api-*_*/control-api/*.log*
+      - /var/log/pods/billing_billing-*_*/billing/*.log*
+    # The kubelet compresses a file at the rotation after its own, and what is only there is lost.
+    # Reading those with "compression: auto" lost more lines at one missed rotation than leaving them out.
+    exclude: &compressed [/var/log/pods/*/*/*.gz, /var/log/pods/*/*/*.tmp]
     # From the beginning, because a Pod may have written its last line before its file was found.
     start_at: beginning
     include_file_path: true
@@ -33,7 +38,8 @@ receivers:
   filelog/engine:
     include:
       # The operator names the engine container server.
-      - /var/log/pods/*/server/*.log
+      - /var/log/pods/*/server/*.log*
+    exclude: *compressed
     start_at: beginning
     include_file_path: true
     poll_interval: 200ms

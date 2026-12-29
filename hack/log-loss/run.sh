@@ -393,7 +393,7 @@ one_cell() {
   wait_for "the gateway to serve" 60 serves || return 1
   in_client mkdir -p "$w" || return 1
   start_in_client "$w/ledger.err" ledger --out "$w/ledger.jsonl" --namespace "$SYS" --stop "$w/stop-ledger" || return 1
-  start_in_client "$w/watch.err" watch --out "$w/watch.jsonl" --cell "$prefix" --stop "$w/stop-watch" || return 1
+  start_in_client "$w/watch.err" watch --out "$w/watch.jsonl" --flood "$flood" --cell "$prefix" --stop "$w/stop-watch" || return 1
   watch_rotation "$node" "$pod" >"$d/files.txt" &
   rotate_pid=$!
   PIDS+=("$rotate_pid")
@@ -423,11 +423,7 @@ one_cell() {
   in_client touch "$w/stop-ledger" "$w/stop-watch" || return 1
   wait_for "the records to close" 60 in_client sh -c "tail -qn1 $w/ledger.jsonl $w/watch.jsonl | grep -c closed | grep -qx 2" || return 1
   in_client python3 /script/client.py dump --out "$w/stored.jsonl" --cell "$prefix" >>"$LOG" 2>&1 || return 1
-  # The last request the client finished within five seconds of the fault, or of the middle where there is none.
-  id=$(in_client python3 -c '
-import json, sys
-best = max((r["ended"], r["id"]) for r in map(json.loads, open(sys.argv[1])) if r.get("done") and r["ended"] < float(sys.argv[2]) + 5)
-print(best[1])' "$w/load.jsonl" "$at") || return 1
+  id=$(in_client python3 /script/client.py pick --load "$w/load.jsonl" --stored "$w/stored.jsonl" --at "$at" --fault "$([ "$fault" = - ] && echo 0 || echo 1)") || return 1
   in_client python3 /script/client.py report --out "$w/report.json" --id "$id" --namespace "$SYS" >>"$LOG" 2>&1 || return 1
   k -n "$CNS" exec client -- tar -C "$w" -cf - . | tar -C "$d" -xf - || return 1
   gzip -9 <"$d/stored.jsonl" >"$d/stored.jsonl.gz"

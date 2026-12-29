@@ -72,23 +72,31 @@ MUTANTS = (
     ("a refutation is hidden by a missing cell", 'return 1 if refuted else 2 if open_ else 0', 'return 2 if open_ else 1 if refuted else 0'),
     ("a rehearsal is a result", "if a.reps < REPS else", "if False else"),
 )
+# The report is asked about one request, and one from before the loss would say that a named loss was not named.
+CLIENT_MUTANTS = (
+    ("a loss is asked about at the middle", "            before = min(sent[i] for i in lost)\n", ""),
+    ("a fault is asked about at the first loss", "    if not a.fault:", "    if True:"),
+)
 
 
 def main():
-    with open(os.path.join(HERE, "score.py"), encoding="utf-8") as f:
-        source = f.read()
+    source = {}
+    for name in ("score.py", "client.py"):
+        with open(os.path.join(HERE, name), encoding="utf-8") as f:
+            source[name] = f.read()
     left = 0
     # First without a mutant: tests that already fail would catch every one of them and show nothing.
-    for name, old, new in (("nothing", "", ""), *MUTANTS):
-        if old and source.count(old) != 1:
-            print(f"STALE    {name}: its text is in score.py {source.count(old)} times")
+    for of, name, old, new in (("score.py", "nothing", "", ""), *(("score.py", *m) for m in MUTANTS), *(("client.py", *m) for m in CLIENT_MUTANTS)):
+        if old and source[of].count(old) != 1:
+            print(f"STALE    {name}: its text is in {of} {source[of].count(old)} times")
             left += 1
             continue
         with tempfile.TemporaryDirectory() as d:
             for f in ("cells.py", "test_loss.py"):
                 shutil.copy(os.path.join(HERE, f), d)
-            with open(os.path.join(d, "score.py"), "w", encoding="utf-8") as f:
-                f.write(source.replace(old, new) if old else source)
+            for name_of, text in source.items():
+                with open(os.path.join(d, name_of), "w", encoding="utf-8") as f:
+                    f.write(text.replace(old, new) if old and name_of == of else text)
             r = subprocess.run([sys.executable, "-B", "-m", "unittest", "-f", "test_loss"], cwd=d, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300, check=False)
         if not old:
             if r.returncode != 0:
@@ -99,7 +107,8 @@ def main():
         if r.returncode == 0 or "SyntaxError" in r.stderr or "FAILED" not in r.stderr:
             print(f"SURVIVED {name}")
             left += 1
-    print(f"{len(MUTANTS) - left} of {len(MUTANTS)} mutants caught")
+    of = len(MUTANTS) + len(CLIENT_MUTANTS)
+    print(f"{of - left} of {of} mutants caught")
     return 1 if left else 0
 
 

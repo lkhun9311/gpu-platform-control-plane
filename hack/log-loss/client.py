@@ -5,6 +5,7 @@
   ledger  copies the gateway's usage ledger once a second, as the control API does, so rows survive the gateway
   watch   asks the log store every two seconds how many different lines of a cell it holds, and how many of them are old
   dump    copies every stored line of a cell
+  pick    prints the request that the report is asked about
   report  asks the log store's own command about one request
 
 Every file is JSON lines, and the last line of a finished one is {"closed": N}, so a cut file is seen.
@@ -141,13 +142,16 @@ def store(query, timeout=60):
 def watch(a):
     """Lines older than the cutoff are counted apart, so a new line cannot stand for an old one that has not come."""
     out = Out(a.out)
+    # To count different lines the store keeps every number in memory, and a flood's million of them went past its limit.
+    # No rule reads what a flood's watch counts, so there a line stored twice may count twice.
+    count = "count()" if a.flood else "count_uniq(log_writer, line_no)"
     while not os.path.exists(a.stop):
         t = time.time()
         cutoff = round(t - FRESH_S, 3)
         before = datetime.datetime.fromtimestamp(cutoff, datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         try:
-            got = list(store(f'request_id:="{a.cell}-"* | stats by (tenant) count_uniq(log_writer, line_no) held, '
-                             f'count_uniq(log_writer, line_no) if (_time:[1970-01-01T00:00:00Z, {before})) old', 10))
+            got = list(store(f'request_id:="{a.cell}-"* | stats by (tenant) {count} held, '
+                             f'{count} if (_time:[1970-01-01T00:00:00Z, {before})) old', 10))
             out.write({"t": t, "cutoff": cutoff, **{k: {r["tenant"]: int(r[k]) for r in got} for k in ("held", "old")}})
         except (OSError, ValueError, KeyError) as e:
             out.write({"t": t, "error": f"{type(e).__name__}: {e}"[:200]})
@@ -163,6 +167,31 @@ def dump(a):
     out.close()
 
 
+def pick(a):
+    """The last request that was answered in full before the time a report is wanted of.
+
+    A cell with a fault says that time itself.
+    Where nothing was broken it is the first loss, because a report on a request from before it has no reason to name one.
+    """
+    ended, sent, have = {}, {}, {}
+    with open(a.load, encoding="utf-8") as f:
+        for r in map(json.loads, f):
+            if "sent" in r:
+                sent[r["id"]] = r["sent"]
+            elif r.get("done"):
+                ended[r["id"]] = r["ended"]
+    before = a.at + 5
+    if not a.fault:
+        with open(a.stored, encoding="utf-8") as f:
+            for r in map(json.loads, f):
+                if "_msg" in r:
+                    have.setdefault(r["request_id"], set()).add(r["_msg"])
+        lost = [i for i in ended if len(have.get(i, ())) < 3]
+        if lost:
+            before = min(sent[i] for i in lost)
+    return max((t, i) for i, t in ended.items() if t < before)[1]
+
+
 def report(a):
     r = subprocess.run(["/work/platformctl", "incident", "-request-id", "-", "-format", "json", "-gateway-namespace", a.namespace,
                         "-logs-url", STORE.split("/select")[0], "-logs-credentials", "/keys/reader"],
@@ -173,8 +202,8 @@ def report(a):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("command", choices=("load", "ledger", "watch", "dump", "report"))
-    p.add_argument("--out", required=True)
+    p.add_argument("command", choices=("load", "ledger", "watch", "dump", "pick", "report"))
+    p.add_argument("--out", default="")
     p.add_argument("--cell", default="")
     p.add_argument("--host", default="")
     p.add_argument("--namespace", default="")
@@ -183,8 +212,12 @@ def main():
     p.add_argument("--rate", type=float, default=0)
     p.add_argument("--seconds", type=float, default=0)
     p.add_argument("--flood", type=int, default=0)
+    p.add_argument("--load", default="")
+    p.add_argument("--stored", default="")
+    p.add_argument("--at", type=float, default=0)
+    p.add_argument("--fault", type=int, default=0)
     a = p.parse_args()
-    {"load": load, "ledger": ledger, "watch": watch, "dump": dump, "report": report}[a.command](a)
+    {"load": load, "ledger": ledger, "watch": watch, "dump": dump, "pick": lambda a: print(pick(a)), "report": report}[a.command](a)
 
 
 if __name__ == "__main__":

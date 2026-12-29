@@ -7,11 +7,13 @@ import json
 import os
 import sys
 import tempfile
+import types
 import unittest
 import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import client  # noqa: E402
 import score as s  # noqa: E402
 from cells import CELLS, TENANTS  # noqa: E402
 
@@ -261,6 +263,29 @@ class Refuted(unittest.TestCase):
         c.lose(lambda t: FAULT - 3 < t)
         c.missing = 0
         self.assertEqual(c.score()["refuted"], [])
+
+
+class Pick(unittest.TestCase):
+    """Which request the report is asked about."""
+
+    def pick(self, short=(), fault=0):
+        with tempfile.TemporaryDirectory() as d:
+            with open(d + "/load", "w", encoding="utf-8") as f, open(d + "/stored", "w", encoding="utf-8") as g:
+                for i in range(100):
+                    f.write(json.dumps({"id": f"r{i}", "sent": T0 + i}) + "\n" + json.dumps({"id": f"r{i}", "ended": T0 + i + 0.5, "done": True}) + "\n")
+                    for msg in s.WRITES[: 1 if i in short else 3]:
+                        g.write(json.dumps({"request_id": f"r{i}", "_msg": msg}) + "\n")
+                f.write(json.dumps({"closed": 200}) + "\n")
+                g.write(json.dumps({"closed": 0}) + "\n")
+            return client.pick(types.SimpleNamespace(load=d + "/load", stored=d + "/stored", at=T0 + 30, fault=fault))
+
+    # Mutations that turn this red: ask about the middle although lines were lost later; ask about a request that lost one.
+    def test_a_loss_where_nothing_was_broken_is_asked_about_at_its_own_time(self):
+        self.assertEqual(self.pick(short=range(80, 90)), "r79")
+
+    def test_a_fault_or_a_whole_cell_is_asked_about_at_the_time_given(self):
+        self.assertEqual(self.pick(), "r34")
+        self.assertEqual(self.pick(short=range(80, 90), fault=1), "r34")
 
 
 class Refuses(unittest.TestCase):
