@@ -50,6 +50,8 @@ cd "$(dirname "$0")/../.." || exit 2
 . hack/lib/kind-owned.sh || exit 2
 # shellcheck source=hack/lib/studies-session.sh
 . hack/lib/studies-session.sh || exit 2
+# shellcheck source=hack/lib/redact-identifiers.sh
+. hack/lib/redact-identifiers.sh || exit 2
 CLUSTER_NAME=studies-eks
 # Not kind-<name>: see above.
 CTX=studies-eks-rehearsal
@@ -151,6 +153,12 @@ finish() {
     # The Pods wrote the volumes as other users, so a container removes them.
     [ ! -d "$WORK/volumes" ] || docker run --rm -v "$WORK:/w" busybox:1.37.0 rm -rf /w/volumes >>"$LOG" 2>&1 || log "remove $WORK/volumes by hand"
     rm -rf "$WORK"
+  fi
+  # The logs name this machine's paths and the cluster's addresses, and the record is committed to a public repository.
+  # They go before the seal, so the seal is of the bytes that are committed; without them the record is not a pass.
+  if ! redact_identifiers "$OUT" >"$OUT/redacted.txt" 2>&1; then
+    echo "the record's identifiers could not be taken out; do not commit $OUT" >&2
+    sed -i 's/^result=.*/result=FAIL/' "$OUT/rehearsal.txt"
   fi
   if sums=$(set -o pipefail; cd "$OUT" && find . -type f ! -path ./SHA256SUMS -print0 | sort -z | xargs -0 sha256sum); then
     printf '%s\n' "$sums" >"$OUT/SHA256SUMS"
