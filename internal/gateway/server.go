@@ -1089,6 +1089,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		advanced = tryBackendsObserved(rec, r, urls, tracedTransport{base: s.transportFor(ctx, w, pl), tracer: s.tracer()}, func(code int, final bool) {
 			upstreamErrors.WithLabelValues(tenant, meta.Model).Inc()
 			lastFailure = code
+			routed.step.failed()
 			if final {
 				rec.code = code
 			}
@@ -1107,6 +1108,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	rs.cutShort(cut)
 	countCutShort(tenant, meta.Model, cut)
 	rec.code = publishedCode(rec.answered, rec.code, lastFailure)
+	routed.step.finish(rec.code, rec.answered, cut, pl.grant.ended.Load())
 	s.resent(re, rs, tr, tenant, meta.Model, rec.code, cut)
 	pl.pick.finish(rec.code, cut == "")
 	so.proxied()
@@ -1195,6 +1197,11 @@ func (tr *requestTrace) observeRecordStage(began time.Time) {
 // policy the candidates come back as they were and all three do nothing.
 func (s *Server) route(w http.ResponseWriter, targets []*BackendRef, tenant, model string, input int,
 	body func() (io.ReadCloser, error)) ([]*BackendRef, routingDecision) {
+	// A release in steps declares a weight on its candidate, and while it does the weights choose the head.
+	if ordered, dec, weighted := s.routerFor().routeByWeight(targets, model); weighted {
+		dec.setHeaders(w.Header())
+		return ordered, dec
+	}
 	policy := routingPolicyFor(targets)
 	if policy == "" {
 		return targets, routingDecision{done: func() {}, move: func(*BackendRef) {}, firstContent: func() {}}

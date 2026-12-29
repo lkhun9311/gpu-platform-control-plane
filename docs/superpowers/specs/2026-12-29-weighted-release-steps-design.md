@@ -34,6 +34,8 @@ A pick is counted as started when it is made, before admission, and keeps its ep
 A reply the client left, a request the gateway refused or never sent, and the fallback's own outcome are unjudged or not counted.
 Each process remembers the epoch it credits for a model and moves on when a pick or a scrape sees a new one in its cache.
 From then on it credits nothing to the old epoch, and the scrape that says so carries the counts, read under one lock.
+The series are `gpuaas_gateway_release_step_picks_total{namespace,name,uid,epoch,outcome}` and `gpuaas_gateway_release_step_epoch{namespace,model,epoch}`.
+A request admitted to the candidate is not ended by a step to another weight, and is ended by a step to 0.
 
 **A step is judged on a closed cohort.**
 A step has a fixed observation time.

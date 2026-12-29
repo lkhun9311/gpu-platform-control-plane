@@ -117,11 +117,15 @@ type router struct {
 	// Only PendingPrefill charges it, so under every other policy it stays empty.
 	pending map[string]int
 	index   *prefixIndex
+	// sets and steps are the weighted models and their picks per epoch (weighted.go).
+	sets  map[string]*weightedSet
+	steps map[stepKey]*stepCounts
 }
 
 func newRouter(cfg RoutingConfig) *router {
 	return &router{cfg: cfg, next: map[string]uint64{}, outstanding: map[string]int{}, pending: map[string]int{},
-		index: newPrefixIndex(cfg.CapacityChunks, cfg.MaxBackends)}
+		index: newPrefixIndex(cfg.CapacityChunks, cfg.MaxBackends),
+		sets:  map[string]*weightedSet{}, steps: map[stepKey]*stepCounts{}}
 }
 
 // routingDecision is what the router chose, and what the response and the metrics report about it.
@@ -144,6 +148,8 @@ type routingDecision struct {
 	// firstContent releases the pending prefill charge, because the engine has finished this request's prompt by the
 	// time it emits content.
 	firstContent func()
+	// step follows a weighted pick to its outcome, and is nil for every other decision.
+	step *stepTally
 }
 
 // routeKey names a backend in the router's maps: its InferenceDeployment, or its URL when a test gave it none.

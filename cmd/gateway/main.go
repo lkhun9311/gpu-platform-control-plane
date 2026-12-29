@@ -552,6 +552,10 @@ func main() {
 		log.Error(err, "register the backend admission gauge")
 		os.Exit(1)
 	}
+	if err := s.RegisterReleaseStepMetric(); err != nil {
+		log.Error(err, "register the release step counts")
+		os.Exit(1)
+	}
 	s.ReportBackendState(admissionReportBackendState)
 	s.EnforceBenchmarkProfile(enforceBenchmarkProfile)
 	s.BindPriority(bindPriority)
