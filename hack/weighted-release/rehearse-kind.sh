@@ -175,9 +175,10 @@ run k -n "$NS" rollout status "$OPDEP" --timeout=180s || die "operator rollout"
 apply_kustomization config/gateway || die "gateway"
 k -n "$NS" create secret generic gateway-api-keys --from-literal=$KEY=$TENANT >>"$LOG" 2>&1 || die "api keys"
 # Two replicas, so that a cohort's counts are in more than one process and one of them can be replaced.
-k -n "$NS" get deploy gateway -o json \
-  | jq --arg img "gateway:$TAG" '.spec.template.spec.containers[0].image = $img | .spec.replicas = 2' \
-  | k replace -f - >>"$LOG" 2>&1 || die "gateway image and replicas"
+# A patch names no version, so the status that the deployment controller writes meanwhile is no conflict.
+run k -n "$NS" patch deploy gateway --type=json \
+  -p '[{"op":"replace","path":"/spec/template/spec/containers/0/image","value":"gateway:'"$TAG"'"},{"op":"replace","path":"/spec/replicas","value":2}]' \
+  || die "gateway image and replicas"
 run k -n "$NS" rollout status deploy/gateway --timeout=180s || die "gateway rollout"
 # The admission policy that holds the weight and the record for the release identity.
 run k apply --server-side -f config/policy/release-owned-fields.yaml || die "release policy"
