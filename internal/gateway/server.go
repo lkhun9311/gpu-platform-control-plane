@@ -1035,17 +1035,21 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// Logged, because the client then sees its stream end with the 200 it already had, and nothing else says why.
 	// Flagged too, so a response it cut can be told apart from one its client or upstream cut.
 	var idleExpired atomic.Bool
+	// Either ending below also bounds the write to the client, so a client that is not reading cannot keep the handler.
+	wc := newClientWriteCut(w)
+	defer wc.stop()
 	idle := newIdleWatch(s.bodyIdleBound(), func() {
 		log.FromContext(ctx).Info("ending a response its upstream left silent past the idle bound",
 			"bound", s.bodyIdleBound().String())
 		idleExpired.Store(true)
 		so.end(endCut)
+		wc.cut()
 		cancelAttempt()
 	})
 	defer idle.stop()
-	leaseLost, stopLeaseWatch := watchLeaseLoss(lease, func() { so.end(endCut); cancelAttempt() })
+	leaseLost, stopLeaseWatch := watchLeaseLoss(lease, func() { so.end(endCut); wc.cut(); cancelAttempt() })
 	defer stopLeaseWatch()
-	tw := &eventTailWriter{ResponseWriter: w}
+	tw := &eventTailWriter{ResponseWriter: w, stall: wc}
 	rec := &statusRecorder{ResponseWriter: ut.clientWriter(tw), code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onActivity: idle.touch,
 		stream: newStreamTiming(entry, tenant, meta.Model)}
 	// A request is pending prefill on its backend until its first content reaches the client, or until it ends
@@ -1097,6 +1101,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			rl.movedTo(urls[i].Host)
 		}, re)
 	}, clientCtx, &idleExpired, leaseLost)
+	wc.settle(cut)
 	pl.grant.giveBack(admitter, meta, reason, start)
 	// Before the closing event below, whose write can wait two seconds for a client that may leave meanwhile.
 	so.stopped(cut)

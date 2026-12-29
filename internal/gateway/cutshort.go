@@ -90,8 +90,7 @@ var cutShortMessages = map[string]string{
 }
 
 // errorEventWriteTimeout bounds the one write of the closing error event.
-// The API server has no write timeout, so a client that stopped reading would otherwise hold the handler in this write
-// and keep the request's accounting and reservations from ever being released.
+// The API server has no write timeout, so the write needs a bound of its own for the handler to return.
 const errorEventWriteTimeout = 2 * time.Second
 
 // hasDirective reports whether a Cache-Control value carries the named directive.
@@ -169,13 +168,17 @@ type eventTailWriter struct {
 	// bytes seen so far, which can span writes.
 	started bool
 	bomLen  int
+	// stall is told of each write and flush to the client, so an ended response can end one that is still waiting.
+	stall *clientWriteCut
 }
 
 // utf8BOM is the byte order mark an event stream may begin with, which clients discard.
 const utf8BOM = "\xef\xbb\xbf"
 
 func (t *eventTailWriter) Write(b []byte) (int, error) {
+	t.stall.enter()
 	n, err := t.ResponseWriter.Write(b)
+	t.stall.leave()
 	if !t.checked {
 		t.checked = true
 		t.sse = isEventStream(t.Header())
@@ -244,12 +247,16 @@ func (t *eventTailWriter) endLine() {
 
 func (t *eventTailWriter) Flush() {
 	if f, ok := t.ResponseWriter.(http.Flusher); ok {
+		t.stall.enter()
 		f.Flush()
+		t.stall.leave()
 	}
 }
 
 // FlushError passes a failed flush back up, as codeWriter does.
 func (t *eventTailWriter) FlushError() error {
+	t.stall.enter()
+	defer t.stall.leave()
 	return http.NewResponseController(t.ResponseWriter).Flush()
 }
 
