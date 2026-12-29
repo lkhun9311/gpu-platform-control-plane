@@ -74,6 +74,7 @@ go:cmd/workloadrunctl	runs the drawn WorkloadRun controller alone, for one evide
 go:internal/bench	scores the studies
 go:internal/reclaimoracle	the search of cmd/reclaimoracle, which runs in no cluster
 go:internal/controller/admit_to_running.go	a time derived for the MLTrainingJob status
+go:internal/controller/inference_gpu_use.go	counts a node's requested GPUs once for the drawn serving reconcile and keeps the answer briefly
 go:internal/controller/inference_kserve.go	the KServe backend, off by default and named in the README
 go:internal/controller/metrics.go	the operator's metric names
 go:internal/controller/takeover_failpoint_off.go	a crash point built only for the takeover drill
