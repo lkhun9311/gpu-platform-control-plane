@@ -77,6 +77,8 @@
 #                     comes too late; it needs LATE_CONFIRM, and hack/lib/late-session.sh documents its settings.
 #                     STUDY=wronganswers buys two g5.xlarge on Spot in the `gpu` group and counts the answers a rollout sends
 #                     from the wrong model; it needs WRONG_CONFIRM, and hack/lib/wrong-session.sh documents its settings.
+#                     STUDY=kindstudies repeats on two t3.large, without a GPU, the studies that have run only on kind,
+#                     first the metering of three gateway replicas; it needs STUDIES_CONFIRM, and hack/lib/studies-session.sh documents its settings.
 #   INTEGRATION_ONLY  with INTEGRATION=yes and STUDY=holdcap, skip the registered cells and run only the integration
 #                     phases on the study's serve-ready engine while keeping its STUDY_ID and Spot ceiling (default no)
 #   INTEGRATION_AFTER with INTEGRATION=yes, keep the integration stack and run this command against it before teardown
@@ -584,9 +586,9 @@ case "$STUDY" in
     ;;
   # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
   e2e) ;;
-  # Their settings and gates are in hack/lib/sched-session.sh, hack/lib/late-session.sh and hack/lib/wrong-session.sh and run below, once the variables they fill exist.
-  sched | late | wronganswers) ;;
-  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, release, failover, observe, e2e, sched, late, wronganswers)" ;;
+  # Their settings and gates are in hack/lib/sched-session.sh, hack/lib/late-session.sh, hack/lib/wrong-session.sh and hack/lib/studies-session.sh and run below, once the variables they fill exist.
+  sched | late | wronganswers | kindstudies) ;;
+  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, release, failover, observe, e2e, sched, late, wronganswers, kindstudies)" ;;
 esac
 # A card count the session would ignore must not read as a two-card run.
 [[ "$STUDY" == release || "$STUDY" == failover || -z "$RELEASE_CARDS" ]] || die "RELEASE_CARDS is read only with STUDY=release, not STUDY=${STUDY:-none}"
@@ -1293,7 +1295,7 @@ if [[ "$STUDY" == e2e ]]; then
   done
 fi
 
-if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == gpucase || "$STUDY" == sched || "$STUDY" == late || "$STUDY" == wronganswers || "$STUDY" == e2e ]]; then
+if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == gpucase || "$STUDY" == sched || "$STUDY" == late || "$STUDY" == wronganswers || "$STUDY" == kindstudies || "$STUDY" == e2e ]]; then
   # The nightly destroy removes the whole cluster and neither deadline covers it. Its cron has been seen to drift
   # by hours, so a time window is not enough: a destroy run queued or in progress refuses too, and the residual
   # risk -- a late cron firing inside the session -- is the operator's to rule out by disabling the workflow.
@@ -1356,6 +1358,13 @@ if [[ "$STUDY" == wronganswers ]]; then
   # shellcheck source=hack/lib/wrong-session.sh
   . hack/lib/wrong-session.sh || die "could not source hack/lib/wrong-session.sh"
   wrong_gates
+fi
+
+# --- STUDY=kindstudies: what must hold before anything is built (hack/lib/studies-session.sh) ----------
+if [[ "$STUDY" == kindstudies ]]; then
+  # shellcheck source=hack/lib/studies-session.sh
+  . hack/lib/studies-session.sh || die "could not source hack/lib/studies-session.sh"
+  studies_gates
 fi
 
 # --- The account, read before anything is created -----------------------------------------------------
@@ -1460,6 +1469,12 @@ if [[ "$STUDY" == failover && -n "$CREDENTIAL_PIN" ]]; then
   why="$(restart_credential_expiry_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)) \
     <<<"{\"Expiration\": \"${AWS_CREDENTIAL_EXPIRATION:-}\"}")" ||
     die "the pinned credential would not outlast the session after failover preparation: $why"
+fi
+
+# --- STUDY=kindstudies: its images, before the lease and watchdog are armed ----------------------------
+if [[ "$STUDY" == kindstudies ]]; then
+  why="$(studies_prepare)" || die "STUDY=kindstudies: $why; no cluster is built"
+  log "STUDY=kindstudies: $why"
 fi
 
 # --- The session lease, armed before the kill switch and before anything is created --------------------
@@ -3576,6 +3591,22 @@ if [[ "$STUDY" == e2e ]]; then
   fi
 fi
 
+# --- STUDY=kindstudies: the studies that have run only on kind (hack/lib/studies-session.sh) --------------------
+if [[ "$STUDY" == kindstudies ]]; then
+  # The driver deletes the claims' volumes only while the cluster stands, so an error or a signal releases them first.
+  trap 'studies_release' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  if ((failures > 0)); then
+    bad "the GitOps baseline failed ($failures check(s)), so no study runs"
+  else
+    studies_run || true
+  fi
+  studies_release || true
+  trap - EXIT INT TERM HUP
+fi
+
 # STUDY=observe: the collector fault cell on the card the GPU block left up, then the card's release.
 if [[ "${OBSERVE_FAULT_DUE:-0}" == 1 ]]; then
   observe_fault_cell || true
@@ -3673,6 +3704,11 @@ fi || {
   fi
   exit 1
 }
+
+# Before the census below, which names a volume that is left and deletes none.
+if [[ "$STUDY" == kindstudies ]]; then
+  studies_sweep || true
+fi
 
 # Destroy reporting success is not the same fact as nothing being left -- and the tag API answers a
 # different question from "what is still billing".

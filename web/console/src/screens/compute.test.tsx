@@ -50,6 +50,10 @@ describe("GPU nodes", () => {
     expect(kinds({ ...NODE, holders: [], gpusHeld: null })).toEqual(["unknown", "unknown", "unknown", "unknown"]);
   });
 
+  it("does not call a card free on a node that did not say how many it offers", () => {
+    expect(kinds({ ...NODE, gpusAllocatable: null })).toEqual(["colour of team-a", "colour of team-a", "unknown", "unknown"]);
+  });
+
   it("gives no total where one node did not say", async () => {
     render(<GpuNodes api={fakeApi({ listNodes: () => live(nodes({ nodes: [NODE, { ...NODE, name: "n2", gpusHeld: null, holders: [] }] })) })} />);
     expect(await figure("GPUs in use")).toHaveTextContent("—");
@@ -100,6 +104,15 @@ describe("Queues and quotas", () => {
     expect(screen.queryByText("Nothing waits")).toBeNull();
   });
 
+  it("does not call every queue open while one has no state", async () => {
+    const { data } = await createSampleApi().listQueues();
+    const listQueues = () => live({ ...data, truncated: false, clusterQueues: data.clusterQueues.map((q) => ({ ...q, active: q.active === false ? true : q.active })).map((q, i) => (i === 0 ? { ...q, active: null } : q)) }) as never;
+    render(<Queues api={{ ...createSampleApi(), listQueues }} />);
+    const tile = (await screen.findByText("Queues", { selector: "li *" })).closest("li") as HTMLElement;
+    expect(tile).toHaveTextContent("1 not known to be open");
+    expect(tile).not.toHaveTextContent("all of them open");
+  });
+
   it("shows a quota whose use is not known without a bar and without a total", async () => {
     const q = { name: "a", tenant: "team-a", namespace: "a", gpuLimit: 4, gpusUsed: 4, usedFrom: "resourceQuota", requestsPerMinute: 60, burst: 10, phase: "Synced", phaseSince: null };
     const other = { ...q, name: "c", tenant: "team-c", gpusUsed: null, requestsPerMinute: null, burst: null, phase: "Degraded", message: "it exists already" };
@@ -108,6 +121,17 @@ describe("Queues and quotas", () => {
     expect(await figure("GPUs in use")).toHaveTextContent("—");
     expect(screen.getByRole("row", { name: /team-c/ })).toHaveTextContent("it exists already");
     expect(await figure("At their limit")).toHaveTextContent("At their limit—at least 1 with no room left");
+  });
+});
+
+describe("Quotas in force", () => {
+  it("does not say that every quota is in force while one is still being set up", async () => {
+    const q = { name: "a", tenant: "team-a", namespace: "a", gpuLimit: 4, gpusUsed: 1, usedFrom: "resourceQuota", requestsPerMinute: 60, burst: 10, phase: "Synced", phaseSince: null };
+    const listQuotas = () => live({ sources: { quotaPolicies: OK }, truncated: false, quotas: [q, { ...q, name: "b", tenant: "team-b", phase: "Pending" }] });
+    render(<Quotas api={fakeApi({ listQuotas })} />);
+    const tile = (await screen.findByText("Quotas", { selector: "li *" })).closest("li") as HTMLElement;
+    expect(tile).toHaveTextContent("1 not in force yet");
+    expect(tile).not.toHaveTextContent("all of them in force");
   });
 });
 
@@ -229,11 +253,27 @@ describe("Tenants, keys and invoices", () => {
     expect(screen.queryByText(/complete until/)).toBeNull();
   });
 
+  it("tells no time since the records were read from a list of gateways that was cut", async () => {
+    const source = { source: "gw-0", configured: true, holdsInvoices: true, caughtUp: "2026-12-28T09:00:00Z", stoppedAt: null };
+    render(<UsageRecords api={{ ...createSampleApi(), listUsageSources: () => live({ sources: [source], truncated: true }) as never }} route={parseRoute("#/records?tenant=tenant-a")} />);
+    const tile = (await screen.findByText("Records read until")).closest("li") as HTMLElement;
+    expect(tile).toHaveTextContent("the rest is not in this answer");
+    expect(tile).not.toHaveTextContent("ago");
+  });
+
   it("does not call every invoice final when the list was cut", async () => {
     const { data } = await createSampleApi().listInvoices("tenant-a");
     const listInvoices = () => live({ ...data, truncated: true, invoices: data.invoices.map((i) => ({ ...i, final: true })) }) as never;
     render(<Invoices api={{ ...createSampleApi(), listInvoices }} own="tenant-a" route={parseRoute("#/invoices")} />);
     expect((await screen.findByText("Not final")).closest("li")).toHaveTextContent("Not final—the rest is not in this answer");
+  });
+
+  it("does not say that no invoice is final when the list was cut and none of the seen ones is", async () => {
+    const { data } = await createSampleApi().listInvoices("tenant-a");
+    const listInvoices = () => live({ ...data, truncated: true, invoices: data.invoices.map((i) => ({ ...i, final: false })) }) as never;
+    render(<Invoices api={{ ...createSampleApi(), listInvoices }} own="tenant-a" route={parseRoute("#/invoices")} />);
+    expect((await screen.findByText("Last final invoice")).closest("li")).toHaveTextContent("the rest is not in this answer");
+    expect(screen.queryByText("none is final yet")).toBeNull();
   });
 
   it("tells how far a gateway was read apart from when it stopped, and counts one that is configured again", async () => {
@@ -272,6 +312,14 @@ describe("Models and deployments", () => {
     const sample = createSampleApi("tenant-a");
     render(<Models api={{ ...sample, listModels: () => live({ tenant: "tenant-a", models: [] }) as never }} mayChat />);
     await waitFor(() => expect(screen.getByText("Models ready").closest("li")).toHaveTextContent(/^Models ready0 of/));
+  });
+
+  it("does not take the gateway's list when it was made for another tenant than the one asked for", async () => {
+    const sample = createSampleApi("tenant-a");
+    render(<Models api={{ ...sample, listModels: () => live({ tenant: "tenant-b", models: ["m-b"] }) as never }} mayChat tenant="tenant-a" />);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByText("Offered by the gateway").closest("li")).toHaveTextContent("—");
+    expect(screen.queryByText("m-b")).toBeNull();
   });
 
   it("does not ask the gateway for somebody who may not chat, because a refusal would end the session", async () => {

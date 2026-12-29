@@ -38,7 +38,8 @@ export function cellsOf(n: GpuNode, colour: (tenant: string) => string, watched:
   // A free card on a node that takes no new work is not to be had, and must not be counted as room.
   const open = nodeState(n, watched).tone === "ok";
   // The same node would be open if its health were known to be good, so nobody can say what its free cards are.
-  const spare = open ? { kind: "free", name: "free" } : nodeState(n, true).tone === "ok" ? { kind: "unknown", name: "not held, faults not known" } : { kind: "off", name: "not offered" };
+  // A node that did not say how many cards it offers has not said that the cards nobody holds are to be had.
+  const spare = n.gpusAllocatable === null ? { kind: "unknown", name: "not held, offer not known" } : open ? { kind: "free", name: "free" } : nodeState(n, true).tone === "ok" ? { kind: "unknown", name: "not held, faults not known" } : { kind: "off", name: "not offered" };
   const cells = [...held, ...Array.from({ length: free }, () => spare)];
   return [...cells, ...Array.from({ length: Math.max(all - cells.length, 0) }, () => ({ kind: "off", name: "not offered" }))];
 }

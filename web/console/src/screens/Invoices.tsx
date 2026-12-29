@@ -43,7 +43,7 @@ function List({ api, tenant, side }: { api: ConsoleApi; tenant: string; side: Re
           <>
             <KpiRow
               items={[
-                { label: "Last final invoice", value: last ? fmtUsdText(last.totalUsd) : "—", hint: last ? windowText(last) : "none is final yet" },
+                { label: "Last final invoice", value: last ? fmtUsdText(last.totalUsd) : "—", hint: last ? windowText(last) : restOf(truncated, "none is final yet") },
                 { label: "In won", value: last ? fmtKrwText(last.totalKrw) : "—", hint: "at the rate written on the invoice" },
                 { label: "Not final", value: truncated ? "—" : String(open), hint: open > 0 ? "their totals are not set yet" : restOf(truncated, "every invoice is final") },
               ]}

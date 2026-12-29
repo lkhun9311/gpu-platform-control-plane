@@ -124,6 +124,16 @@ for f in load.sh streams-in-flight.sh streams-growing.sh kill-process.sh; do
   refused "no-$f" "cannot read hack/billing-e2e-kind/$f" MIN_AVAIL_GIB=0
   mv "$TMP/$f.saved" "$R/hack/billing-e2e-kind/$f"
 done
+# TARGET=existing installs a whole stack, so it says twice where, and it takes only images of the commit that it runs.
+printf 'IMAGES_COMMIT=%s\nCONTROLLER_IMAGE=a\nGATEWAY_IMAGE=b\nSTUB_IMAGE=c\nCONTROL_API_IMAGE=d\n' "$(git -C "$R" rev-parse HEAD)" >"$TMP/images.env"
+echo "IMAGES_COMMIT=other" >"$TMP/other.env"
+existing=(TARGET=existing KCTX=c CONFIRM_CONTEXT=c AFTER_SETUP=x IMAGES_ENV="$TMP/images.env")
+refused target-word "TARGET must be" TARGET=gke
+refused existing-no-context "both naming the cluster" "${existing[@]}" KCTX=
+refused existing-other-context "both naming the cluster" "${existing[@]}" CONFIRM_CONTEXT=d
+refused existing-no-study "none is named" "${existing[@]}" AFTER_SETUP=
+refused existing-other-commit "and not of HEAD" "${existing[@]}" IMAGES_ENV="$TMP/other.env"
+refused existing-no-image "names no BILLING_IMAGE" "${existing[@]}"
 echo "# a local edit" >>"$R/hack/lib/kind-owned.sh"
 refused dirty "uncommitted changes" MIN_AVAIL_GIB=0
 git -C "$R" checkout -q -- hack/lib/kind-owned.sh

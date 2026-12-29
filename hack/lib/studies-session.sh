@@ -1,0 +1,429 @@
+# shellcheck shell=bash
+# Variables shared with the session that sources this look unused to single-file analysis.
+# shellcheck disable=SC2034
+# STUDY=kindstudies of hack/eks-gitops-session.sh: the studies that have run only on kind, repeated on EKS (issue 1158).
+# Registration: docs/superpowers/specs/2026-12-28-kind-studies-eks-registration.md
+#
+# The session holds only the calls; what they do is here, so that hack/test/check-studies-session.sh can run it against stubs.
+# It uses the session's die, log, ok, bad and kc, its lease and kill switch, and the STUDY=e2e functions that clear Argo CD's
+# copies and account for the volumes.
+#
+#   STUDIES_CONFIRM   2xt3.large: SESSION_CONFIRM says that money may be spent, and this says on what
+#   STUDIES_COST_CAP  lowers the registered ceiling of the session's bounded cost, and never raises it
+#
+# The studies run in the order of STUDIES_BUILT, and each is three functions:
+#   study_<issue>_seconds   prints the seconds its run may take, from the study's own registry
+#   study_<issue>_run DIR DEADLINE   runs it, and leaves every file of evidence under DIR
+#   study_<issue>_namespaces         prints the namespaces it makes, whose claims are its volumes
+# A study is cleared before the next one starts, whether it passed, failed or was stopped.
+#
+# 1136, 1132 and 1150 are to follow in that order, because 1150 takes a node away.
+# They need two GPU nodes, so the first of them also brings the purchase: the price, quota, deadline and lease steps of
+# wrong_run in hack/lib/wrong-session.sh, a release of the nodes on every path, and GPU lines in studies_cost.
+# None joins before its own kind run has a result on dev.
+STUDIES_BUILT=(1145)
+STUDIES_LATER=(1136 1132 1150)
+
+# The control plane, two t3.large and the NAT gateway: 0.10 + 2 x 0.104 + 0.059 dollars an hour.
+STUDIES_CLUSTER_HOUR=0.367
+# The NAT gateway's public address, two 20 GB node disks, and claims of 43 GB counted for the whole session, at $0.0912 a
+# GB-month of 730 hours: 0.005 + 0.005 + 0.0054.
+STUDIES_EXTRA_HOUR=0.0154
+# Through the NAT gateway at $0.059 a GB: what the cluster, Argo CD and the baseline pull, and Kueue, Postgres and Redis.
+# An estimate with no measurement behind it, 2 GB above the 4 GB the wrong-answers study allows for the same images.
+STUDIES_NAT_GB=6
+STUDIES_CAP=3
+STUDIES_TYPE=t3.large
+STUDIES_NODES=2
+# An hour for the build, the baseline and the destroy, as the other studies allow.
+STUDIES_BASE_S=3600
+# The driver, the class, and one volume made, bound and deleted.
+STUDIES_STORAGE_S=480
+# The waits of e2e_clear_gitops: the root 120, the applications 600, two namespaces 300 and Kueue's CRDs 300, and its calls.
+STUDIES_CLEAR_S=1500
+# After each study: a cut runner's end 60, its namespaces 300, its volumes 300, Kueue and the operator 600.
+STUDIES_RELEASE_S=1260
+# The last look at the namespaces and volumes, which waits only when something is still there.
+STUDIES_LAST_S=600
+# The stack before the first cell took 450 s on kind without its image builds; here the nodes pull every image and three
+# databases and ledgers wait for a volume.
+STUDY_1145_SETUP_S=2400
+STUDIES_SC=studies-gp3
+STUDIES_PROBE_NS=studies-probe
+
+study_1145_seconds() {
+  local limits
+  limits="$(python3 -B hack/meter-replicas/score.py --limits --target eks 2>&1)" || { echo "${limits:0:200}"; return 1; }
+  awk -v setup="$STUDY_1145_SETUP_S" 'NF != 2 || $2 !~ /^[0-9]+$/ { bad = 1 } { s += $2 } END { if (bad || !NR) exit 1; print setup + s }' <<<"$limits"
+}
+study_1145_namespaces() { echo gpu-platform-control-plane-system control-api billing load-ns billing-e2e-client; }
+study_1145_run() {
+  # exec, so the time limit's signal reaches the runner itself, which then still scores what it has.
+  exec env -u CELLS -u KEEP CONTEXT="$CLUSTER" IMAGES_ENV="$STUDIES_DIR/images.env" DEADLINE="$2" OUT="$1/run" \
+    bash "$STUDIES_SRC/hack/meter-replicas/run-eks.sh"
+}
+
+# studies_below VALUE CEILING: a plain positive number no greater than CEILING.
+studies_below() { awk -v p="$1" -v c="$2" 'BEGIN { exit !(p ~ /^[0-9]+(\.[0-9]+)?$/ && p + 0 > 0 && p + 0 <= c + 0) }'; }
+
+# studies_settings: the time every step may take, added up from the steps' own limits.
+studies_settings() {
+  local s one
+  STUDIES_RUN_S=$((STUDIES_STORAGE_S + STUDIES_CLEAR_S + STUDIES_LAST_S))
+  for s in "${STUDIES_BUILT[@]}"; do
+    one="$("study_${s}_seconds")" || one="failed: $one"
+    [[ "$one" =~ ^[1-9][0-9]*$ ]] || { echo "could not read how long study $s may take: ${one:0:200}"; return 1; }
+    STUDIES_RUN_S=$((STUDIES_RUN_S + one + STUDIES_RELEASE_S))
+  done
+  STUDIES_MIN_TTL=$(((STUDIES_BASE_S + STUDIES_RUN_S + 59) / 60))
+}
+
+# studies_cost MINUTES: the dollars of a session whose cluster stands for so long, rounded up in its last digit and never down, because a cap is compared with it.
+studies_cost() {
+  awk -v m="$1" -v h="$STUDIES_CLUSTER_HOUR" -v x="$STUDIES_EXTRA_HOUR" -v gb="$STUDIES_NAT_GB" 'BEGIN {
+    c = ((h + x) * m / 60 + gb * 0.059) * 1000000; up = int(c); if (c - up > 0.000001) up++; printf "%.6f\n", up / 1000000 }'
+}
+
+# studies_gates: everything that can refuse before the cluster is built; it ends the session through die.
+studies_gates() {
+  local why v t total repos r
+  # Asked here as well as in the session, so that no other script can reach a purchase by sourcing this file.
+  [[ "${SESSION_CONFIRM:-}" == "yes" ]] || die "SESSION_CONFIRM=yes is required; this spends money"
+  why="$(studies_settings)" || die "STUDY=kindstudies: $why"
+  # Called again in this shell, because the substitution above kept what it set.
+  studies_settings
+  [[ "${STUDIES_CONFIRM:-}" == "${STUDIES_NODES}x$STUDIES_TYPE" ]] ||
+    die "STUDY=kindstudies needs STUDIES_CONFIRM=${STUDIES_NODES}x$STUDIES_TYPE, which names the two nodes it pays for; it is '${STUDIES_CONFIRM:-}'"
+  [[ -z "${STUDIES:-}" ]] ||
+    die "STUDY=kindstudies runs ${STUDIES_BUILT[*]} and reads no STUDIES; ${STUDIES_LATER[*]} are not built, and each needs a kind result on dev first"
+  [[ -z "${SERVE:-}${TRAIN:-}" ]] || die "STUDY=kindstudies buys no GPU and clears what Argo CD deployed; it does not combine with SERVE or TRAIN"
+  [[ "${KEEP_UP:-}" != yes ]] || die "STUDY=kindstudies refuses KEEP_UP=yes: a cluster left up is one a later session would find"
+  for v in CELLS METER_CELLS METER_LIMITS AFTER_SETUP; do
+    [[ -z "${!v:-}" ]] || die "STUDY=kindstudies refuses $v: it belongs to the kind rehearsal, not to a paid run"
+  done
+  STUDIES_COST_CAP="${STUDIES_COST_CAP:-$STUDIES_CAP}"
+  studies_below "$STUDIES_COST_CAP" "$STUDIES_CAP" || die "STUDY=kindstudies registered a cap of \$$STUDIES_CAP; STUDIES_COST_CAP='$STUDIES_COST_CAP' is not a lower one"
+  ((TTL_MINUTES >= STUDIES_MIN_TTL)) || die "STUDY=kindstudies needs TTL_MINUTES of at least $STUDIES_MIN_TTL for its waits; it is $TTL_MINUTES"
+  total="$(studies_cost $((TTL_MINUTES + KILL_DESTROY_MINUTES)))"
+  studies_below "$total" "$STUDIES_COST_CAP" ||
+    die "STUDY=kindstudies: every deadline reached costs \$$total, above the cap of \$$STUDIES_COST_CAP; lower TTL_MINUTES"
+  log "STUDY=kindstudies: ${STUDIES_BUILT[*]} on $STUDIES_NODES x $STUDIES_TYPE and no GPU; bounded cost \$$(printf '%.4f' "$total"), cap \$$STUDIES_COST_CAP"
+  for t in python3 git timeout gh java docker jq openssl make; do
+    command -v "$t" >/dev/null 2>&1 || die "STUDY=kindstudies needs $t"
+  done
+  # The runner reads and writes YAML with it, half an hour after the cluster has started to bill.
+  python3 -I -c 'import yaml' 2>/dev/null || die "STUDY=kindstudies needs PyYAML for python3"
+  STUDIES_DIR="$EXDIR/studies"
+  STUDIES_SRC="$STUDIES_DIR/source"
+  [[ ! -e "$STUDIES_DIR" ]] || die "STUDY=kindstudies needs an EXDIR without an earlier attempt: $STUDIES_DIR exists"
+  why="$(git status --porcelain -- . 2>&1)" || die "STUDY=kindstudies could not read the tree: ${why:0:200}"
+  [[ -z "$why" ]] || die "STUDY=kindstudies: the working tree has uncommitted changes, and the studies run only a commit"
+  # shellcheck source=hack/lib/restart-session.sh
+  . hack/lib/restart-session.sh || die "could not source hack/lib/restart-session.sh"
+  why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=kindstudies: $why"
+  log "$why"
+  CREDENTIAL_PIN=yes
+  repos="$(aws ecr describe-repositories --region "$REGION" --repository-names "${E2E_REPOS[@]}" --query 'repositories[].repositoryName' --output text 2>&1)" ||
+    die "STUDY=kindstudies could not read its ECR repositories (${E2E_REPOS[*]}): ${repos:0:200}"
+  for r in "${E2E_REPOS[@]}"; do
+    grep -qw -- "$r" <<<"$repos" || die "STUDY=kindstudies: ECR repository $r is missing"
+  done
+  # The two nodes are in one zone (infra/aws/cluster/eks.tf), so a volume can follow a Pod from one to the other.
+  # Passed to every apply and destroy of the cluster root, the watchdog's included.
+  TF_TRAIN_VARS="-var=cpu_node_count=$STUDIES_NODES -var=node_instance_type=$STUDIES_TYPE"
+  log "terraform variables for every apply and destroy: $TF_TRAIN_VARS"
+}
+
+# studies_prepare: the pinned source and its images, before the cluster exists, because a build that fails then costs nothing.
+studies_prepare() {
+  local registry="$LAB_ACCOUNT.dkr.ecr.$REGION.amazonaws.com" head tag log="$STUDIES_DIR/images.log" image
+  mkdir -p "$STUDIES_DIR" || return 1
+  head="$(git rev-parse HEAD)" || { echo "could not read HEAD"; return 1; }
+  # A clone and not an archive, because the runner asks git which commit it is and whether it was changed.
+  if ! git clone -q --shared --no-checkout "$PWD" "$STUDIES_SRC" >>"$log" 2>&1 || ! git -C "$STUDIES_SRC" checkout -q --detach "$head" >>"$log" 2>&1; then
+    echo "could not stage the source of $head"
+    return 1
+  fi
+  aws ecr get-login-password --region "$REGION" 2>>"$log" | docker login --username AWS --password-stdin "$registry" >>"$log" 2>&1 ||
+    { echo "docker could not log in to the registry"; return 1; }
+  (cd "$STUDIES_SRC" && TARGET=eks IMAGE_PREFIX="$registry/gpu-platform-e2e" timeout -k 30 2400 bash hack/eks-integration/images.sh "$STUDIES_DIR/images.env") >>"$log" 2>&1 ||
+    { echo "the images were not built or pushed: $(tail -n 1 "$log" | cut -c1-200)"; return 1; }
+  # The tags are immutable, so a second preparation of one commit needs a tag of its own.
+  tag="studies-${head:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
+  image="$registry/gpu-platform-e2e/controller:$tag"
+  if ! timeout -k 30 1200 docker build --platform linux/amd64 -t "$image" -f "$STUDIES_SRC/Dockerfile" "$STUDIES_SRC" >>"$log" 2>&1 ||
+    ! timeout -k 30 600 docker push "$image" >>"$log" 2>&1; then
+    echo "the operator's image was not built or pushed"
+    return 1
+  fi
+  echo "CONTROLLER_IMAGE=$image" >>"$STUDIES_DIR/images.env" || { echo "could not record the operator's image"; return 1; }
+  echo "the images of $head are in the registry"
+}
+
+# studies_default_class: the one default StorageClass's name when a claim that names none can use it, or why not.
+# It must delete its volumes, because a class that retains them would leave a bill that no namespace shows.
+studies_default_class() {
+  kc get storageclass -o json 2>&1 | python3 -c '
+import json, sys
+text = sys.stdin.read()
+try:
+    items = json.loads(text)["items"]
+except (ValueError, KeyError):
+    sys.exit(print("the storage classes could not be read: " + text[:200]) or 1)
+marked = [c for c in items if c["metadata"].get("annotations", {}).get("storageclass.kubernetes.io/is-default-class") == "true"]
+if not marked:
+    sys.exit(print("no default StorageClass") or 3)
+if len(marked) > 1:
+    sys.exit(print("%d default StorageClasses" % len(marked)) or 1)
+c = marked[0]
+wrong = [k for k, v in (("provisioner", "ebs.csi.aws.com"), ("volumeBindingMode", "WaitForFirstConsumer"), ("reclaimPolicy", "Delete")) if c.get(k) != v]
+print(c["metadata"]["name"] if not wrong else "the default StorageClass %s has another %s" % (c["metadata"]["name"], ", ".join(wrong)))
+sys.exit(1 if wrong else 0)'
+}
+
+# studies_nodes_fit: two Ready nodes in one zone, each with the EBS driver, or why a volume could not follow a Pod.
+studies_nodes_fit() {
+  local nodes drivers
+  nodes="$(kc get nodes -o json 2>&1)" || { echo "the nodes could not be read: ${nodes:0:200}"; return 1; }
+  drivers="$(kc get csinodes -o json 2>&1)" || { echo "the nodes' storage drivers could not be read: ${drivers:0:200}"; return 1; }
+  python3 -c '
+import json, sys
+nodes, drivers = json.loads(sys.argv[1])["items"], json.loads(sys.argv[2])["items"]
+has = {d["metadata"]["name"] for d in drivers if any(x["name"] == "ebs.csi.aws.com" for x in d["spec"].get("drivers") or [])}
+zones = {}
+for n in nodes:
+    ready = any(c["type"] == "Ready" and c["status"] == "True" for c in n["status"]["conditions"])
+    if ready and not n["spec"].get("unschedulable") and n["metadata"]["name"] in has:
+        zones.setdefault(n["metadata"]["labels"].get("topology.kubernetes.io/zone"), []).append(n)
+best = max(zones.values(), key=len, default=[])
+print("%d Ready nodes with the EBS driver share a zone" % len(best))
+sys.exit(0 if len(best) >= 2 else 1)' "$nodes" "$drivers" 2>&1
+}
+
+# studies_note_volumes: every EBS volume that a PersistentVolume of this cluster names now, added to two records.
+# owned.tsv holds the volume and its PersistentVolume, and only it may justify a deletion.
+# volumes.txt.raw is what the teardown waits for, and the shared scan adds volumes to it by their namespace alone.
+studies_note_volumes() {
+  local pvs rows
+  if pvs="$(kc get pv -o json 2>>"$STUDIES_DIR/clear.log")" &&
+    rows="$(jq -r '.items[] | select(.spec.csi.driver == "ebs.csi.aws.com") | [.spec.csi.volumeHandle, .metadata.name] | @tsv' <<<"$pvs" 2>>"$STUDIES_DIR/clear.log")"; then
+    printf '%s\n' "$rows" >>"$STUDIES_DIR/owned.tsv"
+    cut -f1 <<<"$rows" >>"$STUDIES_DIR/volumes.txt.raw"
+  else
+    log "kindstudies: the cluster's volumes could not be read; one that is on no earlier record is never deleted by the sweep"
+  fi
+}
+
+# studies_driver_id: the cluster ID that the running EBS driver writes on its volumes, or nothing when it writes none.
+# The driver's `ebs.csi.aws.com/cluster` tag is `true` in every cluster and tells none apart.
+# It writes `kubernetes.io/cluster/<id>` only when --k8s-tag-cluster-id is set.
+# The flag takes its value after an equals sign or as the next word.
+# An ID that is given twice or comes from a variable is not known here, and that is an error and not the same as none.
+# infra/aws/cluster/eks.tf does not set it and the add-on's own default is not in this repository, so the driver is asked.
+studies_driver_id() {
+  local driver
+  driver="$(kc -n kube-system get deployment ebs-csi-controller -o json 2>>"$STUDIES_DIR/clear.log")" || return 1
+  jq -er '[.spec.template.spec.containers[] | select(.name == "ebs-plugin")] | if length == 1 then .[0] else error("no ebs-plugin") end |
+    [(.command // [])[], (.args // [])[]] as $words |
+    [range($words | length) as $i | $words[$i] | if startswith("--k8s-tag-cluster-id=") then sub("^[^=]*="; "")
+      elif . == "--k8s-tag-cluster-id" then $words[$i + 1] // error("no ID after its flag") else empty end] |
+    if length > 1 or any(.[]; startswith("-") or contains("$(")) then error("no single ID") else .[0] // "" end' <<<"$driver" 2>>"$STUDIES_DIR/clear.log"
+}
+
+# studies_storage: the cluster can give a claim a volume, shown with one, before a minute is spent on a stack that needs six.
+# The cluster declares no default class: the GitOps one is not marked, and it leaves with its Application.
+studies_storage() {
+  local why rc=0 phase="" end
+  # Kept before the first claim, because the sweep needs it once no cluster is left to ask.
+  why="$(studies_driver_id)" || { echo "the EBS driver's settings could not be read, so its volumes could not be told from another cluster's"; return 1; }
+  # An empty file says that the driver writes no ID, so one that was cut short must not take this name.
+  { printf '%s\n' "$why" >"$STUDIES_DIR/cluster-id.part" && mv "$STUDIES_DIR/cluster-id.part" "$STUDIES_DIR/cluster-id"; } 2>>"$STUDIES_DIR/clear.log" ||
+    { echo "the EBS driver's cluster ID could not be written down, so its volumes could not be told from another cluster's"; return 1; }
+  why="$(studies_nodes_fit)" || { echo "$why, and two are needed"; return 1; }
+  log "kindstudies: $why" >&2
+  why="$(studies_default_class)" || rc=$?
+  if ((rc == 3)); then
+    cat <<EOF | kc apply -f - >>"$STUDIES_DIR/clear.log" 2>&1 || { echo "the default StorageClass $STUDIES_SC was not created"; return 1; }
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: $STUDIES_SC
+  annotations: {storageclass.kubernetes.io/is-default-class: "true"}
+provisioner: ebs.csi.aws.com
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete
+parameters: {type: gp3, encrypted: "true"}
+EOF
+    why="$(studies_default_class)" || { echo "$why after $STUDIES_SC was created"; return 1; }
+  elif ((rc != 0)); then
+    echo "$why"
+    return 1
+  fi
+  # A driver whose role cannot create a volume looks healthy until the first claim, so one claim is made here.
+  cat <<EOF | kc apply -f - >>"$STUDIES_DIR/clear.log" 2>&1 || { echo "the probe's claim was not created"; return 1; }
+apiVersion: v1
+kind: Namespace
+metadata: {name: $STUDIES_PROBE_NS}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: probe, namespace: $STUDIES_PROBE_NS}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: probe, namespace: $STUDIES_PROBE_NS}
+spec:
+  restartPolicy: Never
+  containers: [{name: probe, image: "busybox:1.37.0", command: [sh, -c, "echo ok >/v/ok && sync && cat /v/ok"], volumeMounts: [{name: v, mountPath: /v}]}]
+  volumes: [{name: v, persistentVolumeClaim: {claimName: probe}}]
+EOF
+  end=$(($(date +%s) + 240))
+  while (($(date +%s) < end)); do
+    phase="$(kc -n "$STUDIES_PROBE_NS" get pod probe -o jsonpath='{.status.phase}' 2>>"$STUDIES_DIR/clear.log")" || phase=""
+    [[ "$phase" == Succeeded || "$phase" == Failed ]] && break
+    sleep 5
+  done
+  studies_note_volumes >&2
+  kc -n "$STUDIES_PROBE_NS" describe pvc,pod >"$STUDIES_DIR/probe.txt" 2>&1 || true
+  kc delete namespace "$STUDIES_PROBE_NS" --ignore-not-found --wait=false >>"$STUDIES_DIR/clear.log" 2>&1 || true
+  [[ "$phase" == Succeeded ]] || { echo "a claim got no volume a Pod could write to within 240 s (the Pod is '${phase:-not there}')"; return 1; }
+  echo "a claim that names no class got a volume from $why, and a Pod wrote to it"
+}
+
+# studies_volumes_gone LABEL NS...: the namespaces are deleted, and every volume of their claims is shown to be gone; 1 when either stays.
+studies_volumes_gone() {
+  local label="$1" expect=expected left=0 list
+  shift
+  studies_note_volumes
+  # A volume that a study deleted on purpose is on the study's own list and on no claim any more.
+  # One that did not reach the list would not be looked for, so a list that could not be joined is not a clean result.
+  for list in "$STUDIES_DIR"/*/run/volumes.tsv; do
+    [[ ! -e "$list" ]] || cat "$list" >>"$STUDIES_DIR/owned.tsv" 2>>"$STUDIES_DIR/clear.log" || { bad "$label: $list could not be read, so a volume on it may be left"; left=1; }
+  done
+  if [[ -e "$STUDIES_DIR/owned.tsv" ]] && ! cut -f1 "$STUDIES_DIR/owned.tsv" >>"$STUDIES_DIR/volumes.txt.raw" 2>>"$STUDIES_DIR/clear.log"; then
+    bad "$label: the record of this cluster's volumes could not be read, so a volume on it may be left"
+    left=1
+  fi
+  kc delete namespace "$@" --ignore-not-found --wait=false >>"$STUDIES_DIR/clear.log" 2>&1 || true
+  e2e_wait 300 kc get namespace "$@" --ignore-not-found -o name || { bad "$label: a namespace it made is still there after 300 s"; left=1; }
+  # A study stopped before its first claim has no volume to show, and the CSI tag scan then has to come back empty.
+  grep -q '^vol-' "$STUDIES_DIR/volumes.txt.raw" 2>/dev/null || expect=not-expected
+  # The volumes are looked at either way, because they are what costs money after the cluster.
+  release_claim_volumes "$label" "$STUDIES_DIR" "$STUDIES_STARTED" "$expect" "$@" || left=1
+  return $left
+}
+
+# studies_one ISSUE: one study within its own time, its evidence sealed, and its stack and volumes gone; 1 when the next
+# study would meet what this one left.
+studies_one() {
+  local s="$1" dir="$STUDIES_DIR/$1" budget rc=0 left sums
+  local -a ns
+  budget="$("study_${s}_seconds")" || { bad "study $s: $budget"; return 1; }
+  left=$((KILL_AT - $(date +%s)))
+  if ((left < budget + STUDIES_RELEASE_S)); then
+    bad "study $s is not started: the kill switch fires in $left s, and it needs $budget s and $STUDIES_RELEASE_S to be cleared"
+    return 1
+  fi
+  mkdir -p "$dir"
+  log "study $s: at most $budget s"
+  CLUSTER="$CLUSTER" STUDIES_DIR="$STUDIES_DIR" STUDIES_SRC="$STUDIES_SRC" timeout --signal=TERM --kill-after=60 "$budget" bash -c "$(declare -f "study_${s}_run"); study_${s}_run \"\$@\"" - "$dir" $(($(date +%s) + budget)) \
+    >"$dir/console.log" 2>&1 || rc=$?
+  case $rc in
+    0) ok "study $s: PASS; $(grep -c ': holds:' "$dir/run/verdict.txt" 2>/dev/null || true) predictions held" ;;
+    1) bad "study $s: FAIL; see $dir/run/verdict.txt" ;;
+    124 | 137) bad "study $s: stopped at its $budget s; what it had written is kept" ;;
+    *) bad "study $s: NO RESULT (exit $rc: $(tail -n 1 "$dir/console.log" | cut -c1-200)); what it had written is kept" ;;
+  esac
+  # Written before the stack goes and before another study runs, so nothing after this line can change it unseen.
+  # The cells' own seals are named too, so only the study's is left out.
+  if ! sums="$(set -o pipefail; cd "$dir" && find . -type f ! -path ./SHA256SUMS -print0 | sort -z | xargs -0 sha256sum)" ||
+    ! printf '%s\n' "$sums" 2>>"$STUDIES_DIR/clear.log" >"$dir/SHA256SUMS"; then
+    bad "study $s: its evidence could not be sealed"
+  fi
+  read -ra ns <<<"$("study_${s}_namespaces")"
+  studies_volumes_gone "study $s" "${ns[@]}" || return 1
+  clear_kueue_and_operator "$STUDIES_DIR/clear.log" || { bad "study $s: its Kueue or operator did not clear"; return 1; }
+}
+
+# studies_run: the storage check, the handover from Argo CD and then each study; the caller goes on to the teardown
+# whatever this returns.
+# It runs as a condition, which switches errexit off inside it, so every step's status is read by hand.
+studies_run() {
+  local why s
+  STUDIES_STARTED="$(date -u +%Y-%m-%dT%H:%M:%S)"
+  why="$(studies_storage)" || { bad "kindstudies: $why; nothing is measured"; return 1; }
+  ok "kindstudies: $why"
+  e2e_clear_gitops || { bad "kindstudies: Argo CD's applications or the GitOps Kueue did not clear; nothing is measured"; return 1; }
+  ok "kindstudies: what Argo CD deployed is gone, and the studies install their own"
+  for s in "${STUDIES_BUILT[@]}"; do
+    # A study without a result does not stop the next one, and a cluster that still holds its stack does.
+    studies_one "$s" || { bad "kindstudies: no study runs after $s, because the cluster is not clear for it"; return 1; }
+  done
+}
+
+# studies_release: every namespace the studies may have made and every volume behind them, on every way out.
+# It says again what studies_one has shown when nothing went wrong, and does the work when something did.
+studies_release() {
+  local s
+  local -a ns=("$STUDIES_PROBE_NS") one
+  [[ -z "${STUDIES_RELEASED:-}" && -n "${STUDIES_STARTED:-}" ]] || return 0
+  STUDIES_RELEASED=1
+  for s in "${STUDIES_BUILT[@]}"; do
+    read -ra one <<<"$("study_${s}_namespaces")"
+    ns+=("${one[@]}")
+  done
+  studies_volumes_gone kindstudies "${ns[@]}" || return 1
+  kc delete storageclass "$STUDIES_SC" --ignore-not-found >>"$STUDIES_DIR/clear.log" 2>&1 || true
+}
+
+# studies_sweep: after the cluster is destroyed, deletes the claims' volumes that outlived it.
+# The driver that would have deleted them went with the cluster, and they are in no terraform state.
+# Another cluster of the account may have namespaces of the same names, so a volume is deleted only on proof:
+#   its ID and its PersistentVolume's name are on the record made from this cluster while it was up,
+#   the volume itself carries that PersistentVolume's name, which holds the claim's UID,
+#   and it carries the cluster's tag when the running driver said that it writes one.
+# Any other volume of these namespaces is named for a person, and never deleted.
+studies_sweep() {
+  local s found rows v since state pv tag id why="" left="" foreign=""
+  local -a ns=("$STUDIES_PROBE_NS") one
+  [[ -n "${STUDIES_STARTED:-}" ]] || return 0
+  for s in "${STUDIES_BUILT[@]}"; do
+    read -ra one <<<"$("study_${s}_namespaces")"
+    ns+=("${one[@]}")
+  done
+  id="$(cat "$STUDIES_DIR/cluster-id" 2>&1)" || why="the note of the driver's tag could not be read (${id:0:200})"
+  # The note is one line even when the driver writes no tag, so an empty file is one that was cut and not that answer.
+  [[ -n "$why" || "$(wc -l <"$STUDIES_DIR/cluster-id")" == 1 ]] || why="the note of the driver's tag is not whole"
+  [[ -n "$why" ]] || rows="$(cat "$STUDIES_DIR/owned.tsv" 2>&1)" || why="the record of this cluster's volumes could not be read (${rows:0:200})"
+  if ! found="$(aws ec2 describe-volumes --region "$REGION" --filters "Name=tag:kubernetes.io/created-for/pvc/namespace,Values=$(IFS=,; echo "${ns[*]}")" \
+    --output json 2>&1)" ||
+    ! found="$(jq -r --arg tag "kubernetes.io/cluster/$id" '.Volumes[] | ((.Tags // []) | from_entries) as $t |
+      [.VolumeId, .CreateTime, .State, $t.CSIVolumeName // "-", $t[$tag] // "-"] | @tsv' <<<"$found" 2>&1)"; then
+    bad "kindstudies: the volumes left by the claims could not be listed, and nothing was deleted: ${found:0:200}"
+    return 1
+  fi
+  while read -r v since state pv tag; do
+    [[ -n "$v" ]] || continue
+    if [[ -n "$why" ]] || ! grep -qxF -- "$v"$'\t'"$pv" <<<"$rows" || [[ -n "$id" && "$tag" != owned ]]; then
+      # What is older than this session cannot be its own, and what is newer may be one that the record missed.
+      if [[ "$since" < "$STUDIES_STARTED" ]]; then log "kindstudies: left $v alone, which is older than this session"; else foreign="$foreign $v ($state, made $since)"; fi
+      continue
+    fi
+    # A volume whose node was just terminated is let go a moment later, so its state is asked again.
+    for _ in 1 2 3 4 5 6; do
+      if [[ "$state" == available ]]; then
+        aws ec2 delete-volume --region "$REGION" --volume-id "$v" >>"$STUDIES_DIR/clear.log" 2>&1 || true
+      fi
+      state="$(e2e_volume_state "$v")"
+      [[ "$state" == deleted ]] && break
+      sleep 5
+    done
+    if [[ "$state" == deleted ]]; then log "kindstudies: deleted $v, which the cluster had left"; else left="$left $v (${state:-unreadable})"; fi
+  done <<<"$found"
+  [[ -z "$why" ]] || bad "kindstudies: NOTHING was deleted, because $why"
+  [[ -z "$left" ]] || bad "kindstudies: these volumes of the claims are still there:$left"
+  [[ -z "$foreign" ]] || bad "kindstudies: these volumes are not proven to be this session's and were not deleted; look at each and delete it by hand if it is:$foreign"
+  [[ -z "$why$left$foreign" ]] || return 1
+  ok "kindstudies: no volume of the studies' claims is left"
+}
