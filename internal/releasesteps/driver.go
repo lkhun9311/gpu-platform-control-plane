@@ -29,10 +29,19 @@ import (
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
 
+// Reading is the gateway's counts as one look at every gateway process found them.
+type Reading struct {
+	Rows []Evidence
+	// Gateways names every gateway process that was read.
+	Gateways []string
+	// Whole says there was a gateway replica and every one that runs was read.
+	Whole bool
+}
+
 // EvidenceSource reads the gateway's counts of one backend for the named epochs.
-// It sets Left, Partial and CoveredSince from every gateway process, and returns nothing for an epoch it cannot read.
+// It sets Left, Partial and CoveredSince from every gateway process, and holds the cohort to the processes witnessed for it.
 type EvidenceSource interface {
-	Evidence(ctx context.Context, namespace, backendUID string, epochs []string) ([]Evidence, error)
+	Evidence(ctx context.Context, namespace, backendUID string, epochs, witnessed []string) (Reading, error)
 }
 
 // BudgetSource is the error budget of the model's service objective.
@@ -174,6 +183,15 @@ func (dr *Driver) Begin(ctx context.Context, candidate types.NamespacedName, sta
 	if err != nil {
 		return State{}, err
 	}
+	// The first cohort is opened before the gateway processes that run now.
+	// With one of them unread it could never be found whole, so the release would start only to freeze.
+	if dr.Evidence != nil {
+		reading, err := dr.Evidence.Evidence(ctx, cand.Namespace, s.Candidate.UID, nil, nil)
+		if err != nil || !reading.Whole {
+			return State{}, fmt.Errorf("not every gateway replica could be read, so the first step could not be judged: %v", err)
+		}
+		s.Gateways, _ = witnessOf(nil, reading.Gateways)
+	}
 	return s, dr.write(ctx, &cand, s)
 }
 
@@ -207,8 +225,8 @@ func (dr *Driver) Step(ctx context.Context, candidate types.NamespacedName) (Dec
 		}
 		// An error leaves the evidence empty, which can freeze a release and can never move its weight.
 		// Rows that came back beside the error are dropped too: the source says it could not read everything.
-		if in.Evidence, err = dr.Evidence.Evidence(ctx, cand.Namespace, s.Candidate.UID, epochs); err != nil {
-			in.Evidence = nil
+		if reading, err := dr.Evidence.Evidence(ctx, cand.Namespace, s.Candidate.UID, epochs, s.Gateways); err == nil {
+			in.Evidence, in.Gateways = reading.Rows, reading.Gateways
 		}
 	}
 	if dr.Budget != nil {

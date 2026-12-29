@@ -21,6 +21,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -36,15 +37,19 @@ import (
 type fakeEvidence struct {
 	rows []Evidence
 	err  error
+	// gateways is the processes the reading names, unread says one of them gave no answer, and witnessed is what the driver last asked with.
+	gateways, witnessed []string
+	unread              bool
 	// takes is called before the rows come back, as the time the reading took.
 	takes func()
 }
 
-func (f *fakeEvidence) Evidence(context.Context, string, string, []string) ([]Evidence, error) {
+func (f *fakeEvidence) Evidence(_ context.Context, _, _ string, _, witnessed []string) (Reading, error) {
 	if f.takes != nil {
 		f.takes()
 	}
-	return f.rows, f.err
+	f.witnessed = witnessed
+	return Reading{Rows: f.rows, Gateways: f.gateways, Whole: !f.unread}, f.err
 }
 
 type fakeBudget struct{ state BudgetState }
@@ -176,11 +181,24 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 		t.Fatal("Begin accepted an old revision that answers with another artifact")
 	}
 	prover.artifact["m"] = "rev-old"
+	// Nor is one whose first cohort could not be judged, because a gateway replica gave no answer.
+	ev.gateways, ev.unread = []string{"gw-b@2", "gw-a@1"}, true
+	if _, err := driver(cl).Begin(ctx, key, "m", "r1", plan, "rev-new", "rev-old"); err == nil {
+		t.Fatal("Begin started a release with a gateway replica unread")
+	}
+	ev.unread, ev.err = false, errors.New("the gateway namespace cannot be listed")
+	if _, err := driver(cl).Begin(ctx, key, "m", "r1", plan, "rev-new", "rev-old"); err == nil {
+		t.Fatal("Begin started a release with no reading of the gateways")
+	}
+	ev.err = nil
 	begun, err := driver(cl).Begin(ctx, key, "m", "r1", plan, "rev-new", "rev-old")
 	if err != nil {
 		t.Fatal(err)
 	}
 	obj, s := read()
+	if !slices.Equal(s.Gateways, []string{"gw-a@1", "gw-b@2"}) {
+		t.Fatalf("the first cohort was opened before %v", s.Gateways)
+	}
 	uid, digest := string(obj.UID), ArtifactDigest(&obj.Spec)
 	if got, want := obj.Annotations[WeightAnnotation], "10/"+digest+"/r1.1"; got != want || s.Seq != 1 || s.StableReplicas != 2 || begun.Release != "r1" {
 		t.Fatalf("after Begin the weight is %q, want %q; record %+v", got, want, s)
@@ -196,6 +214,11 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 		return Evidence{Epoch: epoch, Backend: uid, Started: 100, OK: 100, Left: true, CoveredSince: t0.Add(-time.Hour)}
 	}
 
+	// The cohort is held to the processes on its record, whatever the reading names now.
+	step(ActionWait)
+	if !slices.Equal(ev.witnessed, []string{"gw-a@1", "gw-b@2"}) {
+		t.Fatalf("the reading was asked with %v as the cohort's processes", ev.witnessed)
+	}
 	// A restart in the middle of a step neither loses the step nor ends it early.
 	now = t0.Add(59 * time.Second)
 	ev.rows = []Evidence{good("r1.1")}

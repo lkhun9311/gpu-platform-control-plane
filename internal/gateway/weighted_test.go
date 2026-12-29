@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	dto "github.com/prometheus/client_model/go"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -39,6 +40,7 @@ import (
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/releasesteps"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
 )
 
 // weightedPair is a stable deployment and a younger candidate of one model, the candidate with the given annotation.
@@ -663,5 +665,56 @@ func TestTheWeightOfALaterObjectOfTheSameNameIsNotTaken(t *testing.T) {
 	earlier.UID = "uid-of-the-object-before"
 	if view, ok := s.weightsNow(t.Context(), []*BackendRef{backendRefOf(stable), &earlier}); ok {
 		t.Errorf("took the weight of a later object: %+v", view)
+	}
+}
+
+// The reader of a release's evidence parses what this process serves, so the two are held to each other here.
+func TestTheStepCountsAreReadBackByTheEvidenceReader(t *testing.T) {
+	stable, candidate := weightedPair("")
+	candidate.Annotations = map[string]string{releasesteps.WeightAnnotation: shareOf(candidate, 100, "r1.1")}
+	cl := weightedClient(t, stable, candidate)
+	s := &Server{Client: cl}
+	for i := range 5 {
+		_, dec := pickCandidate(t, s.routerFor(), "r1.1")
+		switch i {
+		case 0:
+			dec.step.finish(here, nil, http.StatusBadGateway, true, "", false)
+		case 1:
+		default:
+			dec.step.finish(here, nil, http.StatusOK, true, "", false)
+		}
+		if i != 1 {
+			dec.done()
+		}
+	}
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(&releaseStepCollector{reader: cl, router: s.routerFor()},
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: releasesteps.SeriesProcessStart}, func() float64 { return 1798498800.25 }))
+	scrape := func() releasesteps.ProcessCounts {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		promhttp.HandlerFor(reg, promhttp.HandlerOpts{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		p, err := releasesteps.ParseStepScrape(rec.Body)
+		if err != nil {
+			t.Fatalf("the reader refuses the gateway's own scrape: %v\n%s", err, rec.Body.String())
+		}
+		return p
+	}
+	p := scrape()
+	key := releasesteps.PickKey{Namespace: candidate.Namespace, UID: string(candidate.UID), Epoch: "r1.1"}
+	if got := p.Picks[key]; got != (releasesteps.PickCounts{Started: 5, OK: 3, Failed: 1}) || !slices.Equal(p.Current[candidate.Namespace], []string{"r1.1"}) ||
+		p.StartText != "1798498800.25" {
+		t.Fatalf("read back %+v", p)
+	}
+	// The same series is what the process start is registered under in the gateway binary.
+	if releasesteps.SeriesProcessStart != usage.SeriesProcessStart {
+		t.Errorf("the reader looks for %s and the gateway registers %s", releasesteps.SeriesProcessStart, usage.SeriesProcessStart)
+	}
+	candidate.Annotations[releasesteps.WeightAnnotation] = shareOf(candidate, 100, "r1.2")
+	if err := cl.Update(t.Context(), candidate); err != nil {
+		t.Fatal(err)
+	}
+	if p = scrape(); !slices.Equal(p.Current[candidate.Namespace], []string{"r1.2"}) || p.Picks[key].Started != 5 {
+		t.Errorf("after the epoch was closed: %+v", p)
 	}
 }

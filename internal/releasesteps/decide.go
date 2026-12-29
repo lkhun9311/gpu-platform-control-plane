@@ -146,6 +146,9 @@ type State struct {
 	Seq int `json:"seq"`
 	// Judged numbers the closed epoch of this step, while settling or held.
 	Judged int `json:"judged,omitempty"`
+	// Gateways names every gateway process that could have counted a pick of this step's cohort.
+	// A cohort is whole only while each of them can still be read.
+	Gateways []string `json:"gateways,omitempty"`
 	// StepSince is when this step's cohort was opened, and Since when the phase began.
 	StepSince time.Time `json:"stepSince"`
 	Since     time.Time `json:"since"`
@@ -239,6 +242,8 @@ type Inputs struct {
 	StableProof *Proof
 	// OtherBackends counts the model's backends that are neither the candidate nor the old revision.
 	OtherBackends int
+	// Gateways names every gateway process the evidence was read from.
+	Gateways []string
 }
 
 // Action is what a decision writes.
@@ -248,12 +253,43 @@ type Action string
 const (
 	ActionWait       Action = "wait"
 	ActionCloseEpoch Action = "close-epoch"
-	ActionAdvance    Action = "advance"
-	ActionHold       Action = "hold"
-	ActionComplete   Action = "complete"
-	ActionFreeze     Action = "freeze"
-	ActionRollBack   Action = "roll-back"
+	// ActionWitness puts a gateway process on record that began to serve while the cohort was open.
+	ActionWitness  Action = "witness"
+	ActionAdvance  Action = "advance"
+	ActionHold     Action = "hold"
+	ActionComplete Action = "complete"
+	ActionFreeze   Action = "freeze"
+	ActionRollBack Action = "roll-back"
 )
+
+// maxWitnessed bounds the processes a record names, so the annotation that carries it stays small.
+const maxWitnessed = 64
+
+// WitnessOverflow stands in a record for the processes past that bound.
+// No process has this name, so a cohort that carries it is never found whole.
+const WitnessOverflow = "more"
+
+// witnessOf is have and seen as one sorted list, and whether seen added to it.
+func witnessOf(have, seen []string) ([]string, bool) {
+	all := slices.Clone(have)
+	for _, id := range seen {
+		if !slices.Contains(all, id) {
+			all = append(all, id)
+		}
+	}
+	if len(all) == len(have) {
+		return have, false
+	}
+	slices.Sort(all)
+	if len(all) > maxWitnessed {
+		all = append(slices.DeleteFunc(all, func(id string) bool { return id == WitnessOverflow })[:maxWitnessed-1], WitnessOverflow)
+		// A record that was full already has not grown by more names it cannot hold.
+		if slices.Equal(all, have) {
+			return have, false
+		}
+	}
+	return all, true
+}
 
 // Decision is one step of the record.
 type Decision struct {
@@ -402,6 +438,8 @@ func (s State) goOn(in Inputs, v Verdict) Decision {
 		return Decision{Action: ActionComplete, Verdict: v, Next: s}
 	}
 	s.Phase, s.Step, s.Seq, s.StepSince = PhaseObserving, s.Step+1, s.Seq+1, in.Now
+	// The next cohort is opened before these processes, which are the ones the pass was just read from.
+	s.Gateways, _ = witnessOf(nil, in.Gateways)
 	return Decision{Action: ActionAdvance, Verdict: v, Next: s}
 }
 
@@ -435,6 +473,12 @@ func Decide(s State, in Inputs) Decision {
 	}
 	switch s.Phase {
 	case PhaseObserving:
+		// A gateway process that appears while the cohort is open counts picks of it.
+		// It goes on record first, so that the cohort is not found whole after that process is gone.
+		if all, grew := witnessOf(s.Gateways, in.Gateways); grew {
+			s.Gateways = all
+			return Decision{Action: ActionWitness, Reason: ReasonObserving, Next: s}
+		}
 		if in.Now.Sub(s.Since) < s.Plan.Steps[s.Step].Observe {
 			return Decision{Action: ActionWait, Reason: ReasonObserving, Next: s}
 		}

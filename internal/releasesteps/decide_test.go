@@ -18,6 +18,8 @@ package releasesteps
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -356,5 +358,49 @@ func TestReadStateRefusesARecordItCouldNotHaveWritten(t *testing.T) {
 		if s, _, err := ReadState(object(record)); err == nil {
 			t.Errorf("%s: ReadState gave %+v", name, s)
 		}
+	}
+}
+
+func TestTheRecordNamesTheGatewayProcessesOfItsCohort(t *testing.T) {
+	mid := t0.Add(30 * time.Second)
+	open := with(observing(), func(s *State) { s.Gateways = []string{"a@1", "b@2"} })
+	in := Inputs{Now: mid, Candidate: cand, Budget: BudgetOK, Gateways: []string{"b@2", "a@1"}}
+	if d := Decide(open, in); d.Action != ActionWait {
+		t.Fatalf("the processes on record again = %s", d.Action)
+	}
+	// A process that began to serve inside the cohort goes on record before anything else is decided, the end of the step included.
+	in.Gateways, in.Now = []string{"c@3", "a@1"}, t0.Add(time.Hour)
+	d := Decide(open, in)
+	if d.Action != ActionWitness || !slices.Equal(d.Next.Gateways, []string{"a@1", "b@2", "c@3"}) || d.Next.Phase != PhaseObserving || d.Next.Seq != open.Seq ||
+		!d.Next.Since.Equal(open.Since) || d.Next.Weight() != open.Weight() {
+		t.Fatalf("a new process = %s, %+v", d.Action, d.Next)
+	}
+	if d := Decide(d.Next, in); d.Action != ActionCloseEpoch || len(d.Next.Gateways) != 3 {
+		t.Fatalf("after it was recorded = %s, %+v", d.Action, d.Next.Gateways)
+	}
+	// A failure does not wait for it.
+	in.Evidence, in.StableProof = []Evidence{counts("r1.1", 40, 30, 10, 0)}, proven(in.Now)
+	if d := Decide(open, in); d.Action != ActionRollBack {
+		t.Fatalf("a failure beside a new process = %s", d.Action)
+	}
+	// A closed cohort takes no new names: a process that began after it counts none of its picks.
+	closed := with(settling(), func(s *State) { s.Gateways = []string{"a@1"} })
+	in = Inputs{Now: t0.Add(70 * time.Second), Candidate: cand, Budget: BudgetOK, Gateways: []string{"a@1", "z@9"},
+		Evidence: []Evidence{counts("r1.1", 100, 100, 0, 0)}}
+	d = Decide(closed, in)
+	if d.Action != ActionAdvance || !slices.Equal(d.Next.Gateways, []string{"a@1", "z@9"}) {
+		t.Fatalf("the next cohort = %s, opened before %v", d.Action, d.Next.Gateways)
+	}
+	// More processes than a record holds leave it with a name no process has.
+	var many []string
+	for i := range maxWitnessed + 5 {
+		many = append(many, fmt.Sprintf("p%03d@1", i))
+	}
+	d = Decide(open, Inputs{Now: mid, Candidate: cand, Budget: BudgetOK, Gateways: many})
+	if d.Action != ActionWitness || len(d.Next.Gateways) != maxWitnessed || !slices.Contains(d.Next.Gateways, WitnessOverflow) {
+		t.Fatalf("too many processes = %s, %d names", d.Action, len(d.Next.Gateways))
+	}
+	if d := Decide(d.Next, Inputs{Now: mid, Candidate: cand, Budget: BudgetOK, Gateways: many}); d.Action != ActionWait {
+		t.Fatalf("a full record was written again: %s", d.Action)
 	}
 }

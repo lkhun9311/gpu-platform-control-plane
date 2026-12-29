@@ -95,6 +95,8 @@ func oracle(s State, in Inputs) Action {
 		return ActionRollBack
 	case witnessFail(s, in):
 		return ActionFreeze
+	case s.Phase == PhaseObserving && unwitnessed(s, in):
+		return ActionWitness
 	case s.Phase == PhaseObserving && in.Now.Sub(s.Since) >= s.Plan.Steps[s.Step].Observe:
 		return ActionCloseEpoch
 	case s.Phase == PhaseObserving:
@@ -111,6 +113,20 @@ func oracle(s State, in Inputs) Action {
 		return next
 	}
 	return ActionWait
+}
+
+// unwitnessed says whether the inputs name a gateway process the record does not.
+func unwitnessed(s State, in Inputs) bool {
+	on := map[string]bool{}
+	for _, id := range s.Gateways {
+		on[id] = true
+	}
+	for _, id := range in.Gateways {
+		if !on[id] {
+			return true
+		}
+	}
+	return false
 }
 
 func randomPlan(r *rand.Rand) Plan {
@@ -287,6 +303,10 @@ func TestModelCheckAgainstTheOracle(t *testing.T) {
 			if m == chaotic && r.IntN(30) == 0 {
 				in.OtherBackends = 1
 			}
+			// The gateways are replaced now and then, so a new process shows up in the middle of a step.
+			if r.IntN(3) > 0 {
+				in.Gateways = []string{"gw-a@1", "gw-b@" + string(rune('1'+len(s.Verdicts)%3+r.IntN(2)))}
+			}
 
 			before := asJSON(t, s)
 			d := Decide(s, in)
@@ -307,6 +327,21 @@ func TestModelCheckAgainstTheOracle(t *testing.T) {
 			}
 			if d.Action == ActionWait && asJSON(t, n) != before {
 				fail("a wait changed the record")
+			}
+			// Putting a process on record changes nothing else, and never loses a name.
+			if d.Action == ActionWitness {
+				was := s
+				was.Gateways = n.Gateways
+				if asJSON(t, was) != asJSON(t, n) || unwitnessed(n, Inputs{Gateways: s.Gateways}) || unwitnessed(n, in) {
+					fail("a witness changed more than the names on record, or lost one")
+				}
+			}
+			// A cohort is opened before the processes the reading named, and no step ends while one of them is off the record.
+			if d.Action == ActionAdvance && (unwitnessed(n, in) || len(n.Gateways) != len(in.Gateways)) {
+				fail("the next cohort was opened before other processes than the reading named")
+			}
+			if d.Action == ActionCloseEpoch && unwitnessed(s, in) {
+				fail("a step ended with a process off the record")
 			}
 			if asJSON(t, State{Plan: n.Plan, Candidate: n.Candidate, Stable: n.Stable, StableArtifact: n.StableArtifact, StableReplicas: n.StableReplicas, Release: n.Release}) !=
 				asJSON(t, State{Plan: s.Plan, Candidate: s.Candidate, Stable: s.Stable, StableArtifact: s.StableArtifact, StableReplicas: s.StableReplicas, Release: s.Release}) {
@@ -375,7 +410,7 @@ func TestModelCheckAgainstTheOracle(t *testing.T) {
 	}
 	// A check that never reached an end would pass on anything.
 	for _, want := range []string{"completed ", "rolled-back " + ReasonErrorRate, "rolled-back " + ReasonCandidateChanged, "frozen " + ReasonNotEnough,
-		"freeze that owes a rollback", "rollback that was owed", "action " + string(ActionHold), "action " + string(ActionAdvance), "action " + string(ActionCloseEpoch), "decision lost"} {
+		"freeze that owes a rollback", "rollback that was owed", "action " + string(ActionHold), "action " + string(ActionAdvance), "action " + string(ActionCloseEpoch), "action " + string(ActionWitness), "decision lost"} {
 		if ends[want] < 20 {
 			t.Errorf("only %d traces reached %q of %v", ends[want], want, ends)
 		}

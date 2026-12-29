@@ -372,10 +372,10 @@ func (r *router) counts(b *BackendRef, model, epoch string) stepCounts {
 }
 
 var (
-	releaseStepPicksDesc = prometheus.NewDesc(metricPrefix+"release_step_picks_total",
+	releaseStepPicksDesc = prometheus.NewDesc(releasesteps.SeriesStepPicks,
 		"Requests the weights picked a backend for, by the epoch that routed them and by how the pick ended; started counts every pick.",
 		[]string{"namespace", "name", "uid", "epoch", "outcome"}, nil)
-	releaseStepEpochDesc = prometheus.NewDesc(metricPrefix+"release_step_epoch",
+	releaseStepEpochDesc = prometheus.NewDesc(releasesteps.SeriesStepEpoch,
 		"The epoch this process credits a weighted model's picks to, as a 1; it credits no other epoch of that model any more.",
 		[]string{"namespace", "model", "epoch"}, nil)
 )
@@ -450,7 +450,8 @@ func (c *releaseStepCollector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(releaseStepEpochDesc, prometheus.GaugeValue, 1, namespace, model, set.current)
 	}
 	for k, n := range r.steps {
-		for outcome, v := range map[string]uint64{"started": n.started, "ok": n.ok, "failed": n.failed, "unjudged": n.unjudged} {
+		for outcome, v := range map[string]uint64{releasesteps.OutcomeStarted: n.started, releasesteps.OutcomeOK: n.ok,
+			releasesteps.OutcomeFailed: n.failed, releasesteps.OutcomeUnjudged: n.unjudged} {
 			ch <- prometheus.MustNewConstMetric(releaseStepPicksDesc, prometheus.CounterValue, float64(v),
 				k.namespace, k.name, string(k.uid), k.epoch, outcome)
 		}
