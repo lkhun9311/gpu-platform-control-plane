@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -152,8 +153,9 @@ func (r *wireReplay) serve(c net.Conn) {
 		pause := map[int]time.Duration{}
 		if r.beforeContent+r.beforeUsage > 0 {
 			// A read at the capture can end inside an event or hold two, so the pauses go by events and not by reads.
-			parts = wireCut(strings.Join(parts, ""))
-			pause[1], pause[2] = r.beforeContent, r.beforeUsage
+			parts = strings.SplitAfter(strings.Join(parts, ""), "\n\n")
+			content, use := wirePauses(parts)
+			pause[content], pause[use] = r.beforeContent, r.beforeUsage
 		}
 		for i, s := range parts {
 			time.Sleep(pause[i])
@@ -172,15 +174,10 @@ func (r *wireReplay) serve(c net.Conn) {
 // wireContent finds a delta that carries generated text.
 var wireContent = regexp.MustCompile(`"delta":\{"content":"[^"]`)
 
-// wireCut splits a response before the event with its first generated text and before the event with its usage.
-func wireCut(raw string) []string {
-	event := func(at int) int { return strings.LastIndex(raw[:at], "data: ") }
-	content, use := wireContent.FindStringIndex(raw), strings.Index(raw, `"choices":[]`)
-	if content == nil || use < content[0] {
-		return []string{raw}
-	}
-	first, second := event(content[0]), event(use)
-	return []string{raw[:first], raw[first:second], raw[second:]}
+// wirePauses finds the event with the first generated text and the one with the usage, and -1 for one that is not there.
+func wirePauses(events []string) (content, use int) {
+	return slices.IndexFunc(events, wireContent.MatchString),
+		slices.IndexFunc(events, func(ev string) bool { return strings.Contains(ev, `"choices":[]`) })
 }
 
 // wireEvents splits an event stream's body into its events, each with the blank line that ends it.
@@ -414,7 +411,8 @@ var _ = Describe("the recorded exchanges of Triton's OpenAI frontend", func() {
 	It("serves a whole stream: status, first content, the engine's usage and the end", func() {
 		up := newWireReplay(byUsage("chat-stream-usage", "chat-stream-no-usage"))
 		up.beforeContent, up.beforeUsage = 150*time.Millisecond, 400*time.Millisecond
-		Expect(wireCut(wire("chat-stream-usage").raw())).To(HaveLen(3), "both pauses have their place")
+		content, use := wirePauses(strings.SplitAfter(wire("chat-stream-usage").raw(), "\n\n"))
+		Expect([]int{content, use}).To(Equal([]int{1, pieces + 1}), "both pauses have their place")
 		gw := serve(up)
 		n0, sum0 := histSample(timeToFirstContent, testTenant, testModel)
 		gaps0, _ := histSample(interChunkGap, testTenant, testModel)
