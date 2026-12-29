@@ -27,6 +27,7 @@ import (
 
 	// Prefer Google's vetted token-bucket limiter over a hand-rolled one (design spec Components section).
 	"golang.org/x/time/rate"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
@@ -38,14 +39,24 @@ import (
 // This signals "policy not provisioned" rather than a read failure, so the caller translates it to 403.
 var ErrNoPolicy = errors.New("no GPUQuotaPolicy for tenant")
 
+// PolicyTenantIndex is the cache index of GPUQuotaPolicy by spec.tenant.
+const PolicyTenantIndex = "spec.tenant"
+
+// PolicyTenantIndexer is the index's extractor, shared with tests so their client selects as the cache does.
+func PolicyTenantIndexer(o client.Object) []string {
+	return []string{o.(*platformv1.GPUQuotaPolicy).Spec.Tenant}
+}
+
 // policyForTenant returns the single GPUQuotaPolicy governing tenant, or ErrNoPolicy if none exists.
 //
 // Design rationale (design spec Identity model section): GPUQuotaPolicy is cluster-scoped and nothing stops two policies from sharing a spec.tenant.
 //
 // Limiter state must not become non-deterministic in that case, so exactly one is chosen by a deterministic rule: the oldest creationTimestamp wins, and ties break on ascending name.
 func (s *Server) policyForTenant(ctx context.Context, tenant string) (*platformv1.GPUQuotaPolicy, error) {
+	// Only the tenant's own policies are read, through the index NewCache registers.
+	// Reading all of them copied every policy on the platform for each request.
 	var list platformv1.GPUQuotaPolicyList
-	if err := s.Client.List(ctx, &list); err != nil {
+	if err := s.Client.List(ctx, &list, client.MatchingFields{PolicyTenantIndex: tenant}); err != nil {
 		// A read failure (e.g. an API server error) propagates as-is.
 		return nil, err
 	}
@@ -54,6 +65,8 @@ func (s *Server) policyForTenant(ctx context.Context, tenant string) (*platformv
 	var oldest *platformv1.GPUQuotaPolicy
 	for i := range list.Items {
 		p := &list.Items[i]
+		// The index already selected by tenant.
+		// The check stays so that an index that ever drifts from this field cannot hand a tenant another's policy.
 		if p.Spec.Tenant != tenant {
 			continue
 		}

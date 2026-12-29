@@ -1424,6 +1424,10 @@ func NewCache(ctx context.Context, cfg *rest.Config, scheme *runtime.Scheme, nam
 	}); err != nil {
 		return nil, nil, fmt.Errorf("index %s: %w", ModelNameIndex, err)
 	}
+	// Index GPUQuotaPolicy by tenant, so a request reads its tenant's policies and not every policy.
+	if err := ca.IndexField(ctx, &platformv1.GPUQuotaPolicy{}, PolicyTenantIndex, PolicyTenantIndexer); err != nil {
+		return nil, nil, fmt.Errorf("index %s: %w", PolicyTenantIndex, err)
+	}
 	// Every kind the request path reads is registered here, before Start, so it starts with the cache and
 	// WaitForCacheSync, which flips readiness, waits for it.
 	// The index above registered InferenceDeployment; Secret and GPUQuotaPolicy were left to their first read, so the
