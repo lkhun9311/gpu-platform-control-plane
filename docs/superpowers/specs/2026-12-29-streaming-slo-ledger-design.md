@@ -32,11 +32,15 @@ Nothing joins the two, nothing publishes a budget, and the gap between chunks ha
 | good request | good in all three | 93% | new: 100% less the three budgets added |
 
 No run was read to choose the new numbers.
-A request is jointly bad when any objective calls it bad, unknown when none does and one is unknown, and excluded only when completion excludes it.
+The joint verdict takes the first of these that applies: bad when any objective calls the request bad, unknown when any is unknown, excluded when completion excludes it, good otherwise.
+So a client that left late with nothing is jointly bad, although completion excludes it.
 
-**Three new fields, because they are truly missing.**
-The done line gains `streamOutcome`, `model`, `maxContentGapNanos` and `lastContentUnixNanos`, and the arrive line gains `stream`.
-The gateway already computes each of them; request handling does not change.
+**New record fields, because they are truly missing.**
+The done line gains `streamOutcome`, `model`, `maxContentGapNanos`, `lastContentUnixNanos`, `streamEndedUnixNanos` and `firstContentWaitNanos`, and the arrive line gains `stream`.
+The outcome, the model and the two times are what the gateway already decided or stamped; the longest gap is one new comparison per content event.
+`firstContentWaitNanos` is the wait the histogram observed, from the handler's entry, because the record's own first stamp is a little later.
+`streamEndedUnixNanos` is the end the outcome was decided by, because the handler returns only when the engine closes its connection.
+Request handling does not change.
 A record without them is not guessed at: its request is unknown.
 
 **The join.** The key is the request ID, and no time of one clock is ever subtracted from a time of the other.
@@ -47,19 +51,23 @@ A record without them is not guessed at: its request is unknown.
 | ended, another class | one done line | unknown, counted as a disagreement |
 | ended | arrive only, or none | the client's: a loss somebody saw is a loss |
 | no answer at all (`transport`) | any | unknown |
+| `[DONE]` came and the client still calls it cut | one done line | the gateway's: the client wants a content frame and the gateway does not |
+| the same, or a status that is neither 2xx, 429 nor 5xx | arrive only, or none | unknown |
 | none | done line | the gateway's |
 | none | arrive only | unknown: in flight when the gateway stopped writing |
 
-First content and the gap are the gateway's to decide, because the bar is on its clock.
-A client row alone can prove first content good (its wait contains the gateway's) and never bad, and it proves nothing about the gap.
+First content and the gap are the gateway's to decide, because the bar is on its clock and on its definition of a content event.
+A client row alone proves neither: the client stamps a content line when it reads it, and the gateway when the whole event was flushed.
 
 **Duplicates and retries.** Identical lines are one line, so a file given twice changes nothing.
 Two different client rows for one schedule slot, one ID on two client rows, or more than one handling under one ID make those requests unknown.
-A client row without an ID cannot be paired; while such rows exist every unpaired gateway handling is unknown too, so a pair that cannot be made only widens the answer.
+A client row without an ID cannot be paired.
+While such rows exist, or client rows are missing, every unpaired gateway handling is unknown too: the row that would have confirmed or contradicted it is not there.
+One request can then be counted as two unknowns, which only widens the answer.
 
 **Missing evidence.** A last line without its newline is dropped and the file is marked truncated.
 A truncated gateway file with no client rows gives NO RESULT, because nothing says how many requests are missing.
-A client file shorter than its meta's `rows_written` adds the difference as unknown requests.
+A client file shorter than its meta's `rows_written` adds the difference as unknown requests, and a truncated client file without a meta gives NO RESULT.
 A line that is not JSON anywhere else is an error and nothing is reported.
 
 **Bounds.** With g good, b bad and u unknown, the loss is between b/(g+b+u) and (b+u)/(g+b+u).
@@ -67,7 +75,8 @@ The verdict is MET when the upper bound is within the budget, MISSED when the lo
 Refused and excluded requests are printed beside every objective.
 
 **Replay.** The same done lines become the counter series the gateway would have exported, one series per gateway process, sampled on a fixed step.
-The rules' arithmetic, `rate` and `increase` with Prometheus' extrapolation and counter resets, the ratio, the bar and the count of five, is evaluated at each step, and the first firing and the recovery of each alert are printed.
+The rules' arithmetic, `rate` and `increase` with Prometheus' extrapolation and counter resets, the ratio, the bar and the count of five, is evaluated at each step, and the first firing and the recovery of each of the four burn alerts are printed.
+The three alerts on missing series are not replayed, because a record says nothing about a scrape.
 It replays one clock only.
 
 **Budget state.** `gpuaas.slo.budget/v1`, one JSON object: for each objective the four counts, both bounds, the target and a state `ok`, `spent` or `unknown`; an overall state that is `spent` if any is, else `unknown` if any is, else `ok`; and `freeze`, true unless the overall state is `ok`.
@@ -101,12 +110,23 @@ A randomized comparison: stories are generated with their true classes, written 
 The replay's alert states are written as a promtool test and promtool must agree at every step.
 One run over rows already in the repository.
 
+## Review of this design
+
+An independent review raised twelve points, each checked against the code.
+Ten changed the text above: missing client rows now demote unpaired gateway handlings, a client row no longer proves first content, a client's cut after `[DONE]` is no longer a loss by itself, the joint verdict has an order, the record gained the stream's end and the observed wait, and the replay's claim was narrowed three times.
+One was rejected: counting an unpairable request twice turns MET into NO RESULT and never the reverse, which is the refusal this design prefers; it is a limit below.
+One was a wording error about what the gateway already computed.
+
 ## Limits
 
 - No committed evidence holds gateway request records, so the join has run only on rows written for the tests.
 - The existing client learns the request ID from the response, so a request that got no answer cannot be paired; a client that sends its own ID would close that.
-- The gap is measured only by the gateway, so client rows alone give NO RESULT for the gap and for the good request.
+- First content and the gap are measured only by the gateway, so client rows alone never give MET for them or for the good request; enough witnessed losses can still give MISSED.
+- A client row without an ID and its gateway record are counted as two unknowns, so a killed gateway widens the answer by more than it lost.
 - The state is `ok` on three good requests as on three thousand; the counts are beside it.
-- The replay assumes one sample per step and a series that begins with the process's first stream.
+- The replay agrees with promtool on the series it builds, and those are not always the series a live Prometheus had.
+  A stream that had its first content and then died with its gateway was in the live histogram and has no done line.
+  A gateway that restarts appends to the same file with nothing marking the restart, so the replay shows no counter reset there; one file per process does.
+  A live scrape can miss the first increments of a new series, and the replay samples every step.
 - One bar for every model; `spec.slo` is still not built.
 - No cluster has run any of this.
