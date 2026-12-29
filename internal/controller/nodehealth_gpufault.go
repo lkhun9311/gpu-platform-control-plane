@@ -296,7 +296,8 @@ const carriedOverflowPart = "cards-not-listed/latched=1"
 //
 // A latch is released only by a reading of the cards it names (Assessment.Covers).
 // So a fault on one card says nothing about a latched card that has left the scrape, and that card's parts stay.
-// A card the reading does carry is described by the reading alone, as it was before parts were carried over.
+// So does a part whose card is in the scrape without that part's field (notRead).
+// A card and field the reading does carry are described by the reading alone, as before parts were carried over.
 //
 // The result has the fingerprint's own form, card/field=value parts in card order, so the annotation reads the same
 // to an operator and to a controller of an earlier release.
@@ -308,7 +309,7 @@ func heldFaults(latched, fp string, a gpufault.Assessment) string {
 	overflow := false
 	for part := range strings.SplitSeq(latched, ",") {
 		switch {
-		case part == "" || a.Covers(part):
+		case part == "" || !notRead(part, a):
 		case part == carriedOverflowPart:
 			overflow = true
 		default:
@@ -348,17 +349,25 @@ func acknowledges(acknowledged, held, fp string, a gpufault.Assessment) bool {
 	taken := strings.Split(acknowledged, ",")
 	// A part that is not card/field=value is kept in the comparison, so it can only make the match fail.
 	read := slices.DeleteFunc(slices.Clone(taken), func(part string) bool {
-		return isFaultPart(part) && !a.Covers(part)
+		return isFaultPart(part) && notRead(part, a)
 	})
 	if strings.Join(read, ",") != fp {
 		return false
 	}
 	for part := range strings.SplitSeq(held, ",") {
-		if !a.Covers(part) && !slices.Contains(taken, part) {
+		if notRead(part, a) && !slices.Contains(taken, part) {
 			return false
 		}
 	}
 	return true
+}
+
+// notRead reports whether a reading says nothing about a part of a fingerprint.
+// That is so when the part's card is not in the scrape, and when the card is there without a readable value for the
+// part's field.
+func notRead(part string, a gpufault.Assessment) bool {
+	cardField, _, _ := strings.Cut(part, "=")
+	return !a.Covers(part) || slices.Contains(a.Missing, cardField)
 }
 
 // isFaultPart reports whether a part of a fingerprint has its whole form: a card, a field and a whole number.
@@ -383,9 +392,13 @@ func (r *NodeHealthReconciler) decideGPUFaultFor(nh *platformv1.NodeHealth) gpuF
 	if unwritten {
 		latched = pending.latch
 	}
+	prev := meta.FindStatusCondition(nh.Status.Conditions, conditionGPUHealthy)
+	if unwritten {
+		// The condition on the NodeHealth describes the latch that was written, and a held latch would repeat it.
+		prev = nil
+	}
 	d := decideGPUFault(obs, ok, r.GPUFault.now(), r.GPUFault.StaleAfter,
-		latched, nh.Annotations[annGPUFaultAcknowledged],
-		meta.FindStatusCondition(nh.Status.Conditions, conditionGPUHealthy))
+		latched, nh.Annotations[annGPUFaultAcknowledged], prev)
 	if unwritten && d.latch == latched && !d.newLatch {
 		// Still held and still not on the NodeHealth, so it is written now, with the time it was first read.
 		d.newLatch, d.observedAt = true, pending.observedAt

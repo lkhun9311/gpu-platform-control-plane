@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,6 +127,11 @@ func TestALongerLatchWhoseWriteFailedIsNotLostToTheOneAlreadyWritten(t *testing.
 	}
 	if got := nh.Annotations[annGPUFaultFingerprint]; got != xidA+","+xidB {
 		t.Fatalf("fingerprint %q, want both cards", got)
+	}
+	// The condition names the latch that holds the node, and not the shorter one it was written beside.
+	if c := meta.FindStatusCondition(nh.Status.Conditions, conditionGPUHealthy); c == nil || c.Status != metav1.ConditionFalse ||
+		!strings.Contains(c.Message, xidA+","+xidB) {
+		t.Fatalf("GPUHealthy = %+v, want False with both cards in its message", c)
 	}
 }
 

@@ -134,6 +134,25 @@ func TestACardThatIsReadIsLatchedAsItReadsNow(t *testing.T) {
 	}
 }
 
+// A card that is in the scrape without the field its fault was latched on has not been read on that field.
+// Its latched part stays, as it does for a card that is not in the scrape at all.
+// Mutation that must turn this red: carry a latched part only when its card is missing from the scrape.
+func TestALatchedFieldThatIsNotReadStaysLatched(t *testing.T) {
+	// GPU-A is still scraped, with its double-bit count and without its Xid field.
+	withoutXid := "DCGM_FI_DEV_ECC_DBE_VOL_TOTAL{gpu=\"0\",UUID=\"GPU-A\"} 0\n"
+	d := latchSteps(t, "",
+		cardLines("GPU-A", 79)+cardLines("GPU-B", 0),
+		withoutXid+cardLines("GPU-B", 79),
+		cardLines("GPU-B", 0),
+	)
+	if d[1].latch != xidA+","+xidB {
+		t.Fatalf("step 2: latch %q, want GPU-A's part kept beside GPU-B's", d[1].latch)
+	}
+	if d[2].latch != xidA+","+xidB || d[2].taint != +1 {
+		t.Fatalf("step 3: latch %q taint %d, want the node held: GPU-A's Xid was never read again", d[2].latch, d[2].taint)
+	}
+}
+
 // An acknowledgement releases the node only when it takes the whole held state.
 // It is exact on the cards the reading carries, and a held card that is not read must be acknowledged by name.
 // Mutation that must turn this red: compare the acknowledgement with the reading's fingerprint alone.
