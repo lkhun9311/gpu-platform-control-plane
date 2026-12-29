@@ -97,11 +97,17 @@ func TestAReaderOfTheBudgetStateTrustsOnlyTheCounts(t *testing.T) {
 		"freeze switched off":             func(s string) string { return strings.Replace(s, `"freeze":true`, `"freeze":false`, 1) },
 		"losses edited away":              func(s string) string { return strings.Replace(s, `"bad":3`, `"bad":0`, 1) },
 		"a total its counts do not reach": func(s string) string { return strings.Replace(s, `"requests":203`, `"requests":999`, 1) },
-		"another schema":                  func(s string) string { return strings.Replace(s, BudgetSchema, "gpuaas.slo.budget/v2", 1) },
-		"another target":                  func(s string) string { return strings.Replace(s, `"target_permille":990`, `"target_permille":900`, 1) },
-		"a field it does not know":        func(s string) string { return strings.Replace(s, `{"schema"`, `{"override":"ok","schema"`, 1) },
-		"a file cut short":                func(s string) string { return s[:len(s)/2] },
-		"an objective left out":           func(s string) string { return strings.Replace(s, `{"name":"completion"`, `{"name":"gap"`, 1) },
+		"bounds edited to nothing lost": func(s string) string {
+			return strings.Replace(s, `"loss_lower":0.014778325123152709`, `"loss_lower":0`, 1)
+		},
+		"bounds removed": func(s string) string {
+			return strings.Replace(s, `"loss_upper":0.014778325123152709`, `"loss_upper":null`, 1)
+		},
+		"another schema":           func(s string) string { return strings.Replace(s, BudgetSchema, "gpuaas.slo.budget/v2", 1) },
+		"another target":           func(s string) string { return strings.Replace(s, `"target_permille":990`, `"target_permille":900`, 1) },
+		"a field it does not know": func(s string) string { return strings.Replace(s, `{"schema"`, `{"override":"ok","schema"`, 1) },
+		"a file cut short":         func(s string) string { return s[:len(s)/2] },
+		"an objective left out":    func(s string) string { return strings.Replace(s, `{"name":"completion"`, `{"name":"gap"`, 1) },
 		"missing evidence ignored": func(s string) string {
 			return strings.Replace(s, `"evidence_missing":[]`, `"evidence_missing":["x"]`, 1)
 		},
@@ -117,5 +123,17 @@ func TestAReaderOfTheBudgetStateTrustsOnlyTheCounts(t *testing.T) {
 				t.Fatal("no error")
 			}
 		})
+	}
+}
+
+// Counts large enough to wrap the comparison around must not read as a budget that is met.
+func TestAReaderRefusesCountsThatWouldOverflow(t *testing.T) {
+	huge, all := 1<<55, 1.0
+	b := Budget{Schema: BudgetSchema, State: StateOK, Requests: huge, EvidenceMissing: []string{}}
+	for _, o := range Objectives {
+		b.Objectives = append(b.Objectives, BudgetObjective{Name: o.Name, TargetPermille: o.TargetPermille, Bad: huge, LossLower: &all, LossUpper: &all, Result: Met, State: StateOK})
+	}
+	if _, err := ReadBudget(mustJSON(t, b)); err == nil {
+		t.Fatal("a budget of 2^55 losses that says ok was read without an error")
 	}
 }

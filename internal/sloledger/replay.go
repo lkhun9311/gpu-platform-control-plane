@@ -99,7 +99,7 @@ func BuildSeries(procs []Process, cfg ReplayConfig) ([]*Series, error) {
 		for i := range p.Records.Dones {
 			d := &p.Records.Dones[i]
 			last = max(last, d.EndedUnixNanos)
-			if d.StreamOutcome == "" {
+			if d.StreamOutcome == outcomeNone {
 				continue
 			}
 			if _, known := gatewayOutcomeClass[d.StreamOutcome]; !known || d.Model == "" || d.EnteredUnixNanos <= 0 || d.EndedUnixNanos < d.EnteredUnixNanos {

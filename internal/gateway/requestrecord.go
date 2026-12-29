@@ -127,7 +127,8 @@ type doneLine struct {
 	EndpointPicked string `json:"endpointPicked,omitempty"`
 	EndpointServed string `json:"endpointServed,omitempty"`
 	EndpointPickID string `json:"endpointPickId,omitempty"`
-	// StreamOutcome is the outcome the request was counted under in stream_outcomes_total, absent when it asked for no stream.
+	// StreamOutcome is the outcome the request was counted under in stream_outcomes_total, or recordNoStream when it was counted under none.
+	// It is always written, so a line without it is known to come from a gateway that could not say.
 	// Status and CutShort cannot stand in for it: a stream that ended cleanly without [DONE] and one that carried an engine's error event are both an uncut 200.
 	StreamOutcome string `json:"streamOutcome,omitempty"`
 	// Model is the label StreamOutcome was counted under, so it is the unresolved sentinel until a deployment was found.
@@ -140,9 +141,13 @@ type doneLine struct {
 	// EndedUnixNanos is the handler's return, and an engine that holds its connection open after [DONE] puts that much later.
 	StreamEndedUnixNanos int64 `json:"streamEndedUnixNanos,omitempty"`
 	// FirstContentWaitNanos is the wait the first-content histogram observed, from the handler's entry.
+	// With FirstContentAtEnd it is the wait to this record's own end stamp, a little before the instant the histogram then observes.
 	// EnteredUnixNanos is stamped a little later, so the difference of the two stamps is not that wait.
 	FirstContentWaitNanos int64 `json:"firstContentWaitNanos,omitempty"`
 }
+
+// recordNoStream is the done line's StreamOutcome for a request that asked for no stream, or was refused before its body said.
+const recordNoStream = "none"
 
 // nanos keeps an unreached stage at zero rather than at the zero Time's large negative Unix value.
 func nanos(t time.Time) int64 {
@@ -380,6 +385,7 @@ func (tr *requestTrace) finish() {
 	l.ReleasedUnixNanos = nanos(tr.t.released)
 	l.FirstContentUnixNanos = nanos(tr.t.firstContent)
 	l.EndedUnixNanos = nanos(tr.t.ended)
+	l.StreamOutcome = recordNoStream
 	if tr.counted != nil {
 		l.StreamOutcome, l.Model = tr.counted.outcome, tr.counted.model
 		l.StreamEndedUnixNanos = nanos(tr.counted.endedWhen())

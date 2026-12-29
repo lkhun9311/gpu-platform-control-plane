@@ -106,6 +106,10 @@ func score(args []string, stdout, stderr io.Writer) (int, error) {
 	if err := fs.Parse(args); err != nil {
 		return exitUnusable, err
 	}
+	if fs.NArg() > 0 {
+		// A file after the flags would be left out without a word, and the answer would be of the other files only.
+		return exitUnusable, fmt.Errorf("unexpected argument %q: every file is given by a flag", fs.Arg(0))
+	}
 	if *meta != "" && *client == "" {
 		return exitUnusable, errors.New("-client-meta needs -client")
 	}

@@ -95,6 +95,17 @@ func decide(c Counts, targetPermille int, evidenceMissing bool) string {
 	return NoResult
 }
 
+// bounds are the smallest and the largest loss the counts allow, or nil when they allow none to be named.
+func bounds(c Counts, evidenceMissing bool) (lower, upper *float64) {
+	n := c.Good + c.Bad + c.Unknown
+	// With evidence missing the counts are of what was read, and a bound over them would be a bound on nothing.
+	if n == 0 || evidenceMissing {
+		return nil, nil
+	}
+	lo, hi := float64(c.Bad)/float64(n), float64(c.Bad+c.Unknown)/float64(n)
+	return &lo, &hi
+}
+
 func stateOf(result string) string {
 	switch result {
 	case Met:
@@ -125,10 +136,7 @@ func (r *Result) Budget() Budget {
 	for i, o := range Objectives {
 		c := r.Counts[i]
 		bo := BudgetObjective{Name: o.Name, TargetPermille: o.TargetPermille, Good: c.Good, Bad: c.Bad, Excluded: c.Excluded, Unknown: c.Unknown}
-		if n := c.Good + c.Bad + c.Unknown; n > 0 {
-			lo, hi := float64(c.Bad)/float64(n), float64(c.Bad+c.Unknown)/float64(n)
-			bo.LossLower, bo.LossUpper = &lo, &hi
-		}
+		bo.LossLower, bo.LossUpper = bounds(c, len(r.Missing) > 0)
 		bo.Result = decide(c, o.TargetPermille, len(r.Missing) > 0)
 		bo.State = stateOf(bo.Result)
 		b.Objectives = append(b.Objectives, bo)
@@ -136,6 +144,16 @@ func (r *Result) Budget() Budget {
 	b.State = overall(b.Objectives)
 	b.Freeze = b.State != StateOK
 	return b
+}
+
+// maxCount keeps every product of a count and a thousand far inside an int, so no count can wrap a comparison around.
+const maxCount = 1 << 40
+
+func sameBound(a, b *float64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // ReadBudget reads a budget state for a consumer that will act on it.
@@ -163,13 +181,17 @@ func ReadBudget(data []byte) (Budget, error) {
 		if o.Name != want.Name || o.TargetPermille != want.TargetPermille {
 			return Budget{}, fmt.Errorf("budget state: objective %d is %s at %d, want %s at %d", i, o.Name, o.TargetPermille, want.Name, want.TargetPermille)
 		}
-		if o.Good < 0 || o.Bad < 0 || o.Excluded < 0 || o.Unknown < 0 {
-			return Budget{}, fmt.Errorf("budget state: %s has a negative count", o.Name)
+		if min(o.Good, o.Bad, o.Excluded, o.Unknown) < 0 || max(o.Good, o.Bad, o.Excluded, o.Unknown) > maxCount {
+			return Budget{}, fmt.Errorf("budget state: %s has a count below zero or above %d", o.Name, maxCount)
 		}
 		if o.Good+o.Bad+o.Excluded+o.Unknown != b.Requests {
 			return Budget{}, fmt.Errorf("budget state: the counts of %s do not add up to the %d requests", o.Name, b.Requests)
 		}
 		result := decide(Counts{o.Good, o.Bad, o.Excluded, o.Unknown}, o.TargetPermille, len(b.EvidenceMissing) > 0)
+		lower, upper := bounds(Counts{o.Good, o.Bad, o.Excluded, o.Unknown}, len(b.EvidenceMissing) > 0)
+		if !sameBound(o.LossLower, lower) || !sameBound(o.LossUpper, upper) {
+			return Budget{}, fmt.Errorf("budget state: the bounds of %s are not those of its counts", o.Name)
+		}
 		if o.Result != result || o.State != stateOf(result) {
 			return Budget{}, fmt.Errorf("budget state: %s says %s and %s, and its counts give %s", o.Name, o.Result, o.State, result)
 		}

@@ -184,6 +184,7 @@ func TestExitCodesAndRefusals(t *testing.T) {
 		"a meta without rows":              {[]string{"score", "-client-meta", healthy}, exitUnusable, "-client-meta needs -client"},
 		"a replay without a namespace":     {[]string{"replay", "g0=" + healthy}, exitUnusable, "needs -namespace"},
 		"a replay of a file without a Pod": {[]string{"replay", "-namespace", "gw", healthy}, exitUnusable, "is not POD=FILE"},
+		"a file the flags did not take":    {[]string{"score", "-gateway", healthy, healthy}, exitUnusable, "unexpected argument"},
 		"an unknown command":               {[]string{"budget"}, exitUnusable, "unknown command"},
 	} {
 		t.Run(name, func(t *testing.T) {

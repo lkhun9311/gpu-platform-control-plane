@@ -100,7 +100,7 @@ var _ = Describe("the request record's stream fields", func() {
 	})
 
 	// A request that asked for no stream is in no objective, and its lines say so instead of leaving it to a default.
-	It("gives a request that asked for no stream no outcome", func() {
+	It("says of a request that asked for no stream that it has no outcome", func() {
 		url, path := serve(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"x"}}]}`))
@@ -108,6 +108,7 @@ var _ = Describe("the request record's stream fields", func() {
 		send(url, false)
 		arrive, done := lines(path)
 		Expect(arrive).To(HaveKeyWithValue("stream", false))
-		Expect(done).NotTo(HaveKey("streamOutcome"))
+		// Said, and not left out: a line without the field is then known to come from a gateway that could not say.
+		Expect(done).To(HaveKeyWithValue("streamOutcome", "none"))
 	})
 })

@@ -17,6 +17,7 @@ package sloledger
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
 	"os"
 	"regexp"
@@ -246,6 +247,20 @@ func TestAnUnpairedHandlingIsNotItsOwnWitnessWhileARowCannotBePaired(t *testing.
 	}
 }
 
+// A row whose transport sent the request twice stands for two handlings and can be paired with one.
+func TestARequestTheTransportReplayedLeavesItsOtherHandlingUnconfirmed(t *testing.T) {
+	s := &set{}
+	s.add(stories[0])
+	s.add(story{gw: "failed"})
+	if c := s.score(t, -1).Counts[Completion]; c.Good != 1 || c.Bad != 1 {
+		t.Fatalf("got %+v, want the unpaired failure counted as another caller's request while every row is one attempt", c)
+	}
+	s.client[0] = strings.Replace(s.client[0], `"attempts":1`, `"attempts":2`, 1)
+	if c := s.score(t, -1).Counts[Completion]; c.Good != 1 || c.Bad != 0 || c.Unknown != 1 {
+		t.Fatalf("got %+v, want the unpaired failure unknown: it may be the first attempt of the request that then completed", c)
+	}
+}
+
 // The review's case: two client rows are missing, and the two answers the gateway calls complete may be the ones they called cut.
 func TestMissingClientRowsAreUnknownAndSoIsWhatTheyCouldHaveContradicted(t *testing.T) {
 	s := &set{}
@@ -326,6 +341,19 @@ func TestDuplicatedAndRetriedRecords(t *testing.T) {
 			t.Fatalf("got %+v because %v, want the slot unknown and the handling it leaves unpaired counted, not believed", res.Counts[Completion], res.Why)
 		}
 	})
+	t.Run("an id that a conflicting slot also names is not that of the other row either", func(t *testing.T) {
+		r := &set{}
+		r.add(stories[0])
+		r.add(stories[0])
+		// A third slot written twice, differently, and one of the two rows names the first request's id.
+		r.client = append(r.client,
+			`{"step":0,"seq":9,"status":200,"outcome":"completed","done":true,"attempts":1,"request_id":"req-0001"}`,
+			`{"step":0,"seq":9,"status":200,"outcome":"stream_cut","done":false,"attempts":1,"request_id":"other"}`)
+		res := r.score(t, -1)
+		if c := res.Counts[Completion]; len(res.Requests) != 3 || c.Good != 1 || c.Unknown != 2 {
+			t.Fatalf("got %+v over %d, want the second request good and both the slot and the first request unknown", c, len(res.Requests))
+		}
+	})
 	t.Run("one id on two rows names neither", func(t *testing.T) {
 		r := &set{}
 		r.add(stories[0])
@@ -352,6 +380,9 @@ func TestMissingAndDamagedEvidence(t *testing.T) {
 	t.Run("a torn gateway file alone bounds nothing", func(t *testing.T) {
 		res := scoreText(t, gw[:len(gw)-40], "", -1, true, false)
 		b := res.Budget()
+		if b.Objectives[Completion].LossLower != nil || b.Objectives[Completion].LossUpper != nil {
+			t.Fatalf("bounds %v to %v, want none: a bound over what was read says nothing of what was lost", *b.Objectives[Completion].LossLower, *b.Objectives[Completion].LossUpper)
+		}
 		if len(res.Missing) != 1 || b.Objectives[Completion].Result != NoResult || b.State != StateUnknown {
 			t.Fatalf("got %s with missing %v, want NO RESULT: nothing says how many requests the lost end held", b.Objectives[Completion].Result, res.Missing)
 		}
@@ -410,9 +441,16 @@ func TestRecordsThatCannotBeRead(t *testing.T) {
 		t.Fatalf("got %+v, want a record of a gateway older than the stream fields kept as one unknown request", res.Requests)
 	}
 
+	// A done line with no outcome at all was written by a gateway that could not say, even when its arrive line is not there to show it.
+	alone := `{"ev":"done","requestId":"a","status":200,"enteredUnixNanos":1,"endedUnixNanos":9}` + "\n"
+	res = scoreText(t, alone, "", -1, true, false)
+	if len(res.Requests) != 1 || res.Requests[0].Why != WhyOldRecord {
+		t.Fatalf("got %+v outside %v, want an old done line without its arrive line kept as one unknown request", res.Requests, res.Outside)
+	}
+
 	plain := `{"ev":"arrive","requestId":"a","tenant":"t","arrivedUnixNanos":5,"stream":false}` + "\n" +
-		`{"ev":"done","requestId":"a","status":200,"enteredUnixNanos":1,"endedUnixNanos":9}` + "\n" +
-		`{"ev":"done","requestId":"b","status":401,"enteredUnixNanos":1,"endedUnixNanos":9}` + "\n"
+		`{"ev":"done","requestId":"a","status":200,"enteredUnixNanos":1,"endedUnixNanos":9,"streamOutcome":"none"}` + "\n" +
+		`{"ev":"done","requestId":"b","status":401,"enteredUnixNanos":1,"endedUnixNanos":9,"streamOutcome":"none"}` + "\n"
 	res = scoreText(t, plain, "", -1, true, false)
 	if len(res.Requests) != 0 || res.Outside["gateway requests that asked for no stream"] != 2 {
 		t.Fatalf("got %+v outside %v, want no streaming request and two beside the objectives", res.Requests, res.Outside)
@@ -424,6 +462,38 @@ func TestRecordsThatCannotBeRead(t *testing.T) {
 	res = scoreText(t, s.gateway[0]+"\n"+backwards+"\n", "", -1, true, false)
 	if res.Requests[0].Why != WhyBrokenRecord || res.Counts[Completion].Unknown != 1 {
 		t.Fatalf("got %+v, want a line that ends before it starts believed in nothing", res.Requests)
+	}
+
+	// Each of these is a line no gateway writes, so none of its fields is believed.
+	whole := s.gateway[1]
+	for name, edit := range map[string][2]string{
+		"complete under a status that is not 2xx":  {`"status":200`, `"status":503`},
+		"last content after the handler returned":  {`"lastContentUnixNanos":`, `"lastContentUnixNanos":99`},
+		"first content before the request entered": {`"firstContentUnixNanos":`, `"firstContentUnixNanos":-`},
+		"the stream's end after the handler's":     {`"streamEndedUnixNanos":`, `"streamEndedUnixNanos":99`},
+		"first content after the last":             {`"firstContentUnixNanos":`, `"firstContentUnixNanos":9`},
+	} {
+		broken := strings.Replace(whole, edit[0], edit[1], 1)
+		if broken == whole {
+			t.Fatalf("%s: the edit changed nothing", name)
+		}
+		res = scoreText(t, s.gateway[0]+"\n"+broken+"\n", "", -1, true, false)
+		if res.Requests[0].Why != WhyBrokenRecord || res.Counts[GoodRequest].Unknown != 1 {
+			t.Errorf("%s: got %+v, want it believed in nothing", name, res.Requests)
+		}
+	}
+	// A last content stamped a moment after the stream's end and before the handler's is the race of two stamps and a wait of nothing.
+	raced := strings.Replace(whole, `"streamEndedUnixNanos":320000000`, `"streamEndedUnixNanos":309000000`, 1)
+	if raced == whole {
+		t.Fatal("the edit changed nothing")
+	}
+	if res = scoreText(t, s.gateway[0]+"\n"+raced+"\n", "", -1, true, false); res.Requests[0].V != [4]Verdict{G, G, G, G} {
+		t.Errorf("got %+v for a stream end stamped before the last content, want it good", res.Requests)
+	}
+	// First content that left only when the handler returned was timed by the record a little before the histogram timed it.
+	atEnd := strings.Replace(whole, `"model":"m"`, `"model":"m","firstContentAtEnd":true`, 1)
+	if res = scoreText(t, s.gateway[0]+"\n"+atEnd+"\n", "", -1, true, false); res.Requests[0].V[FirstContent] != U {
+		t.Errorf("got %+v for first content stamped at the handler's end, want its first content unknown", res.Requests)
 	}
 
 	// A stream with content and no stamp of its last content or its end has a gap nobody measured.
@@ -463,6 +533,13 @@ func TestTheOutcomeSetsAreTheRuleFiles(t *testing.T) {
 
 // A simple second opinion: every way the unknowns could have been, one at a time.
 func enumerate(c Counts, targetPermille int) string {
+	answer, _, _ := enumerateBounds(c, targetPermille)
+	return answer
+}
+
+// enumerateBounds also returns the smallest and the largest loss any assignment gives, as bad over counted, or -1 when none counts anything.
+func enumerateBounds(c Counts, targetPermille int) (answer string, lowest, highest float64) {
+	lowest, highest = 2, -1
 	met, missed := true, true
 	var walk func(left, good, bad int)
 	walk = func(left, good, bad int) {
@@ -478,15 +555,17 @@ func enumerate(c Counts, targetPermille int) string {
 		}
 		within := bad*1000 <= (1000-targetPermille)*(good+bad)
 		met, missed = met && within, missed && !within
+		loss := float64(bad) / float64(good+bad)
+		lowest, highest = min(lowest, loss), max(highest, loss)
 	}
 	walk(c.Unknown, c.Good, c.Bad)
 	switch {
 	case met:
-		return Met
+		return Met, lowest, highest
 	case missed:
-		return Missed
+		return Missed, lowest, highest
 	}
-	return NoResult
+	return NoResult, lowest, highest
 }
 
 func TestTheVerdictHoldsForEveryWayTheUnknownsCouldHaveBeen(t *testing.T) {
@@ -498,6 +577,10 @@ func TestTheVerdictHoldsForEveryWayTheUnknownsCouldHaveBeen(t *testing.T) {
 			c.Good = r.Intn(4)
 		}
 		for _, o := range Objectives {
+			_, lowest, highest := enumerateBounds(c, o.TargetPermille)
+			if lo, hi := bounds(c, false); (lo == nil) != (highest < 0) || lo != nil && (math.Abs(*lo-lowest) > 1e-12 || math.Abs(*hi-highest) > 1e-12) {
+				t.Fatalf("%+v: bounds %v to %v, and enumerating the unknowns gives %v to %v", c, lo, hi, lowest, highest)
+			}
 			got, want := decide(c, o.TargetPermille, false), enumerate(c, o.TargetPermille)
 			if got != want {
 				t.Fatalf("%+v at %d: decided %s, and enumerating the unknowns gives %s", c, o.TargetPermille, got, want)

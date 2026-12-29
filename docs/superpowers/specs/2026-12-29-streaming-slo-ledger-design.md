@@ -42,7 +42,9 @@ The outcome, the model and the two times are what the gateway already decided or
 `firstContentWaitNanos` is the wait the histogram observed, from the handler's entry, because the record's own first stamp is a little later.
 `streamEndedUnixNanos` is the end the outcome was decided by, because the handler returns only when the engine closes its connection.
 Request handling does not change.
-A record without them is not guessed at: its request is unknown.
+`streamOutcome` is always written, as `none` for a request counted under no stream outcome, so a done line without it is known to come from a gateway that could not say.
+A record without the fields is not guessed at: its request is unknown.
+A done line that no gateway writes, with a time that runs backwards or an answer complete under a status that is not 2xx, is believed in nothing.
 
 **The join.** The key is the request ID, and no time of one clock is ever subtracted from a time of the other.
 
@@ -63,7 +65,7 @@ A client row alone proves neither: the client stamps a content line when it read
 **Duplicates and retries.** Identical lines are one line, so a file given twice changes nothing.
 Two different client rows for one schedule slot, one ID on two client rows, or more than one handling under one ID make those requests unknown.
 A client row without an ID cannot be paired.
-While such rows exist, or client rows are missing, every unpaired gateway handling is unknown too: the row that would have confirmed or contradicted it is not there.
+While such rows exist, or client rows are missing, or a row's transport sent its request twice, every unpaired gateway handling is unknown too: the row that would have confirmed or contradicted it is not there.
 One request can then be counted as two unknowns, which only widens the answer.
 
 **Missing evidence.** A last line without its newline is dropped and the file is marked truncated.
@@ -118,6 +120,11 @@ Ten changed the text above: missing client rows now demote unpaired gateway hand
 One was rejected: counting an unpairable request twice turns MET into NO RESULT and never the reverse, which is the refusal this design prefers; it is a limit below.
 One was a wording error about what the gateway already computed.
 
+A second review, of the code, raised twelve more.
+Ten were true and are fixed with a test each: a complete answer under a 503 and times that run backwards are refused, an ID that a contradicted slot also names is unknown, the budget's reader refuses counts that would overflow and bounds that are not those of its counts, a done line without an outcome is unknown without its arrive line too, no bound is printed while evidence is missing, first content stamped at the handler's end is unknown, a file given after the flags is an error, the bounds are compared with the enumeration, and the target of the good request is no longer called a guarantee.
+One is a limit below: the replay begins a series when its first stream entered, and the gateway creates it a little later, at routing.
+One changed a comment in the gateway: with content that left only as the handler returned, the recorded wait is not the one the histogram observed, and the ledger calls it unknown.
+
 ## Limits
 
 - No committed evidence holds gateway request records, so the join and the replay have run only on rows written for the tests.
@@ -131,6 +138,7 @@ One was a wording error about what the gateway already computed.
   A stream that had its first content and then died with its gateway was in the live histogram and has no done line.
   A gateway that restarts appends to the same file with nothing marking the restart, so the replay shows no counter reset there; one file per process does.
   A live scrape can miss the first increments of a new series, and the replay samples every step.
+  The replay begins a series on the first step after its first stream entered, and the gateway creates it a little later, at routing; across a step boundary the live alert has one sample less.
   A live Prometheus evaluates its rule groups apart, so an alert can read a ratio one interval old; the replay and the promtool test read the ratio of the same step.
 - The comparison ran against promtool 2.55.1; Prometheus 3 leaves the first sample of a range out, which the replay does on request and which no promtool here has checked.
 - A budget state is never `ok` while an objective counted nothing, so client rows alone, or streams without content, freeze.

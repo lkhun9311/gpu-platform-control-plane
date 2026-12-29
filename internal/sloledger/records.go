@@ -52,6 +52,7 @@ type GatewayLine struct {
 	LastContentUnixNanos  int64  `json:"lastContentUnixNanos"`
 	StreamEndedUnixNanos  int64  `json:"streamEndedUnixNanos"`
 	FirstContentWaitNanos int64  `json:"firstContentWaitNanos"`
+	FirstContentAtEnd     bool   `json:"firstContentAtEnd"`
 }
 
 // GatewayRecords is what one or more record files hold, with identical lines kept once.
@@ -65,15 +66,15 @@ type GatewayRecords struct {
 }
 
 // ClientRow is one row of experiments/gateway-ha/loadgen, the client that lists every request it scheduled.
+// None of its times is read, so the client's clock cannot enter a verdict.
 type ClientRow struct {
-	Step      int     `json:"step"`
-	Seq       int     `json:"seq"`
-	SentUnix  float64 `json:"sent_unix_ms"`
-	Status    int     `json:"status"`
-	Outcome   string  `json:"outcome"`
-	Done      bool    `json:"done"`
-	Attempts  int     `json:"attempts"`
-	RequestID string  `json:"request_id"`
+	Step      int    `json:"step"`
+	Seq       int    `json:"seq"`
+	Status    int    `json:"status"`
+	Outcome   string `json:"outcome"`
+	Done      bool   `json:"done"`
+	Attempts  int    `json:"attempts"`
+	RequestID string `json:"request_id"`
 }
 
 // ClientMeta is the file the client writes beside its rows.

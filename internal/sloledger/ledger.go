@@ -53,7 +53,8 @@ type Objective struct {
 }
 
 // Objectives are the four objectives.
-// The good request's target is 100% less the three budgets added, so meeting the three never reads as missing the fourth by its target alone.
+// The good request's target is 100% less the three budgets added.
+// That is a choice and no guarantee: the objectives count different requests, so the three can be met and the fourth missed.
 var Objectives = [numObjectives]Objective{
 	{"completion", 990},
 	{"first_content", 950},
@@ -120,7 +121,29 @@ var gatewayOutcomeClass = map[string]Verdict{
 	"unknown": Unknown,
 }
 
-const outcomeClientLeftLate = "client_left_late"
+const (
+	outcomeClientLeftLate = "client_left_late"
+	// outcomeNone is what the gateway writes for a request it counted under no stream outcome.
+	outcomeNone = "none"
+)
+
+// contradictsItself reports a done line that no gateway writes: a time that runs backwards, or an answer complete under a status that is not 2xx.
+// Such a line was damaged or made up, so none of its fields is believed.
+func contradictsItself(d *GatewayLine, class Verdict) bool {
+	switch {
+	case d.EndedUnixNanos < d.EnteredUnixNanos, d.FirstContentWaitNanos < 0, d.MaxContentGapNanos < 0:
+		return true
+	case class == Good && (d.Status < 200 || d.Status > 299):
+		return true
+	case d.StreamEndedUnixNanos != 0 && (d.StreamEndedUnixNanos < d.EnteredUnixNanos || d.StreamEndedUnixNanos > d.EndedUnixNanos):
+		return true
+	case d.FirstContentUnixNanos != 0 && (d.FirstContentUnixNanos < d.EnteredUnixNanos || d.FirstContentUnixNanos > d.EndedUnixNanos):
+		return true
+	case d.LastContentUnixNanos != 0 && (d.LastContentUnixNanos < d.FirstContentUnixNanos || d.LastContentUnixNanos > d.EndedUnixNanos):
+		return true
+	}
+	return false
+}
 
 // gatewayVerdicts reads completion, first content and the gap from one done line.
 //
@@ -131,8 +154,7 @@ func gatewayVerdicts(d *GatewayLine) (v [3]Verdict, why string) {
 	if !known {
 		return unknown, WhyOldRecord
 	}
-	// A line whose end is before its start was not written by one clock running forward, so none of its intervals is trusted.
-	if d.EndedUnixNanos < d.EnteredUnixNanos || d.FirstContentWaitNanos < 0 || d.MaxContentGapNanos < 0 {
+	if contradictsItself(d, class) {
 		return unknown, WhyBrokenRecord
 	}
 	if class == Unknown {
@@ -149,7 +171,8 @@ func gatewayVerdicts(d *GatewayLine) (v [3]Verdict, why string) {
 		return v, WhyGatewayOnly
 	}
 	switch wait := time.Duration(d.FirstContentWaitNanos); {
-	case wait == 0:
+	case wait == 0, d.FirstContentAtEnd:
+		// Not recorded, or content that left only as the handler returned, which the record timed before the histogram did.
 		v[FirstContent] = Unknown
 	case wait <= firstContentBar:
 		v[FirstContent] = Good
@@ -161,7 +184,7 @@ func gatewayVerdicts(d *GatewayLine) (v [3]Verdict, why string) {
 		return v, WhyGatewayOnly
 	}
 	// The wait after the last content counts too: a stream that stalls and is then cut has no later content to close the gap.
-	// A stream end stamped a moment before the last flush returned is a wait of nothing.
+	// A stream end stamped a moment before the last flush returned is a wait of nothing; the last content is still before the handler's return.
 	longest := max(time.Duration(d.MaxContentGapNanos), time.Duration(d.StreamEndedUnixNanos-d.LastContentUnixNanos))
 	v[Gap] = Good
 	if longest > gapBar {
@@ -300,10 +323,14 @@ func Score(gw *GatewayRecords, client *ClientRecords) *Result {
 		}
 		// The handling of a slot that has no usable row is left without its witness.
 		demote = len(conflicts) > 0
-		idUses := map[string]int{}
-		for _, r := range rows {
+		// Counted over every row, the conflicting ones too: an id that a contradicted slot also names is no longer one request's.
+		idSlots := map[string]map[slot]bool{}
+		for _, r := range client.Rows {
 			if r.Outcome != clientUnsent && r.RequestID != "" {
-				idUses[r.RequestID]++
+				if idSlots[r.RequestID] == nil {
+					idSlots[r.RequestID] = map[slot]bool{}
+				}
+				idSlots[r.RequestID][slot{r.Step, r.Seq}] = true
 			}
 		}
 		for i := range rows {
@@ -315,7 +342,7 @@ func Score(gw *GatewayRecords, client *ClientRecords) *Result {
 				demote = true
 				v, why := join(r, nil)
 				add("", v, why)
-			case idUses[r.RequestID] > 1:
+			case len(idSlots[r.RequestID]) > 1:
 				// One id on two requests names neither of them.
 				paired[r.RequestID] = true
 				add(r.RequestID, unknown, WhyClientConflict)
@@ -324,6 +351,9 @@ func Score(gw *GatewayRecords, client *ClientRecords) *Result {
 				v, why := join(r, byID[r.RequestID])
 				add(r.RequestID, v, why)
 			}
+			// The client never retries, so more than one attempt is its transport sending the request again.
+			// The gateway may then hold a second handling under another id, which no row can be paired with.
+			demote = demote || r.Attempts > 1
 		}
 		held := len(rows) + len(conflicts)
 		switch {
@@ -439,9 +469,15 @@ func handlingsByID(gw *GatewayRecords, res *Result) (map[string][]handling, []st
 		}
 		ended := 0
 		for _, d := range t.dones {
-			if d.StreamOutcome == "" {
+			if d.StreamOutcome == outcomeNone {
 				// Refused before the body was read, or a request that asked for no stream.
 				res.Outside["gateway requests that asked for no stream"]++
+				continue
+			}
+			if d.StreamOutcome == "" {
+				// A gateway that wrote no outcome could not say whether this was a stream, with or without its arrive line.
+				ended++
+				byID[id] = append(byID[id], handling{old: true})
 				continue
 			}
 			ended++
