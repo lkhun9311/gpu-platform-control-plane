@@ -40,13 +40,15 @@ A request admitted to the candidate is not ended by a step to another weight, an
 **A step is judged on a closed cohort.**
 A step has a fixed observation time.
 When it ends the controller writes a new epoch at the same weight.
-The verdict is read from the old epoch, once every gateway process has reported that it left it, and within a fixed grace.
+The verdict is read from the old epoch, once every gateway process has reported that it left it.
+The controller waits for that no longer than a fixed grace.
+A closed cohort only settles, so a reading that passes is a pass whenever the controller gets to look at it.
 
 | Verdict | Rule, with `finished = ok + failed` and `open = started − finished − unjudged` |
 |---|---|
 | fail | `failed × 1000 > maxErrorPermille × max(finished, minSamples)`, at any time before the weight moves, on the open or the closed epoch; or the candidate's UID or digest is not the recorded one |
 | pass | the closed epoch, left by every process, counts that cover it from its start, `finished ≥ minSamples` and `(failed + open) × 1000 ≤ maxErrorPermille × (finished + open)` |
-| not enough evidence | neither by the end of the grace |
+| not enough evidence | neither, at the first look after the grace |
 
 A request still open at the verdict counts against a pass and never for a failure.
 Counts that do not cover the whole epoch (a gateway that started after it, a replica that did not answer, a counter that went back) can show a failure and never a pass.
@@ -69,7 +71,8 @@ No write lowers a weight except the one rollback, and none leaves `rolled back`,
 It names the object's UID and digest, the artifact the answering replicas reported, how many answered with it, how many differed or could not be asked, whether every way to the object was covered, and when.
 It holds when the object is the recorded one, the artifact is the one recorded at the start, nothing differed, everything was covered, and it is no older than `proofMaxAge`.
 A release starts only with such a proof for the candidate, so a rollout that has not finished cannot be judged by the old Pods' answers.
-A rollback needs one for the old revision whose answering replicas are at least those that served before the release began.
+It starts only beside an old revision that is proven too and carries no weight of an earlier release.
+A rollback needs a proof for the old revision whose answering replicas are at least those that answered when the release began.
 It also needs the model to have no third backend, because the rest of the traffic would go there unproven.
 
 **The record** is one JSON annotation on the candidate, `platform.lkhun9311.github.io/release-steps`: plan, both identities, step, phase, epoch number, phase start, verdicts with their counts.
@@ -122,6 +125,29 @@ The other choice is to serve an artifact nobody evaluated, and #1016 asks that i
 
 - kind, stub engines: every acceptance case of #1016 through the real gateway; the measured share per step; the time from the failing reply to weight 0 against a bound declared before the run; the affected requests from the record equal to the client's rows.
 - EKS, real engines: the failure after 100 percent and the broken old revision, with streams long enough to be open when the step ends, and the old revision scaled down by its autoscaler during the watch.
+
+## Review
+
+The design and the diff were each read by a second engine that was asked to refute them, and every finding was checked against the code.
+
+| Finding | Outcome |
+|---|---|
+| The old Pods of an unfinished rollout pass the candidate's gate | fixed: a release starts only with a proof of the candidate |
+| A gateway that lags keeps adding to a judged cohort; a request waiting in admission is not counted yet | fixed: a process leaves an epoch for good, and a pick is counted when it is made |
+| A proof with an endpoint nobody asked; a third backend takes the rest | fixed: `Covered`, and no rollback or start with a third backend |
+| Two releases share an epoch name | fixed: the release id is part of it |
+| A changed candidate returns traffic without a proof | kept, and named above |
+| A proof stamped after the driver read its clock is refused for ever | fixed: the clock is read again after asking |
+| Rows returned beside a reader's error could pass | fixed: an error drops them |
+| A client that leaves, or the gateway's own lease, counted as the candidate's failure | fixed: both are unjudged |
+| A stale view picks at its old weight, or reopens an epoch whose counts were dropped | fixed: the current weights are used, and names outlive counts |
+| A scrape that listed before a release began drops its counts | fixed: the list is read under the lock |
+| An old revision that still carries a weight starves the candidate | fixed: the start is refused |
+| A cohort read twice is counted twice in the affected requests | fixed |
+| A record edited into `held` promotes | fixed: a record must carry the pass its phase claims |
+| A pass seen after the grace still promotes | rejected: the cohort is closed, so the evidence is whole; the grace bounds the wait |
+| A gateway that cannot speak the candidate's TLS charges the candidate | rejected: the requests picked for it fail, and that is what the verdict is about |
+| A model whose policy the shared store refuses is refused with weights too | rejected: it was refused before, and the weights do not change it |
 
 ## Limits
 
