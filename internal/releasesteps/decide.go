@@ -264,7 +264,7 @@ type Decision struct {
 	Next State
 }
 
-var releaseID = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`)
+var releaseID = regexp.MustCompile(`\A[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?\z`)
 
 // Begin is the record of a release that starts now at its first weight.
 //

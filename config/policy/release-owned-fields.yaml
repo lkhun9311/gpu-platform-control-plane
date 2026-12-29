@@ -2,6 +2,7 @@
 #
 # The label platform.lkhun9311.github.io/release-owner=control-api is that hand-over (docs/superpowers/specs/2026-12-22-release-safety-design.md).
 # From then on what is served, and the record a rollback reads, change only through ModelReleaseService, which checks the expected release, names who asked and keeps the audit trail.
+# So do the weight and the record of a release in steps, which the same identity writes through platformctl release-steps.
 # RBAC decides who may edit the object and not which fields, so a role that may edit the rest of it may edit these too unless admission says otherwise.
 #
 # Who is refused does not depend on how a request signed in: the rule holds for everyone, platform administrators included, and the one exemption is named below.
@@ -75,6 +76,16 @@ spec:
         ['platform.lkhun9311.github.io/release', 'platform.lkhun9311.github.io/previous-release', 'platform.lkhun9311.github.io/release-operations']
     - name: changed
       expression: "variables.owned ? variables.records.filter(k, object.metadata.?annotations[?k] != oldObject.metadata.?annotations[?k]) : []"
+    # What a release in steps keeps on its candidate: the weight the gateway applies, and the record the next weight is decided from (docs/superpowers/specs/2026-12-29-weighted-release-steps-design.md).
+    # They are a list of their own because the release API's record above is compared with what its own source declares.
+    - name: steps
+      expression: >-
+        ['platform.lkhun9311.github.io/traffic-weight', 'platform.lkhun9311.github.io/release-steps']
+    # A key that is added, removed or given another value has changed, an empty value included.
+    - name: stepsChanged
+      expression: "variables.owned ? variables.steps.filter(k, object.metadata.?annotations[?k] != oldObject.metadata.?annotations[?k]) : []"
+    - name: stepsCarried
+      expression: "variables.steps.filter(k, object.metadata.?annotations[?k].hasValue())"
   validations:
     - expression: "!variables.owned || variables.releaseAPI || object.spec.?model.?storageUri == oldObject.spec.?model.?storageUri"
       message: "spec.model.storageUri belongs to the release API on this InferenceDeployment (label platform.lkhun9311.github.io/release-owner=control-api): change it with ModelReleaseService CreateRelease or RollbackRelease"
@@ -95,6 +106,17 @@ spec:
     - expression: "variables.releaseAPI || variables.changed.size() == 0"
       messageExpression: "'metadata.annotations ' + variables.changed.join(', ') + ': the release record is written by the release API only; make or undo a release with ModelReleaseService CreateRelease or RollbackRelease'"
       message: "the release annotations are written by the release API only; make or undo a release with ModelReleaseService CreateRelease or RollbackRelease"
+      reason: Forbidden
+    # The weight is how many requests the candidate gets, so it is held like what the candidate serves.
+    - expression: "variables.releaseAPI || variables.stepsChanged.size() == 0"
+      messageExpression: "'metadata.annotations ' + variables.stepsChanged.join(', ') + ': the weight and the record of a release in steps are written by the release identity only; start or abort one with platformctl release-steps'"
+      message: "the weight and the record of a release in steps are written by the release identity only; start or abort one with platformctl release-steps"
+      reason: Forbidden
+    # An object is created or handed over without them, whoever asks: a weight that was there before says nothing of who gave it.
+    # The release identity is not exempt, because it neither creates an object nor sets the label.
+    - expression: "variables.owned || !variables.marked || variables.stepsCarried.size() == 0"
+      messageExpression: "'metadata.annotations ' + variables.stepsCarried.join(', ') + ': an InferenceDeployment is created with, or given, the label platform.lkhun9311.github.io/release-owner=control-api without the weight and the record of a release in steps; remove them, then start a release with platformctl release-steps'"
+      message: "an InferenceDeployment is created with, or given, the label platform.lkhun9311.github.io/release-owner=control-api without the weight and the record of a release in steps; remove them, then start a release with platformctl release-steps"
       reason: Forbidden
     # Without this the rules above would last only until the label is taken off.
     # It does not exempt the release API, which never writes the label.

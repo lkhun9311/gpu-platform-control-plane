@@ -62,8 +62,9 @@ def reserved_metadata(found):
     route, = literals(found["tenant-reserved-route"], "key")
     if resources(found["tenant-reserved-route"]) != resources(release):
         raise ValueError("the route policy and the release policy no longer hold the same resources, and one rule reads both")
-    label, records = literals(release, "label", "records")
-    label = only(label, "release label")
+    # The weight and the record of a release in steps are held by the same policy, so a change to either is watched like the release API's own record.
+    label, records, steps = literals(release, "label", "records", "steps")
+    label, records = only(label, "release label"), records + steps
     return {
         "job": {"resources": resources(own), "annotation": only(key, "reserved annotation"), "finalizer": only(finalizer, "reserved finalizer")},
         "release": {"resources": resources(release), "label": label, "records": records, "route": only(route, "reserved route annotation"),

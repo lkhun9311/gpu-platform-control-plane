@@ -17,6 +17,7 @@ limitations under the License.
 package releasesteps
 
 import (
+	"strings"
 	"testing"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
@@ -59,5 +60,25 @@ func TestArtifactDigestFollowsWhatIsServedAndNothingElse(t *testing.T) {
 		if ArtifactDigest(&c) == want {
 			t.Errorf("a change of %s kept the digest", name)
 		}
+	}
+}
+
+// An epoch is a release id, a dot and a number, because the gateway reports every epoch it reads as a label of its counts.
+func TestParseShareRefusesAnEpochTheDriverCouldNotHaveWritten(t *testing.T) {
+	for _, epoch := range []string{"r1.1", "a.999999999", "0.1", strings.Repeat("a", 40) + ".7", "release-2026-12-29.12"} {
+		if sh, ok := ParseShare("5/d/" + epoch); !ok || sh.Epoch != epoch {
+			t.Errorf("epoch %q: refused, or read as %+v", epoch, sh)
+		}
+	}
+	for _, epoch := range []string{"r1", "r1.", ".1", "r1.0", "r1.01", "r1.-1", "r1.1.1", "R1.1", "r_1.1", "-r1.1", "r1-.1", "r1.1 ", " r1.1",
+		"r1.1\n", "r1.1x", "r1.1234567890", strings.Repeat("a", 41) + ".7", "r1.１", `r1".1`} {
+		if sh, ok := ParseShare("5/d/" + epoch); ok {
+			t.Errorf("epoch %q was read as %+v", epoch, sh)
+		}
+	}
+	// What the record writes is always readable.
+	s := State{Release: strings.Repeat("a", 40), Plan: Plan{Steps: []Step{{Weight: 100, Observe: 1}}}, Candidate: Identity{Digest: "d"}, Seq: 999999999}
+	if sh, ok := ParseShare(s.Share().String()); !ok || sh != s.Share() {
+		t.Errorf("the record's own share %q is refused", s.Share())
 	}
 }

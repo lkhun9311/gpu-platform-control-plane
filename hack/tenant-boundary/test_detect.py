@@ -286,6 +286,9 @@ class Accepted(unittest.TestCase):
         for before, after, named in (
                 ((owned, {RELEASE["records"][0]: "1"}), (owned, {RELEASE["records"][0]: "2"}), True),
                 ((owned, {RELEASE["records"][2]: "1"}), (owned, {}), True),
+                # The weight of a release in steps is watched like the release API's own record.
+                ((owned, {}), (owned, {RELEASE["records"][3]: "100/d/r1.1"}), True),
+                ((owned, {RELEASE["records"][4]: "{}"}), (owned, {}), True),
                 ((owned, {}), (other, {}), True),
                 ((owned, {}), (dict(owned, team="x"), {"example.com/release": "1"}), False),
                 ((other, {}), (other, {RELEASE["records"][0]: "1"}), False),
@@ -382,7 +385,9 @@ class Invariants(unittest.TestCase):
         with open(os.path.join(self.REPO, "internal", "controller", "reconcile_helpers.go")) as f:
             self.assertIn(f'mlTrainingJobFinalizer = "{FINALIZER}"', f.read())
         self.assertEqual(INVARIANTS["claim_fields"], ["selector", "volumeName"])
-        self.assertEqual(len(RELEASE["records"]), 3)
+        # Three of the release API and two of a release in steps, which the same policy holds.
+        self.assertEqual(len(RELEASE["records"]), 5)
+        self.assertEqual([k.split("/")[1] for k in RELEASE["records"][3:]], ["traffic-weight", "release-steps"])
         self.assertEqual(sorted(INVARIANTS["grants"]), ["serve-a", "train-a"])
         self.assertEqual({g["namespace"] for g in INVARIANTS["grants"]["train-a"]}, {"train-a"})
 

@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -35,6 +36,11 @@ const (
 	// RecordAnnotation carries the State as JSON.
 	RecordAnnotation = "platform.lkhun9311.github.io/release-steps"
 )
+
+// epochName is what State.Epoch writes: a release id, a dot and a sequence number.
+// The gateway reports each epoch it reads as a label of its counts, so a name is short and made of what a label can hold.
+// The \z keeps a trailing newline out, which $ would let through.
+var epochName = regexp.MustCompile(`\A[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?\.[1-9][0-9]{0,8}\z`)
 
 // Share is one value of WeightAnnotation.
 type Share struct {
@@ -53,7 +59,7 @@ func (s Share) String() string { return fmt.Sprintf("%d/%s/%s", s.Weight, s.Dige
 // A refused value is a weight of zero to the gateway, so a typing mistake can take traffic away and never give it.
 func ParseShare(v string) (Share, bool) {
 	parts := strings.Split(v, "/")
-	if len(parts) != 3 || parts[1] == "" || parts[2] == "" {
+	if len(parts) != 3 || parts[1] == "" || !epochName.MatchString(parts[2]) {
 		return Share{}, false
 	}
 	w, err := strconv.Atoi(parts[0])

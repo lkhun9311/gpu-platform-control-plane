@@ -110,11 +110,13 @@ func TestTrafficOfGivesNothingToAWeightItCannotTrust(t *testing.T) {
 			t.Errorf("share %q: declared %v, weight %d", v, v.Declared(), v.Weight())
 		}
 	}
-	for _, v := range []string{"", "50", "abc/x/y", "150/d/e"} {
+	// An epoch the driver could not have written is refused with the rest, so nothing but a release's own names becomes a label of the counts.
+	for _, v := range []string{"", "50", "abc/x/y", "150/d/e", shareOf(c, 25, "anything"), shareOf(c, 25, "r1.0"), shareOf(c, 25, "r1.2\n"),
+		shareOf(c, 25, strings.Repeat("a", 64)+".1")} {
 		_, c := weightedPair(v)
 		c.Annotations = map[string]string{releasesteps.WeightAnnotation: v}
-		if got := trafficOf(c); !got.Declared() || got.Weight() != 0 {
-			t.Errorf("annotation %q = %+v, want a declared weight of zero", v, got)
+		if got := trafficOf(c); !got.Declared() || got.Weight() != 0 || got.Epoch() != "" {
+			t.Errorf("annotation %q = %+v, want a declared weight of zero in no epoch", v, got)
 		}
 	}
 }
@@ -401,16 +403,16 @@ func TestOldEpochsAreForgottenOldestFirst(t *testing.T) {
 	r := newRouter(DefaultRoutingConfig())
 	var first []*BackendRef
 	for i := range keptEpochs + 3 {
-		targets, dec := pickCandidate(t, r, "r1."+string(rune('a'+i)))
+		targets, dec := pickCandidate(t, r, "r1."+strconv.Itoa(i+1))
 		dec.done()
 		if i == 0 {
 			first = targets
 		}
 	}
-	if got := r.counts(first[0], "model-m", "r1.a"); got != (stepCounts{}) {
+	if got := r.counts(first[0], "model-m", "r1.1"); got != (stepCounts{}) {
 		t.Errorf("the oldest epoch is still kept: %+v", got)
 	}
-	if got := r.counts(first[0], "model-m", "r1."+string(rune('a'+3))); got.started != 1 {
+	if got := r.counts(first[0], "model-m", "r1.4"); got.started != 1 {
 		t.Errorf("an epoch within the bound was forgotten: %+v", got)
 	}
 	if len(r.steps) > keptEpochs+1 {
@@ -576,16 +578,16 @@ func TestAStaleViewIsPickedAtTheCurrentWeight(t *testing.T) {
 // The counts of an old epoch are dropped long before its name is, so a request that still carries it cannot open it again.
 func TestAnEpochWhoseCountsWereDroppedStaysLeft(t *testing.T) {
 	r := newRouter(DefaultRoutingConfig())
-	first := refsAt(100, "r1.first")
+	first := refsAt(100, "r0.1")
 	if _, dec, _ := r.routeByWeight(first, "model-m", nil); dec.step == nil {
 		t.Fatal("not routed by weight")
 	}
 	for i := range keptEpochs + 5 {
-		r.routeByWeight(refsAt(100, "r1."+strconv.Itoa(i)), "model-m", nil)
+		r.routeByWeight(refsAt(100, "r1."+strconv.Itoa(i+1)), "model-m", nil)
 	}
-	last := "r1." + strconv.Itoa(keptEpochs+4)
+	last := "r1." + strconv.Itoa(keptEpochs+5)
 	r.routeByWeight(first, "model-m", nil)
-	if got := r.counts(first[1], "model-m", "r1.first"); got != (stepCounts{}) {
+	if got := r.counts(first[1], "model-m", "r0.1"); got != (stepCounts{}) {
 		t.Errorf("the dropped epoch was opened again: %+v", got)
 	}
 	if got := r.counts(first[1], "model-m", last); got.started != 2 {
