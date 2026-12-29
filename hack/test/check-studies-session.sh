@@ -637,7 +637,37 @@ echo "# a local edit" >>"$work/repo/hack/meter-replicas/cells.sh"
 runner "the runner refuses a tree that is no commit" "uncommitted changes"
 git -C "$work/repo" checkout -q -- hack
 
-# --- 5. what the owner approves: the registered time and the bounded cost ----------------------------------------------
+# --- 5. what the session's clear leaves for a study's own Kueue ----------------------------------------------------------
+# The paid run of 2026-12-29 ended at a server-side apply that met another branch's object under Argo CD's field manager.
+# Kueue's roles are in no namespace, so they go only when the clear deletes them by name.
+sed -n '/^e2e_wait() {/,/^}/p; /^clear_kueue_and_operator() {/,/^}/p' hack/eks-gitops-session.sh >"$work/clear-part.sh"
+grep -q '^clear_kueue_and_operator() {' "$work/clear-part.sh" || bad "the session's clear was not found"
+# cleared [VAR=VALUE...]: clear_kueue_and_operator against a cluster that holds Kueue's roles; its calls are in $work/calls.
+cleared() {
+  : >"$work/calls"
+  env CALLS="$work/calls" PART="$work/clear-part.sh" "$@" bash -uc '
+. "$PART"
+log() { :; }; sleep() { :; }
+kc() {
+  echo "$*" >>"$CALLS"
+  case "$*" in
+    "get clusterroles,clusterrolebindings -l app.kubernetes.io/name=kueue -o name") [[ -z "${NO_ROLES:-}" ]] || return 1
+      printf "%s\n" clusterrole.rbac.authorization.k8s.io/kueue-manager-role clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding ;;
+    "-n kube-system get rolebindings -l app.kubernetes.io/name=kueue -o name") echo rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader ;;
+  esac
+}
+clear_kueue_and_operator /dev/null'
+}
+if cleared && grep -qx 'delete clusterrole.rbac.authorization.k8s.io/kueue-manager-role --ignore-not-found' "$work/calls" &&
+  grep -qx 'delete clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding --ignore-not-found' "$work/calls" &&
+  grep -qx -- '-n kube-system delete rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader --ignore-not-found' "$work/calls"; then
+  ok "the clear deletes Kueue's roles and bindings, which no namespace takes with it"
+else
+  bad "the clear left Kueue's roles: $(paste -sd'|' "$work/calls")"
+fi
+if cleared NO_ROLES=1; then bad "roles that could not be listed were read as none"; else ok "roles that cannot be listed fail the clear"; fi
+
+# --- 6. what the owner approves: the registered time and the bounded cost ----------------------------------------------
 got="$least $(printf '%.2f' "$(studies_cost $((least + KILL_DESTROY_MINUTES)))")"
 if [[ "$got" == "296 2.50" ]]; then
   ok "the least time and the bounded cost are the registered ones"
