@@ -81,6 +81,7 @@ go:internal/controller/takeover_failpoint_on.go	a crash point built only for the
 go:internal/engineargs	the engine's arguments, a part of the drawn renderer
 go:internal/exputil	helpers of the studies
 go:internal/featurematrix	the feature compatibility page's data
+go:internal/gateway/clientstall.go	ends a write to a client that stopped reading, a part of the drawn answer
 go:internal/gateway/diagnostics.go	lets a tenant read back its own request, off by default
 go:internal/gateway/fairline.go	the order in which waiting tenants take turns inside admission
 go:internal/gateway/fixedspacing.go	an admission arm of a study
