@@ -152,5 +152,10 @@ No cell had run on EKS, so no result was known when the rules changed.
 | Prediction 3 | the lines and the copy of a cell counted only together | each counts when it can be read | a second bill was lost with a copy that could not be read |
 | Prediction 3 | a ledger's rows counted only when their time lay in the cell's window | every row of the ledger names its request | a row with another time was billed and still counted as no bill |
 | The cells of the kind run | a cell looked for a second bill only among its own rows | a second bill that a later cell shows fails it too | the prediction about the bills was refuted and the cell passed |
+| Prediction 1 | a placed Pod whose volume is not attached counted as held back by it | it does not when a container of it has started | its volume was there once, so something else keeps it from being ready |
+| Prediction 1 | the deadline's look and the Pod's own state were read apart | both have to be about the same Pod | a second replacement between the two reads could be taken for the first |
+| Prediction 2 | the replicas were read again after the look that ended the wait | what that look saw is kept | a late move was lost when the second read failed |
+| Prediction 3 | only a cell's last look at the lines and the copy counted | its first look stands in when the last could not be read | the first one can hold a second bill already |
+| Prediction 3 | a ledger named only the requests of its own cell | every sealed cell's ledgers name theirs | a second entry that the copy lacks could be billed without being seen |
 | The cost cap | the cost was rounded to a millionth of a dollar, sometimes down | it is rounded up | a session could cost a fraction of a cent more than the cap |
 | Volumes that outlive the cluster | deleted by the names of their namespaces and their time | deleted only on proof that this session owns them | another cluster of the account may use the same names |

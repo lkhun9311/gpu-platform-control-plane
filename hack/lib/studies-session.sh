@@ -217,12 +217,17 @@ studies_note_volumes() {
 # studies_driver_id: the cluster ID that the running EBS driver writes on its volumes, or nothing when it writes none.
 # The driver's `ebs.csi.aws.com/cluster` tag is `true` in every cluster and tells none apart.
 # It writes `kubernetes.io/cluster/<id>` only when --k8s-tag-cluster-id is set.
+# The flag takes its value after an equals sign or as the next word.
+# An ID that is given twice or comes from a variable is not known here, and that is an error and not the same as none.
 # infra/aws/cluster/eks.tf does not set it and the add-on's own default is not in this repository, so the driver is asked.
 studies_driver_id() {
   local driver
   driver="$(kc -n kube-system get deployment ebs-csi-controller -o json 2>>"$STUDIES_DIR/clear.log")" || return 1
   jq -er '[.spec.template.spec.containers[] | select(.name == "ebs-plugin")] | if length == 1 then .[0] else error("no ebs-plugin") end |
-    [(.command // [])[], (.args // [])[] | select(startswith("--k8s-tag-cluster-id=")) | sub("^[^=]*="; "")] | .[0] // ""' <<<"$driver" 2>>"$STUDIES_DIR/clear.log"
+    [(.command // [])[], (.args // [])[]] as $words |
+    [range($words | length) as $i | $words[$i] | if startswith("--k8s-tag-cluster-id=") then sub("^[^=]*="; "")
+      elif . == "--k8s-tag-cluster-id" then $words[$i + 1] // error("no ID after its flag") else empty end] |
+    if length > 1 or any(.[]; startswith("-") or contains("$(")) then error("no single ID") else .[0] // "" end' <<<"$driver" 2>>"$STUDIES_DIR/clear.log"
 }
 
 # studies_storage: the cluster can give a claim a volume, shown with one, before a minute is spent on a stack that needs six.

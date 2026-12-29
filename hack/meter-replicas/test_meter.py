@@ -800,6 +800,29 @@ class Eks(unittest.TestCase):
             without_the_copy(os.path.join(root, "cells", "after"))
             self.assertEqual(score.score(root, "eks")["predictions"][2]["is"], "refuted")
 
+        def recorded_and_billed_later(c):
+            # The second entry of that request is in no copy, and only a ledger that the last cell dumped names it.
+            if c.name == "after":
+                row = {**c.ledgers["gateway-0"][0], "seq": len(c.ledgers["gateway-0"]) + 1, "entryId": "e-again", "requestId": "p-steady-0-0", "endedAt": iso(T0 - 900)}
+                c.ledgers["gateway-0"].append(row)
+                c.last["all-lines"].append({"entry_id": "e-again", "window_from": iso(T0 + 900)})
+
+        self.assertEqual(judged(recorded_and_billed_later)[:2], (["holds", "holds", "refuted", "refuted"], "FAIL"))
+
+        def without_the_last_look(d):
+            os.remove(os.path.join(d, "last", "all-lines.json"))
+            seal(d)
+
+        # The last cell's second look failed, and its first one already shows the second bill.
+        with tempfile.TemporaryDirectory() as root:
+            for name in score.CELLS:
+                c = on_eks(name)
+                if name == "after":
+                    c.first["all-lines"].append({"entry_id": "steady-e0", "window_from": iso(T0 + 900)})
+                save_on_eks(c, root)
+            without_the_last_look(os.path.join(root, "cells", "after"))
+            self.assertEqual(score.score(root, "eks")["predictions"][2]["is"], "refuted")
+
         def lost_and_copied_later(c):
             if c.name == "volume-lost":
                 rows = {r["request_id"] for r in c.last["copy"]}

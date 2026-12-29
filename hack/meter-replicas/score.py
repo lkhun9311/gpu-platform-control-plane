@@ -265,30 +265,38 @@ def came_back(cell_dir, fault):
 
 
 def what_every_cell_saw(root, names):
-    """Every invoice line and every copied row that any sealed cell saw.
+    """Every invoice line, every copied row and every ledger row that any sealed cell saw.
 
     A later job can put a row of an earlier cell on a second invoice, or copy a request again, and only a later cell's record shows that.
     A cell whose files are not as they were sealed shows nothing, here or for itself.
     One whose clocks were apart still counts, because neither a line nor a row depends on the runner's clock.
     """
-    lines, rows = [], []
+    lines, rows, recorded = [], [], []
     for name in names:
         cell_dir = os.path.join(root, "cells", name)
         try:
             check_seal(cell_dir)
         except NoResult:
             continue
-        for into, file, keys in ((lines, "all-lines.json", ("entry_id", "window_from")), (rows, "all-copy.json", ("entry_id", "request_id"))):
+        # The first look stands in only for a last one that could not be read, because a line that is gone by the last look bills nobody.
+        parts = [(lines, load, ("last/all-lines.json", "first/all-lines.json"), ("entry_id", "window_from")),
+                 (rows, load, ("last/all-copy.json", "first/all-copy.json"), ("entry_id", "request_id"))]
+        # A dump that stopped early still names the requests that are in it.
+        parts += [(recorded, load_lines, (f,), ("entryId", "requestId")) for f in sorted(os.listdir(cell_dir)) if f.startswith("ledger-") and f.endswith(".jsonl")]
+        for into, read, files, keys in parts:
             # Each by itself, so a copy that could not be read does not hide a second bill.
-            try:
-                part = load(os.path.join(cell_dir, "last", file))
-            except NoResult:
-                continue
-            into += [r for r in part if isinstance(r, dict) and all(k in r for k in keys)] if isinstance(part, list) else []
-    return lines, rows
+            for file in files:
+                try:
+                    part = read(os.path.join(cell_dir, file))
+                except NoResult:
+                    continue
+                if isinstance(part, list):
+                    into += [r for r in part if isinstance(r, dict) and all(k in r for k in keys)]
+                    break
+    return lines, rows, recorded
 
 
-def score_cell(cell_dir, name, where="kind", moved=None, seen=((), ())):
+def score_cell(cell_dir, name, where="kind", moved=None, seen=((), (), ())):
     """(failures, notes) of one cell; NoResult when its evidence does not carry a verdict.
 
     What a move showed is also put into `moved`, so a later NoResult about the bills does not take it away.
@@ -344,7 +352,8 @@ def score_cell(cell_dir, name, where="kind", moved=None, seen=((), ())):
     path = os.path.join(cell_dir, "last", "all-copy.json")
     every_copy = load(path) if where == "eks" or os.path.exists(path) else []
     need(isinstance(every_copy, list) and (every_copy or where != "eks"), "the control API's whole copy is empty or has another shape")
-    every_line, later_copy = seen
+    every_line, later_copy, later_rows = seen
+    recorded += later_rows
     every_copy = [*every_copy, *later_copy]
     copy = {r["entry_id"]: r for r in last["copy"]}
     need(copy, "the control API's copy is empty")
@@ -386,7 +395,7 @@ def score_cell(cell_dir, name, where="kind", moved=None, seen=((), ())):
     # A ledger names a request's entries too, so a row the copy misses does not hide a bill.
     windows = collections.defaultdict(set)
     for ln in [*last["all-lines"], *every_line]:
-        windows[ln["entry_id"]].add((ln["window_from"], ln.get("window_to")))
+        windows[ln["entry_id"]].add((ln.get("window_from"), ln.get("window_to")))
     billed = {e: max(seen_lines[e], len(windows[e])) for e in ours if e in windows}
     invoices_of = collections.defaultdict(set)
     for rid, entry in [(r["request_id"], r["entry_id"]) for r in [*last["copy"], *every_copy]] + [(r.get("requestId"), r["entryId"]) for r in recorded]:
@@ -496,7 +505,7 @@ def predictions(cells):
 
 def score(root, target="kind"):
     verdicts = {}
-    seen = what_every_cell_saw(root, registered(target)) if target == "eks" else ((), ())
+    seen = what_every_cell_saw(root, registered(target)) if target == "eks" else ((), (), ())
     for name in registered(target):
         moved = {}
         try:

@@ -389,6 +389,12 @@ run STUCK=1 VOLUME_TAG=other
 survives "a recorded volume without the tag that the driver writes" vol-a1 vol-a2 vol-a3 vol-b0
 run STUCK=1 OTHER_PV=1
 survives "a recorded volume that carries another PersistentVolume's name" vol-a2
+run STUCK=1 VOLUME_TAG=other DRIVER_ID=',"--k8s-tag-cluster-id","c"'
+survives "a volume without the tag of a driver whose flag and ID are two words" vol-a1 vol-a2 vol-a3 vol-b0
+for id in ',"--k8s-tag-cluster-id=c","--k8s-tag-cluster-id=d"' ',"--k8s-tag-cluster-id"' ',"--k8s-tag-cluster-id","--v=2"' ',"--k8s-tag-cluster-id=$(ID)"'; do
+  run DRIVER_ID="$id"
+  says "a driver whose ID cannot be told is refused: $id" "the EBS driver.s settings could not be read"
+done
 run STUCK=1 VOLUME_TAG=none DRIVER_ID=
 expect "a driver that writes no tag of its cluster" "$start $gone destroy $sweeps failures 3"
 run STUCK=1 LOSE_RECORD=1
@@ -425,21 +431,23 @@ cells() {
   env ORDER="$work/order" PART="$work/cells-part.sh" OUT="$work/m" PATH="$work/m/bin:$PATH" BODY="$body" "$@" bash -uc '
 set -o pipefail
 . "$PART"
-CD=$OUT/cells/move-1 LOG=$OUT/log NS=ns CLIENT_NS=cl KCTX=c TARGET=existing CELL_PID="" METER_LIMITS=$(printf "move-1 %s\nafter 5" "${LIMIT:-20}") MOVE_WAIT_S=2
+CD=$OUT/cells/move-1 LOG=$OUT/log NS=ns CLIENT_NS=cl KCTX=c TARGET=existing CELL_PID="" METER_LIMITS=$(printf "move-1 %s\nafter 5" "${LIMIT:-20}") MOVE_WAIT_S=${MOVE_WAIT:-2}
 echo "{}" >"$CD/fault.json"
 log() { echo "$*" >>"$OUT/log"; }
 clock() { date +%s.%N; }
 run() { "$@"; }
 fault_begin() { echo begin >>"$ORDER"; fact before "$(replicas)"; }
-fault_end() { echo end >>"$ORDER"; fact after "$(replicas)"; }
-replicas() { local u=old; [[ -z "${BLIND:-}" ]] || return 1; [[ -z "${UNREAD:-}" || ! -e "$OUT/deleted" ]] || return 1; [[ ! -e "$OUT/deleted" || -n "${LOST:-}" ]] || u=new; echo "[{\"name\":\"gateway-0\",\"uid\":\"a\",\"ready\":${FIRST:-true}},{\"name\":\"gateway-1\",\"uid\":\"$u\",\"volume\":\"pv-1\",\"ready\":true},{\"name\":\"gateway-2\",\"uid\":\"b\",\"ready\":true}]"; }
+fault_end() { echo end >>"$ORDER"; fact after "${1:-$(replicas)}"; }
+replicas() { local u=old up=true; [[ -z "${BLIND:-}" ]] || return 1; [[ -z "${UNREAD:-}" || ! -e "$OUT/deleted" ]] || return 1; [[ ! -e "$OUT/deleted" || -n "${LOST:-}" ]] || u=new
+  [[ ! -e "$OUT/deleted" || -z "${ONCE:-}" ]] || { [[ ! -e "$OUT/looked" ]] || return 1; : >"$OUT/looked"; }
+  [[ ! -e "$OUT/deleted" || "${PLACED:-}" != new && -z "${WAITS:-}${UNDECIDED:-}" ]] || { u=${SAW:-new}; up=false; }; echo "[{\"name\":\"gateway-0\",\"uid\":\"a\",\"ready\":${FIRST:-true}},{\"name\":\"gateway-1\",\"uid\":\"$u\",\"volume\":\"pv-1\",\"ready\":$up},{\"name\":\"gateway-2\",\"uid\":\"b\",\"ready\":true}]"; }
 k() {
   case "$*" in
     *"get pod gateway-1 -o jsonpath"*) echo n1 ;;
     cordon* | uncordon*) echo "$*" >>"$ORDER" ;;
     *"delete pod"*) echo delete >>"$ORDER"; touch "$OUT/deleted" ;;
     *"get pod gateway-1 --ignore-not-found -o json"*) [[ -z "${NO_POD:-}" ]] || return 1
-      [[ -z "${PLACED:-}" ]] || echo "{\"metadata\":{\"uid\":\"$PLACED\"},\"spec\":{\"nodeName\":\"n2\"},\"status\":{\"conditions\":[{\"type\":\"PodScheduled\",\"status\":\"True\"}]}}"
+      [[ -z "${PLACED:-}" ]] || echo "{\"metadata\":{\"uid\":\"$PLACED\"},\"spec\":{\"nodeName\":\"n2\"},\"status\":{\"conditions\":[{\"type\":\"PodScheduled\",\"status\":\"True\"}],\"containerStatuses\":[${RAN:-}]}}"
       [[ -z "${UNDECIDED:-}" ]] || echo "{\"metadata\":{\"uid\":\"new\"},\"status\":{}}"
       [[ -z "${WAITS:-}" ]] || echo "{\"metadata\":{\"uid\":\"new\"},\"status\":{\"conditions\":[{\"type\":\"PodScheduled\",\"status\":\"False\",\"message\":\"$WAITS\"}]}}" ;;
     "get nodes -o json") [[ -z "${NO_NODES:-}" ]] || return 1
@@ -478,6 +486,12 @@ cells "$move" LOST=1 PLACED=new HELD_ON=n2 ATTACHED=false
 want "so was one whose volume is on its way" "$(fault .only_volume_held)" true
 cells "$move" LOST=1 PLACED=new HELD_ON=n2
 want "one that has its volume and is not ready was held by something else" "$(fault .only_volume_held)" false
+for ran in '{"restartCount":0,"state":{"running":{}}}' '{"restartCount":1,"state":{"waiting":{}}}' '{"restartCount":0,"state":{"waiting":{}},"lastState":{"terminated":{}}}'; do
+  cells "$move" LOST=1 PLACED=new HELD_ON=n2 ATTACHED=false RAN="$ran"
+  want "and one whose container had started, whatever its attachment says now: $ran" "$(fault .only_volume_held)" false
+done
+cells "$move" LOST=1 PLACED=new SAW=another
+want "a Pod that is not the one the last look saw says nothing" "$(fault .only_volume_held)" null
 cells "$move" LOST=1 PLACED=new NO_HELD=1
 want "and where the volumes could not be read nothing says so" "$(fault .only_volume_held)" null
 cells "$move" LOST=1 WAITS="0/2 nodes are available: 1 Insufficient cpu, 1 node(s) were unschedulable."
@@ -499,6 +513,8 @@ want "and one that could not be read says neither" "$(fault .only_volume_held)" 
 cells "$move" FIRST=false
 want "a replica that came back while another one is missing is not one that did not come back" "$cells $(fault '[.returned, .waited_s, .other_ready]')" '1 [null,null,null]'
 want "and what it showed is kept" "$(order) $(fault '.after[] | select(.name == "gateway-1") | .uid')" 'cordon n1 begin delete end uncordon n1 "new"'
+cells "$move" FIRST=false ONCE=1 MOVE_WAIT=0
+want "also when no later read of the cluster works" "$(fault '.after[] | select(.name == "gateway-1") | .uid')" '"new"'
 cells "$move" UNREAD=1
 want "a cluster that cannot be read is not a replica that did not come back" "$cells $(fault '[.returned, .waited_s, .other_ready]')" '1 [null,null,null]'
 want "and its node is opened again too" "$(order)" "cordon n1 begin delete uncordon n1"
