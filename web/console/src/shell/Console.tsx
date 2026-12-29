@@ -135,7 +135,7 @@ export function Console({ viewer, api, onSignOut }: { viewer: Viewer; api: Conso
                   ) : (
                     <Deployments api={api} find={route.query.get("q") ?? ""} detail={viewer.state !== "local"} />
                   ))}
-                {page === "models" && <Models api={api} mayChat={mayChat} />}
+                {page === "models" && <Models api={api} mayChat={mayChat} tenant={own} />}
                 {page === "nodes" && <GpuNodes api={api} />}
                 {page === "queues" && (own !== undefined ? <TenantQueues api={api} /> : <Queues api={api} />)}
                 {page === "training" && (own !== undefined ? <TenantTraining api={api} /> : <TrainingJobs api={api} />)}

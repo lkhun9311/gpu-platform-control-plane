@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import type { ConsoleApi } from "../api/client";
 import { DataTable } from "../components/DataTable";
-import { Cut, Reading, whenOr } from "../components/Reading";
+import { Cut, Reading, restOf, whenOr } from "../components/Reading";
 import { TenantPick, TenantTrouble, useTenant } from "../components/TenantPick";
 import { EmptyState, ErrorState, KpiRow, LoadingState, NotKnown, StatusPill, answered, fmtInt, type Tone } from "../components/common";
 import type { InvoiceRow, UsageSource } from "../api/compute-types";
@@ -151,7 +151,7 @@ export function UsageRecords({ api, route }: { api: ConsoleApi; route: Route }) 
             <KpiRow
               items={[
                 { label: "Gateways being read", value: truncated ? "—" : String(read.length), unit: truncated ? undefined : `of ${sources.length}` },
-                { label: "Records read until", value: truncated || !behind ? "—" : fmtShortWhen(behind), unit: truncated || !behind ? undefined : "UTC", hint: behind ? `${fmtSpan(at.getTime() - Date.parse(behind))} ago, by the slowest gateway; times without records are listed below` : "not known for every gateway" },
+                { label: "Records read until", value: truncated || !behind ? "—" : fmtShortWhen(behind), unit: truncated || !behind ? undefined : "UTC", hint: truncated ? restOf(truncated, "") : behind ? `${fmtSpan(at.getTime() - Date.parse(behind))} ago, by the slowest gateway; times without records are listed below` : "not known for every gateway" },
                 { label: "Invoices depend on", value: truncated ? "—" : String(holding), unit: holding === 1 ? "gateway" : "gateways", hint: "an invoice stays open until they are read past its end" },
               ]}
             />

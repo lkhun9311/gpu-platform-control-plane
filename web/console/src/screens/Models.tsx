@@ -1,4 +1,4 @@
-import type { ConsoleApi } from "../api/client";
+import { ApiError, type ConsoleApi } from "../api/client";
 import type { TenantDeployment } from "../api/types";
 import { DataTable } from "../components/DataTable";
 import { Reading } from "../components/Reading";
@@ -30,9 +30,19 @@ export function modelState(m: Model): { label: string; tone: Tone } {
 
 // Models shows the names a tenant's programs can put into a request, and what answers under each.
 // mayChat is false for somebody who may not spend the tenant's budget; the server would refuse them the gateway's list.
-export function Models({ api, mayChat }: { api: ConsoleApi; mayChat: boolean }) {
+export function Models({ api, mayChat, tenant }: { api: ConsoleApi; mayChat: boolean; tenant?: string }) {
   const poll = usePoll((signal) => api.listTenantDeployments(signal), MODELS_POLL_MS, "models-deployments");
-  const gateway = usePoll(async (signal) => (mayChat ? (await api.listModels(signal)).data.models : undefined), MODELS_POLL_MS, `models:${mayChat}`);
+  const gateway = usePoll(
+    async (signal) => {
+      if (!mayChat) return undefined;
+      const { models, tenant: answered } = (await api.listModels(signal)).data;
+      // A list of another tenant's models would mark this tenant's deployments as offered or not by somebody else's key.
+      if (tenant !== undefined && answered !== tenant) throw new ApiError(502, "the gateway answered for another tenant", { code: "no_tenant_key" });
+      return models;
+    },
+    MODELS_POLL_MS,
+    `models:${mayChat}:${tenant ?? ""}`,
+  );
   const offered = gateway.error ? undefined : gateway.data;
   return (
     <Reading id="models-h" title="Models" headline="The model names your requests can use, and what answers them." poll={poll} tiles={3}>

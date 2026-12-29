@@ -108,6 +108,8 @@ export function Queues({ api }: { api: ConsoleApi }) {
         const waiting = sumAll(queues, (q) => q.waiting, truncated);
         const borrowed = sumAll(queues, (q) => q.gpusBorrowed, truncated);
         const closed = queues.filter((q) => q.active === false).length;
+        // Kueue has not written the state of a queue it has not looked at, and that queue is not known to be open.
+        const unsaid = queues.filter((q) => q.active === null).length;
         return (
           <>
             <Missing sources={sources} />
@@ -118,7 +120,7 @@ export function Queues({ api }: { api: ConsoleApi }) {
                     { label: "GPUs in use", value: orDash(used), unit: quota === null ? undefined : `of ${quota}`, hint: "of the quota of every queue" },
                     { label: "Borrowed", value: orDash(borrowed), unit: borrowed === 1 ? "GPU" : "GPUs", hint: "quota that another queue left free" },
                     { label: "Waiting", value: orDash(waiting), unit: waiting === 1 ? "workload" : "workloads", tone: (waiting ?? 0) > 0 ? "warn" : undefined, hint: (waiting ?? 0) > 0 ? "the list below says why" : waiting === null ? "not known for every queue" : "nothing waits" },
-                    { label: "Queues", value: truncated ? "—" : String(queues.length), tone: closed > 0 ? "bad" : undefined, hint: closed > 0 ? `${closed} let nothing start` : restOf(truncated, "all of them open") },
+                    { label: "Queues", value: truncated ? "—" : String(queues.length), tone: closed > 0 ? "bad" : undefined, hint: closed > 0 ? `${closed} let nothing start` : unsaid > 0 ? `${unsaid} not known to be open` : restOf(truncated, "all of them open") },
                   ]}
                 />
                 {queues.length === 0 ? (
