@@ -329,8 +329,8 @@ func TestModelCheckAgainstTheOracle(t *testing.T) {
 			if n.Step != s.Step && (n.Step != s.Step+1 || d.Action != ActionAdvance || n.Weight() != s.Plan.Steps[s.Step+1].Weight) {
 				fail("step %d followed step %d", n.Step, s.Step)
 			}
-			if n.Seq < s.Seq || n.Seq > s.Seq+1 || len(n.Verdicts) < len(s.Verdicts) || len(n.Verdicts) > len(s.Verdicts)+1 {
-				fail("the epoch or the verdicts moved by more than one")
+			if n.Seq < s.Seq || n.Seq > s.Seq+1 || len(n.Verdicts) < len(s.Verdicts) || len(n.Verdicts) > len(s.Verdicts)+3 {
+				fail("the epoch moved by more than one, or the verdicts by more than a failure and the readings of the two cohorts")
 			}
 			// A weight that changes always takes a new epoch, so no cohort spans two weights.
 			if n.Weight() != s.Weight() && n.Seq == s.Seq {

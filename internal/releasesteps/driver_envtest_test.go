@@ -37,9 +37,14 @@ import (
 type fakeEvidence struct {
 	rows []Evidence
 	err  error
+	// takes is called before the rows come back, as the time the reading took.
+	takes func()
 }
 
 func (f *fakeEvidence) Evidence(context.Context, string, string, []string) ([]Evidence, error) {
+	if f.takes != nil {
+		f.takes()
+	}
 	return f.rows, f.err
 }
 
@@ -213,14 +218,20 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 		t.Fatal("the lost decision reached the object")
 	}
 	ev.rows = []Evidence{{Epoch: "r0.1", Backend: uid, Started: 100, Failed: 100}, good("r1.1")}
+	// The reading takes five seconds, and the next phase begins when it is written and not when the reading began.
+	ev.takes = func() { now = now.Add(5 * time.Second) }
 	step(ActionCloseEpoch)
+	ev.takes = nil
 	obj, s = read()
+	if !s.Since.Equal(t0.Add(65 * time.Second)) {
+		t.Fatalf("the phase is stamped %s, want the time after the slow reading", s.Since.Sub(t0))
+	}
 	if obj.Annotations[WeightAnnotation] != "10/"+digest+"/r1.2" || s.Phase != PhaseSettling || s.Judged != 1 || len(s.Verdicts) != 0 {
 		t.Fatalf("after the close: weight %q, record %+v", obj.Annotations[WeightAnnotation], s)
 	}
 
 	// A reader that could not reach every gateway says so, and the rows it did get are not a pass.
-	now = t0.Add(70 * time.Second)
+	now = t0.Add(75 * time.Second)
 	ev.err = errors.New("one gateway did not answer")
 	step(ActionWait)
 	ev.err = nil

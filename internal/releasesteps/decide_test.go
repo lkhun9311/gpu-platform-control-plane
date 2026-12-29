@@ -166,7 +166,12 @@ func TestDecide(t *testing.T) {
 		{"settling: metrics that disappeared freeze at the end of the grace", settling(), in(late, BudgetOK, proven(late)), ActionFreeze, VerdictNotEnough, ReasonNotEnough, nil},
 		{"settling: a small cohort freezes at the end of the grace", settling(), in(late, BudgetOK, proven(late), counts("r1.1", 19, 19, 0, 0)), ActionFreeze, VerdictNotEnough, ReasonNotEnough, nil},
 		{"settling: a pass that arrives in the last moment of the grace still counts", settling(), in(late.Add(-time.Second), BudgetOK, nil, good), ActionAdvance, VerdictPass, "", nil},
-		{"settling: a failure in the epoch that followed the cohort rolls back", settling(), in(judge, BudgetOK, proven(judge), good, counts("r1.2", 40, 30, 10, 0)), ActionRollBack, VerdictFail, ReasonErrorRate, nil},
+		{"settling: a failure in the epoch that followed the cohort rolls back, with both cohorts on record", settling(), in(judge, BudgetOK, proven(judge), counts("r1.1", 100, 97, 3, 0), counts("r1.2", 40, 30, 10, 0)), ActionRollBack, VerdictFail, ReasonErrorRate,
+			func(t *testing.T, n State) {
+				if len(n.Verdicts) != 2 || n.Verdicts[1].Verdict != VerdictFail || n.Affected() != 13 {
+					t.Errorf("affected %d of %+v, want 3 of the closed cohort and 10 of the open one", n.Affected(), n.Verdicts)
+				}
+			}},
 		{"settling: the watch at 100 completes on a pass", lastStep, in(judge, BudgetOK, nil, counts("r1.5", 100, 100, 0, 0)), ActionComplete, VerdictPass, "",
 			func(t *testing.T, n State) {
 				if n.Phase != PhaseCompleted || n.Weight() != 100 || n.Step != 2 || n.Seq != 6 {
@@ -342,10 +347,11 @@ func TestReadStateRefusesARecordItCouldNotHaveWritten(t *testing.T) {
 			s.Phase, s.Judged, s.Seq, s.Step = PhaseHeld, 3, 4, 1
 			s.Verdicts = []VerdictRecord{{Step: 0, Verdict: VerdictPass}}
 		})),
-		"completed with no pass on record": encode(with(observing(), func(s *State) { s.Phase, s.Step = PhaseCompleted, 2 })),
-		"completed before the last step":   encode(with(observing(), func(s *State) { s.Phase, s.Verdicts = PhaseCompleted, []VerdictRecord{{Verdict: VerdictPass}} })),
-		"settling on no closed cohort":     encode(with(observing(), func(s *State) { s.Phase = PhaseSettling })),
-		"a phase nobody defined":           encode(with(observing(), func(s *State) { s.Phase = "promoted" })),
+		"completed with no pass on record":     encode(with(observing(), func(s *State) { s.Phase, s.Step = PhaseCompleted, 2 })),
+		"completed before the last step":       encode(with(observing(), func(s *State) { s.Phase, s.Verdicts = PhaseCompleted, []VerdictRecord{{Verdict: VerdictPass}} })),
+		"settling on no closed cohort":         encode(with(observing(), func(s *State) { s.Phase = PhaseSettling })),
+		"settling on an earlier step's cohort": encode(with(settling(), func(s *State) { s.Seq, s.Judged, s.Step = 4, 1, 1 })),
+		"a phase nobody defined":               encode(with(observing(), func(s *State) { s.Phase = "promoted" })),
 	}
 	for name, record := range refused {
 		if s, _, err := ReadState(object(record)); err == nil {

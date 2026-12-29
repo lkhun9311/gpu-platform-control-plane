@@ -38,7 +38,7 @@ type Plan struct {
 	MinSamples int64 `json:"minSamples"`
 	// MaxErrorPermille is the highest share of failed picks a pass allows, in thousandths.
 	MaxErrorPermille int64 `json:"maxErrorPermille"`
-	// Grace is how long after a step ends its cohort may still become a pass.
+	// Grace is how long after a step ends the controller waits for its cohort to pass before it freezes.
 	Grace time.Duration `json:"grace"`
 	// ProofMaxAge is how old a proof of a revision may be when it is used.
 	ProofMaxAge time.Duration `json:"proofMaxAge"`
@@ -111,6 +111,8 @@ const (
 	ReasonSettling         = "settling"
 	ReasonClockBehind      = "clock-behind-record"
 	ReasonOver             = "over"
+	// ReasonSeen marks a reading that was put on record beside another cohort's failure.
+	ReasonSeen = "seen-at-failure"
 )
 
 // VerdictRecord is one verdict with the counts it was read from.
@@ -336,16 +338,21 @@ func (s State) passed(e Evidence) bool {
 	return finished >= s.Plan.MinSamples && (e.Failed+open)*1000 <= s.Plan.MaxErrorPermille*(finished+open)
 }
 
+// watched is the epochs a failure is looked for in: the open one, and the closed cohort while it is being judged or held.
+func (s State) watched() []int {
+	seqs := []int{s.Seq}
+	if s.Phase == PhaseSettling || s.Phase == PhaseHeld {
+		seqs = append(seqs, s.Judged)
+	}
+	return seqs
+}
+
 // failure looks for a reason to take the candidate's traffic away, in everything that can show one.
 func (s State) failure(in Inputs) (string, Evidence, bool) {
 	if in.Candidate.UID != s.Candidate.UID || in.Candidate.Digest != s.Candidate.Digest {
 		return ReasonCandidateChanged, Evidence{}, true
 	}
-	seqs := []int{s.Seq}
-	if s.Phase == PhaseSettling || s.Phase == PhaseHeld {
-		seqs = append(seqs, s.Judged)
-	}
-	for _, seq := range seqs {
+	for _, seq := range s.watched() {
 		// Any reading that shows a failure is one, because a second reading does not take the failed requests back.
 		for _, e := range s.readings(in, seq) {
 			if s.Plan.failed(e) {
@@ -418,6 +425,12 @@ func Decide(s State, in Inputs) Decision {
 		return Decision{Action: ActionWait, Reason: ReasonClockBehind, Next: s}
 	}
 	if cause, e, found := s.failure(in); found {
+		// The other cohort's reading goes on record beside the failure, so the affected requests are all that was known.
+		for _, seq := range s.watched() {
+			if read := s.readings(in, seq); len(read) > 0 && read[0].Epoch != e.Epoch {
+				s = s.record(VerdictNone, ReasonSeen, read[0], in.Now)
+			}
+		}
 		return s.record(VerdictFail, cause, e, in.Now).rollBackOrFreeze(in, cause, VerdictFail)
 	}
 	switch s.Phase {

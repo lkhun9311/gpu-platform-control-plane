@@ -89,9 +89,9 @@ func (s State) coherent() bool {
 	case PhaseObserving, PhaseFrozen, PhaseRolledBack:
 		return true
 	case PhaseSettling:
-		return s.Judged >= 1 && s.Judged < s.Seq
+		return s.Judged >= 1 && s.Judged == s.Seq-1
 	case PhaseHeld:
-		return s.Judged >= 1 && s.Judged < s.Seq && passed
+		return s.Judged >= 1 && s.Judged == s.Seq-1 && passed
 	case PhaseCompleted:
 		return s.Step == len(s.Plan.Steps)-1 && passed
 	}
@@ -196,7 +196,7 @@ func (dr *Driver) Step(ctx context.Context, candidate types.NamespacedName) (Dec
 		return Decision{Action: ActionWait, Next: s}, fmt.Errorf("%w: found %q, the record says %q", ErrForeignWeight,
 			cand.Annotations[WeightAnnotation], s.Share().String())
 	}
-	in := Inputs{Now: dr.Now(), Candidate: IdentityOf(&cand), Budget: BudgetUnknown}
+	in := Inputs{Candidate: IdentityOf(&cand), Budget: BudgetUnknown}
 	if in.OtherBackends, err = dr.others(ctx, &cand, s.Stable.Name); err != nil {
 		return Decision{Action: ActionWait, Next: s}, err
 	}
@@ -214,6 +214,9 @@ func (dr *Driver) Step(ctx context.Context, candidate types.NamespacedName) (Dec
 	if dr.Budget != nil {
 		in.Budget = dr.Budget.BudgetState(ctx, cand.Namespace, cand.Spec.Model.Name)
 	}
+	// The clock is read after the sources answered.
+	// A time read before them would start the next step in the past by however long they took, and shorten its observation.
+	in.Now = dr.Now()
 	d := Decide(s, in)
 	// The replicas are asked only when a rollback is owed, because asking costs a request to each of them.
 	if d.Next.RollbackDue && dr.Prover != nil {
