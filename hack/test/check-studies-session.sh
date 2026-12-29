@@ -72,11 +72,19 @@ spec:
 EOF2
 echo "kind: CustomResourceDefinition" >"$work/remote/config/crd/definition.yaml"
 if ! { gt -C "$work/remote" init -q && gt -C "$work/remote" add -A && gt -C "$work/remote" commit -qm init && gt -C "$work/remote" branch deploy &&
-  gt -C "$work/repo" remote add origin "$work/remote" &&
+  gt -C "$work/repo" remote add origin https://example.invalid/gpu-platform-control-plane.git &&
+  gt -C "$work/repo" config "url.$work/remote.insteadOf" https://example.invalid/gpu-platform-control-plane.git &&
   gt -C "$work/repo" config remote.origin.fetch "+refs/heads/main:refs/remotes/origin/main"; }; then
   echo "FAIL: could not make the remote that Argo CD deploys from"
   exit 1
 fi
+# own_root: the session's repository holds the root that the remote's main declares, which the runbook applies first.
+own_root() {
+  mkdir -p "$work/repo/config/argocd"
+  awk '/^---$/ { exit } { print }' "$work/remote/config/argocd/${1:-applications.yaml}" >"$work/repo/config/argocd/root.yaml"
+  gt -C "$work/repo" add -A && gt -C "$work/repo" commit -q --allow-empty -m "the root"
+}
+own_root
 
 # The least time is read from the library, so the two cannot come apart, and the figure the owner approves is pinned below.
 # shellcheck source=hack/lib/studies-session.sh
@@ -242,7 +250,34 @@ echo "- crds.yaml" >>"$work/remote/config/argocd/kustomization.yaml"
 gt -C "$work/remote" commit -qam "the definitions again"
 gt -C "$work/repo" remote set-url origin "$work/no-such-remote"
 session "with a remote that cannot be read" "what Argo CD would leave could not be read"
-gt -C "$work/repo" remote set-url origin "$work/remote"
+gt -C "$work/repo" remote set-url origin https://example.invalid/gpu-platform-control-plane.git
+rehearsal PASS
+# A repository with a similar name is another one, and its branch is not the one that was read here.
+sed -i 's|/gpu-platform-control-plane.git|/fork/gpu-platform-control-plane.git|' "$work/remote/config/argocd/crds.yaml"
+gt -C "$work/remote" commit -qam "definitions from a fork"
+session "with definitions from another repository of the same name" "gpu-platform-crds leaves what it deployed and does not deploy a path of this repository"
+sed -i 's|https://example.invalid/fork/|ssh://git@example.invalid/|' "$work/remote/config/argocd/crds.yaml"
+gt -C "$work/remote" commit -qam "the same repository over ssh"
+if why=$(cd "$work/repo" && PATH="$work/bin:$PATH" STUB_CALLS=/dev/null studies_seed_id fetch); then ok "the same repository written as an ssh URL is this one"; else bad "an ssh URL of this repository was refused: $why"; fi
+sed -i 's|ssh://git@example.invalid/|https://example.invalid/|' "$work/remote/config/argocd/crds.yaml"
+gt -C "$work/remote" commit -qam "over https again"
+# The runbook applies this commit's root before Argo CD reads main's.
+sed -i 's/automated: {}/automated: {prune: true}/' "$work/repo/config/argocd/root.yaml"
+gt -C "$work/repo" commit -qam "another root"
+session "with a root of its own that main does not declare" "config/argocd/root.yaml of HEAD is not the gpu-platform-root of origin/main"
+own_root root.yaml
+# Two Applications of one branch: a second fetch could read a later commit than the first.
+sed -i 's/targetRevision: deploy/targetRevision: main/' "$work/remote/config/argocd/crds.yaml"
+gt -C "$work/remote" commit -qam "the definitions from main"
+if why=$(cd "$work/repo" && export PATH="$work/bin:$PATH" STUB_CALLS=/dev/null && : >"$work/fetches" &&
+  git() { if [[ "$1" == fetch ]]; then echo "$*" >>"$work/fetches"; fi; command git "$@"; } && studies_seed_id fetch "$work/revs") &&
+  [[ "$(wc -l <"$work/fetches")" == 1 && "$(cut -f1 "$work/revs")" == main ]]; then
+  ok "a branch that the root and an Application share is read once"
+else
+  bad "main was read $(wc -l <"$work/fetches") times: $why"
+fi
+sed -i 's/targetRevision: main/targetRevision: deploy/' "$work/remote/config/argocd/crds.yaml"
+gt -C "$work/remote" commit -qam "the definitions from the deploy branch"
 rehearsal PASS
 # The control: with every gate passed the session goes on to its images, whose script this copy does not hold.
 session "with everything in order, up to the images" "the images were not built or pushed"

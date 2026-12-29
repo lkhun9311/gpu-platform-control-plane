@@ -89,13 +89,27 @@ studies_source_id() {
 # it deploys from this repository, its namespace, whether Argo CD makes that namespace, and how it applies what it deploys.
 # The last is "server-side" when the rehearsal does the same thing, else what it cannot do, and a digest of the whole
 # Application.
+# An Application deploys from this repository only when its repoURL and the remote's configured URL name the same one, so a
+# fork or a chart repository with a similar name does not count.
 # A field that nobody has taught the rehearsal, such as images set in the Application, counts as what it cannot do.
 # An orphan has no cascade finalizer, so what it deployed stays on the cluster when the Application is deleted.
 studies_seed_apps() {
+  local url
+  url="$(git config --get "remote.$STUDIES_SEED_REMOTE.url")" || { echo "the remote $STUDIES_SEED_REMOTE has no URL" >&2; return 1; }
   mkdir -p "$2/apps" && git archive -o "$2/argocd.tar" "$1" config/argocd && tar -x -f "$2/argocd.tar" -C "$2" || return 1
   kubectl kustomize "$2/config/argocd" >"$2/argocd.yaml" || return 1
-  python3 -I - "$2/argocd.yaml" "$2/apps" <<'EOF'
-import hashlib, json, os, sys, yaml
+  python3 -I - "$2/argocd.yaml" "$2/apps" "$url" <<'EOF'
+import hashlib, json, os, re, sys, yaml
+
+
+def repository(url):
+    """What a repository's URL names, whichever way it is written: https, ssh, or git@host:path."""
+    url = re.sub(r"^[a-z][a-z0-9+.-]*://", "", url.strip())
+    url = re.sub(r"^[^/@]*@", "", url)
+    host, _, path = re.sub(r"^([^/:]+):(?!\d+/)", r"\1/", url).partition("/")
+    return host.lower() + "/" + re.sub(r"(\.git)?/*$", "", path)
+
+
 # The options that the rehearsal reproduces, or that change nothing about the objects a first sync leaves.
 plain = {"CreateNamespace=true", "ServerSideApply=true", "RespectIgnoreDifferences=true", "Prune=false", "Replace=false"}
 known = {"project", "source", "destination", "syncPolicy", "ignoreDifferences", "revisionHistoryLimit"}
@@ -106,7 +120,7 @@ for doc in sorted((d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.g
     with open(path, "x") as f:
         yaml.safe_dump(doc, f)
     source = spec.get("source") or {}
-    own = "gpu-platform-control-plane" in source.get("repoURL", "") and source.get("path")
+    own = repository(source.get("repoURL", "")) == repository(sys.argv[3]) and source.get("path")
     sync = spec.get("syncPolicy") or {}
     options = sync.get("syncOptions") or []
     other = sorted(spec.keys() - known) + ["source." + k for k in sorted(source.keys() - rendered)]
@@ -129,10 +143,12 @@ EOF
 # moving what this reads.
 studies_seed_lines() {
   local tmp="$1" fetch="${2:-}" remote="$STUDIES_SEED_REMOTE" root apps name file cascade automated rev path ns makes how sha render why
+  local -A at
   if [[ "$fetch" == fetch ]]; then
     why="$(git fetch -q "$remote" "+refs/heads/main:refs/remotes/$remote/main" 2>&1)" || { echo "could not fetch main from $remote: ${why:0:200}"; return 1; }
   fi
   root="$(git rev-parse --verify -q "refs/remotes/$remote/main^{commit}")" || { echo "there is no $remote/main to read the Applications from"; return 1; }
+  at[main]="$root"
   printf 'main\t%s\n' "$root" >"$tmp/revs" || { echo "could not note the commit of $remote/main"; return 1; }
   apps="$(studies_seed_apps "$root" "$tmp/root" 2>&1)" || { echo "could not read the Applications of $remote/main: ${apps:0:200}"; return 1; }
   [[ -n "$apps" ]] || { echo "$remote/main declares no Application"; return 1; }
@@ -143,15 +159,26 @@ studies_seed_lines() {
       echo "$name does not deploy config/argocd of main as it is, so its Applications are not the ones that were read"
       return 1
     fi
+    # The runbook applies this commit's own copy of the root, and Argo CD then replaces it with main's.
+    # Were they not the same, the first sync would follow a root that was not read here.
+    if [[ "$name" == gpu-platform-root ]]; then
+      git show HEAD:config/argocd/root.yaml >"$tmp/own-root.yaml" 2>/dev/null || { echo "HEAD holds no config/argocd/root.yaml, which the runbook applies"; return 1; }
+      python3 -I -c 'import sys, yaml; a, b = (yaml.safe_load(open(p)) for p in sys.argv[1:]); sys.exit(a != b)' "$tmp/own-root.yaml" "$file" ||
+        { echo "config/argocd/root.yaml of HEAD is not the $name of $remote/main, so the session would start from another root"; return 1; }
+    fi
     [[ "$cascade" == orphan && "$automated" == automated ]] || continue
     [[ "$rev" != - ]] || { echo "$name leaves what it deployed and does not deploy a path of this repository, which the rehearsal does not reproduce"; return 1; }
     # The rehearsal applies on the server's side, so what Argo CD applies in another way it has not rehearsed.
     [[ "$how" == server-side:* ]] || { echo "$name is applied in a way the rehearsal does not reproduce (${how%:*}); teach hack/meter-replicas/rehearse-eks-path.sh to seed it so"; return 1; }
-    if [[ "$fetch" == fetch ]]; then
-      why="$(git fetch -q "$remote" "+refs/heads/$rev:refs/remotes/$remote/$rev" 2>&1)" || { echo "could not fetch the branch $rev from $remote: ${why:0:200}"; return 1; }
+    # Each branch is read once, so the digest and the rehearsal's seed are of one commit even when the branch moves meanwhile.
+    if [[ -z "${at[$rev]:-}" ]]; then
+      if [[ "$fetch" == fetch ]]; then
+        why="$(git fetch -q "$remote" "+refs/heads/$rev:refs/remotes/$remote/$rev" 2>&1)" || { echo "could not fetch the branch $rev from $remote: ${why:0:200}"; return 1; }
+      fi
+      at[$rev]="$(git rev-parse --verify -q "refs/remotes/$remote/$rev^{commit}")" || { echo "$name deploys $rev, and there is no $remote/$rev"; return 1; }
+      printf '%s\t%s\n' "$rev" "${at[$rev]}" >>"$tmp/revs" || { echo "could not note the commit of $remote/$rev"; return 1; }
     fi
-    sha="$(git rev-parse --verify -q "refs/remotes/$remote/$rev^{commit}")" || { echo "$name deploys $rev, and there is no $remote/$rev"; return 1; }
-    printf '%s\t%s\n' "$rev" "$sha" >>"$tmp/revs" || { echo "could not note the commit of $remote/$rev"; return 1; }
+    sha="${at[$rev]}"
     [[ "$path" == config/* ]] || { echo "$name deploys $path, which is not under config"; return 1; }
     if [[ ! -d "$tmp/$sha" ]]; then
       mkdir -p "$tmp/$sha" && git archive -o "$tmp/$sha.tar" "$sha" config && tar -x -f "$tmp/$sha.tar" -C "$tmp/$sha" ||
