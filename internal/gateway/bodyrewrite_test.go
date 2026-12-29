@@ -143,6 +143,12 @@ func TestAFieldNameARewriteWouldLengthenIsRefused(t *testing.T) {
 			}
 		})
 	}
+	// The names inside stream_options are spelled again too, when the gateway asks the engine for usage.
+	nested := `{"model":"m","stream":true,"stream_options":{"a\u2028b":1},"messages":[]}`
+	nested = strings.ReplaceAll(nested, `\u2028`, "\u2028")
+	if _, _, err := readRequestMeta(httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(nested)), false); err == nil {
+		t.Fatal("a stream_options name with a line separator was accepted")
+	}
 	// The same characters are ordinary text in a value, and a name with markup characters is spelled as it came.
 	body := `{"model":"m","<&>":"\u2028 \ufffd","messages":[{"role":"user","content":"a\u2028b"}]}`
 	if _, _, err := readRequestMeta(httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)), false); err != nil {

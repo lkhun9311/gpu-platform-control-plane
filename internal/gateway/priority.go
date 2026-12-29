@@ -144,7 +144,7 @@ func encodeFields(fields map[string]json.RawMessage) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// lengtheningFieldName reports whether a top-level field name could be spelled longer by encodeFields than it came.
+// lengtheningFieldName reports whether a field name could be spelled longer by encodeFields than it came.
 //
 // The encoder escapes the two line separators in a name whatever its settings, three bytes becoming six.
 // A name that was not UTF-8 was decoded with the replacement character, three bytes for each one it replaced.

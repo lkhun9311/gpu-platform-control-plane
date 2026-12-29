@@ -70,7 +70,8 @@ var ErrProfileViolation = errors.New("request does not match the benchmark reque
 // It mirrors ErrNoPolicy in ratelimit.go and ErrNoRoute in router.go so callers can match on it exactly.
 var ErrNoModel = errors.New("request body has no model field")
 
-// ErrFieldName is the sentinel reported when a top-level field name carries a line separator or is not UTF-8.
+// ErrFieldName is the sentinel reported when a field name the gateway may spell again, at the top level or in
+// stream_options, carries a line separator or is not UTF-8.
 // A rewrite of the body spells every name again, and these are the names it would spell longer than they came.
 var ErrFieldName = errors.New("request body has a field name with a line separator or bytes that are not UTF-8")
 
@@ -193,6 +194,16 @@ func readRequestMeta(r *http.Request, profile bool) (func() (io.ReadCloser, erro
 	for name := range keys {
 		if lengtheningFieldName(name) {
 			return nil, RequestMeta{}, ErrFieldName
+		}
+	}
+	// The names inside stream_options are spelled again too, when the engine is asked for usage (requestUsage).
+	// A stream_options that is not an object is not rewritten, so it is left for the engine to refuse.
+	var options map[string]json.RawMessage
+	if raw, ok := keys["stream_options"]; ok && json.Unmarshal(raw, &options) == nil {
+		for name := range options {
+			if lengtheningFieldName(name) {
+				return nil, RequestMeta{}, ErrFieldName
+			}
 		}
 	}
 	var model string
