@@ -24,20 +24,20 @@ def write(d, name, value):
             json.dump(value, f)
 
 
-def failing_run(d, failed_every=10, late_failures=0, weight=0, phase="rolled-back", affected=None):
-    """A failing candidate at weight 10 for 20 seconds at 20 requests a second, then 20 seconds after the rollback."""
+def failing_run(d, failed_every=10, late_failures=0, weight=0, phase="rolled-back", affected=None, rollback_at=9.0):
+    """A failing candidate at weight 10 until the rollback, at 20 requests a second for 40 seconds."""
     rows = []
     for i in range(800):
         sent = T0 + i * 0.05
-        bad = (sent < T0 + 20 and i % failed_every == 0) or (sent >= T0 + 25 and i < 500 + late_failures)
+        bad = (sent < T0 + rollback_at and i % failed_every == 0) or (sent >= T0 + 25 and i < 500 + late_failures)
         rows.append({"sent": sent, "ended": sent + 0.01, "status": 503 if bad else 200, "said": "" if bad else "stable"})
     failed = sum(1 for r in rows if r["status"] == 503)
     plan = {"steps": [{"weight": 10, "observe": 1}, {"weight": 50, "observe": 1}, {"weight": 100, "observe": 1}]}
-    record = {"plan": plan, "phase": phase, "step": 0, "stepSince": at(0), "since": at(20),
+    record = {"plan": plan, "phase": phase, "step": 0, "stepSince": at(0), "since": at(rollback_at),
               "verdicts": [{"step": 0, "epoch": "failing.1", "verdict": "fail", "reason": "error-rate"}]}
     write(d, "status-final.json", {"weight": weight, "affected": failed if affected is None else affected, "record": record})
     write(d, "rows.jsonl", rows)
-    write(d, "timeline.jsonl", [{"at": T0 + 1, "weight": "10/d/failing.1"}, {"at": T0 + 21, "weight": "0/d/failing.2"}])
+    write(d, "timeline.jsonl", [{"at": T0 + 1, "weight": "10/d/failing.1"}, {"at": T0 + rollback_at + 1, "weight": "0/d/failing.2"}])
     write(d, "driver-events.jsonl", [{"action": "roll-back", "epoch": "failing.2", "process": "a"}])
 
 
@@ -53,12 +53,21 @@ class CheckTest(unittest.TestCase):
     def test_a_rollback_after_the_first_step_passes(self):
         out = self.judge("failing")
         self.assertEqual(out["result"], "pass", self.failed(out))
-        self.assertEqual(out["figures"]["failedShareBeforeRollback"]["of"], 400)
+        self.assertEqual(out["figures"]["failedShareBeforeRollback"]["of"], 180)
         self.assertAlmostEqual(out["figures"]["failedShareBeforeRollback"]["share"], 0.10)
 
     def test_a_larger_share_than_the_weight_allows_fails(self):
-        self.assertIn("the client saw failures for at most 15 percent of its requests before the rollback, at weight 10",
-                      self.failed(self.judge("failing", failed_every=4)))
+        name = "before the rollback the client's failed answers are at most the first weight's share of its requests, and one for each gateway process"
+        self.assertIn(name, self.failed(self.judge("failing", failed_every=7)))
+        self.assertIn(name, self.failed(self.judge("failing", failed_every=100000, affected=0)))
+
+    def test_a_rollback_after_two_failures_passes(self):
+        out = self.judge("failing", rollback_at=2.0)
+        self.assertEqual(out["result"], "pass", self.failed(out))
+        self.assertEqual(out["figures"]["failedShareBeforeRollback"]["of"], 40)
+
+    def test_a_slow_rollback_fails(self):
+        self.assertIn("the weight was 0 within 10 seconds of the first failed answer", self.failed(self.judge("failing", rollback_at=10.5)))
 
     def test_a_failure_after_the_rollback_fails(self):
         self.assertIn("from three seconds after the rollback every answer is the old revision's", self.failed(self.judge("failing", late_failures=1)))

@@ -523,6 +523,12 @@ func Decide(s State, in Inputs) Decision {
 		s.Phase, s.Judged, s.Seq, s.Since, s.Reason = PhaseSettling, s.Seq, s.Seq+1, in.Now, ""
 		return Decision{Action: ActionCloseEpoch, Reason: ReasonSettling, Next: s}
 	case PhaseSettling:
+		// A process first seen now may have counted picks of the cohort while nobody could read it.
+		// It goes on record before any verdict, so that the cohort does not pass on the others' counts once it is gone.
+		if all, grew := witnessOf(s.Gateways, in.Gateways); grew {
+			s.Gateways = all
+			return Decision{Action: ActionWitness, Reason: ReasonSettling, Next: s}
+		}
 		// Every reading of the cohort has to pass, so two readers that disagree are not enough evidence.
 		read := s.readings(in, s.Judged)
 		e := Evidence{Epoch: s.Epoch(s.Judged)}

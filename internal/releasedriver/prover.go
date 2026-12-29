@@ -137,6 +137,7 @@ func ArtifactOf(artifact, revision string) string {
 // The artifact is the one the first replica that is staying answered with, and every replica is held to it.
 // A replica that is being deleted still answers requests, so it must agree like the others, and it is not counted among those that serve.
 // A replica that gave no answer counts with those that differ, because nobody knows what it serves.
+// So does one that answered and named no artifact: an empty name would agree with any other empty name, whatever is loaded.
 func proofOf(d *platformv1.InferenceDeployment, a *servedAnswer, asked time.Time) *releasesteps.Proof {
 	p := &releasesteps.Proof{Target: releasesteps.Identity{Name: a.Name, UID: a.UID, Digest: releasesteps.ArtifactDigest(&d.Spec)}, CheckedAt: asked}
 	// The answer is about the object the gateway's cache held, at the generation it held.
@@ -146,14 +147,14 @@ func proofOf(d *platformv1.InferenceDeployment, a *servedAnswer, asked time.Time
 		a.Uncovered != nil && len(*a.Uncovered) == 0 && a.Refusal != nil && *a.Refusal == ""
 	found := false
 	for _, r := range a.Replicas {
-		if r.Answered && !r.Draining {
+		if r.Answered && !r.Draining && r.Artifact != "" {
 			p.Artifact, found = ArtifactOf(r.Artifact, r.Revision), true
 			break
 		}
 	}
 	for _, r := range a.Replicas {
 		switch {
-		case !found || !r.Answered || ArtifactOf(r.Artifact, r.Revision) != p.Artifact:
+		case !found || !r.Answered || r.Artifact == "" || ArtifactOf(r.Artifact, r.Revision) != p.Artifact:
 			p.Others++
 		case !r.Draining:
 			p.Answering++

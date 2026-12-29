@@ -388,12 +388,19 @@ func TestTheRecordNamesTheGatewayProcessesOfItsCohort(t *testing.T) {
 	if d := Decide(open, in); d.Action != ActionRollBack {
 		t.Fatalf("a failure beside a new process = %s", d.Action)
 	}
-	// A closed cohort takes no new names: a process that began after it counts none of its picks.
+	// A process first seen while the cohort settles goes on record as well, before any verdict.
+	// It may have counted picks of the cohort unseen, and off the record it could vanish and leave the rest to pass.
 	closed := with(settling(), func(s *State) { s.Gateways = []string{"a@1"} })
 	in = Inputs{Now: t0.Add(70 * time.Second), Candidate: cand, Budget: BudgetOK, Gateways: []string{"a@1", "z@9"},
 		Evidence: []Evidence{counts("r1.1", 100, 100, 0, 0)}, CandidateProof: candProven(t0.Add(70 * time.Second))}
 	d = Decide(closed, in)
-	if d.Action != ActionAdvance || !slices.Equal(d.Next.Gateways, []string{"a@1", "z@9"}) {
+	if d.Action != ActionWitness || !slices.Equal(d.Next.Gateways, []string{"a@1", "z@9"}) || d.Next.Phase != PhaseSettling || d.Next.Seq != closed.Seq ||
+		!d.Next.Since.Equal(closed.Since) || len(d.Next.Verdicts) != 0 {
+		t.Fatalf("a new process while settling = %s, %+v", d.Action, d.Next)
+	}
+	// The next cohort is opened before the processes that are read then, and no others.
+	in.Gateways = []string{"z@9"}
+	if d = Decide(d.Next, in); d.Action != ActionAdvance || !slices.Equal(d.Next.Gateways, []string{"z@9"}) {
 		t.Fatalf("the next cohort = %s, opened before %v", d.Action, d.Next.Gateways)
 	}
 	// More processes than a record holds leave it with a name no process has.

@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -52,6 +53,10 @@ type GatewayEvidence struct {
 	last map[string]map[string]PickCounts
 }
 
+// UnreadProcess stands in a process name for the start time of a replica that was listed and gave no answer.
+// No start time reads like it, so it is never the name of a process that was read.
+const UnreadProcess = "unread"
+
 // ProcessID names one gateway process: its Pod and the time it began.
 // A container that restarts keeps the Pod and gets another time, so its counts are not taken for the old ones.
 func ProcessID(podUID, startText string) string { return podUID + "@" + startText }
@@ -62,7 +67,7 @@ func ProcessID(podUID, startText string) string { return podUID + "@" + startTex
 // A row is Partial when a replica could not be read, when a witnessed process is not among those read, when none was witnessed, or when a count is lower than the same process gave before.
 // It is Left only when every replica was read and each says it credits a later epoch of the same release.
 // CoveredSince is the latest start of any process read, so one that began inside the cohort shows there.
-func (g *GatewayEvidence) Evidence(ctx context.Context, namespace, backendUID string, epochs, witnessed []string) (Reading, error) {
+func (g *GatewayEvidence) Evidence(ctx context.Context, namespace, model, backendUID string, epochs, witnessed []string) (Reading, error) {
 	replicas, err := g.Replicas(ctx)
 	if err != nil {
 		return Reading{}, fmt.Errorf("list the gateway replicas: %w", err)
@@ -83,6 +88,10 @@ func (g *GatewayEvidence) Evidence(ctx context.Context, namespace, backendUID st
 	for i, p := range read {
 		if p == nil {
 			out.Whole = false
+			// It goes on the reading by its Pod, so that the cohort is held to a process nobody could ask.
+			if replicas[i].UID != "" {
+				out.Gateways = append(out.Gateways, ProcessID(replicas[i].UID, UnreadProcess))
+			}
 			continue
 		}
 		ids[i] = ProcessID(replicas[i].UID, p.StartText)
@@ -96,7 +105,7 @@ func (g *GatewayEvidence) Evidence(ctx context.Context, namespace, backendUID st
 	if len(slices.Compact(slices.Clone(out.Gateways))) != len(out.Gateways) {
 		return Reading{}, errors.New("two gateway replicas answered as one process")
 	}
-	kept := len(witnessed) > 0 && !slices.ContainsFunc(witnessed, func(w string) bool { return !slices.Contains(out.Gateways, w) })
+	kept := len(witnessed) > 0 && !slices.ContainsFunc(witnessed, func(w string) bool { return !witnessRead(w, ids) })
 	now := map[string]PickCounts{}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -110,7 +119,7 @@ func (g *GatewayEvidence) Evidence(ctx context.Context, namespace, backendUID st
 			if p == nil {
 				continue
 			}
-			if !slices.ContainsFunc(p.Current[namespace], func(cur string) bool { return laterOf(cur, epoch) }) {
+			if !slices.ContainsFunc(p.Current[ModelKey{Namespace: namespace, Model: model}], func(cur string) bool { return laterOf(cur, epoch) }) {
 				row.Left = false
 			}
 			c := p.Picks[PickKey{Namespace: namespace, UID: backendUID, Epoch: epoch}]
@@ -124,6 +133,13 @@ func (g *GatewayEvidence) Evidence(ctx context.Context, namespace, backendUID st
 			now[ids[i]+"/"+epoch] = c
 		}
 		out.Rows = append(out.Rows, row)
+		// A process that was not read this time is still held to what it said before.
+		// Without this a count that went back across a look that failed would be compared with nothing.
+		for k, was := range before {
+			if _, read := now[k]; !read && strings.HasSuffix(k, "/"+epoch) {
+				now[k] = was
+			}
+		}
 	}
 	if g.last == nil {
 		g.last = map[string]map[string]PickCounts{}
@@ -146,6 +162,17 @@ func (g *GatewayEvidence) scrape(ctx context.Context, r GatewayReplica) (Process
 	}
 	defer func() { _ = body.Close() }()
 	return ParseStepScrape(body)
+}
+
+// witnessRead reports whether a process on a cohort's record is among those read now.
+//
+// A name that ends in UnreadProcess is a replica that gave no answer when it was put on record.
+// Any process of that Pod stands for it: an older one brings the counts that were missing, and a newer one shows in CoveredSince.
+func witnessRead(w string, ids []string) bool {
+	if uid, unread := strings.CutSuffix(w, "@"+UnreadProcess); unread {
+		return slices.ContainsFunc(ids, func(id string) bool { return id != "" && strings.HasPrefix(id, uid+"@") })
+	}
+	return slices.Contains(ids, w)
 }
 
 // Forget drops what is remembered of a backend, for a release that is over.

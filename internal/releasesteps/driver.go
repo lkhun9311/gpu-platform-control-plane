@@ -41,7 +41,7 @@ type Reading struct {
 // EvidenceSource reads the gateway's counts of one backend for the named epochs.
 // It sets Left, Partial and CoveredSince from every gateway process, and holds the cohort to the processes witnessed for it.
 type EvidenceSource interface {
-	Evidence(ctx context.Context, namespace, backendUID string, epochs, witnessed []string) (Reading, error)
+	Evidence(ctx context.Context, namespace, model, backendUID string, epochs, witnessed []string) (Reading, error)
 }
 
 // BudgetSource is the error budget of the model's service objective.
@@ -54,6 +54,9 @@ type BudgetSource interface {
 type Prover interface {
 	Prove(ctx context.Context, d *platformv1.InferenceDeployment) (*Proof, error)
 }
+
+// ErrNotOwned is a release on an object that no longer carries the label admission holds its weight by.
+var ErrNotOwned = errors.New("the release is not the release identity's to drive")
 
 // ErrForeignWeight is a weight annotation that is not the one the record wrote.
 var ErrForeignWeight = errors.New("the traffic weight on the candidate is not the one its release record wrote")
@@ -185,10 +188,26 @@ func (dr *Driver) Begin(ctx context.Context, candidate types.NamespacedName, sta
 	if err != nil {
 		return State{}, fmt.Errorf("ask the old revision what it serves: %w", err)
 	}
+	// The first cohort is opened before the gateway processes that run now.
+	// With one of them unread it could never be found whole, so the release would start only to freeze.
+	var gateways []string
+	if dr.Evidence != nil {
+		reading, err := dr.Evidence.Evidence(ctx, cand.Namespace, cand.Spec.Model.Name, string(cand.UID), nil, nil)
+		if err != nil || !reading.Whole {
+			return State{}, fmt.Errorf("not every gateway replica could be read, so the first step could not be judged: %v", err)
+		}
+		gateways, _ = witnessOf(nil, reading.Gateways)
+	}
+	// The clock is read after every source answered, so the step is not stamped before its weight could be written.
+	// The proofs are then no older than allowed at the write.
 	now := dr.Now()
 	// With no artifact named, the old revision is whatever every one of its replicas answers with now.
 	if stableArtifact == "" && stableProof != nil {
 		stableArtifact = stableProof.Artifact
+	}
+	// An artifact with no name agrees with any other that has none, so nothing could be held to it at a rollback.
+	if stableArtifact == "" {
+		return State{}, errors.New("no proof that every replica of the old revision answers with its artifact: they name none, so nothing could be rolled back to")
 	}
 	if !stableProof.holds(IdentityOf(&stable), stableArtifact, 1, now, plan.ProofMaxAge) {
 		return State{}, errors.New("no proof that every replica of the old revision answers with its artifact, so nothing could be rolled back to")
@@ -198,15 +217,7 @@ func (dr *Driver) Begin(ctx context.Context, candidate types.NamespacedName, sta
 	if err != nil {
 		return State{}, err
 	}
-	// The first cohort is opened before the gateway processes that run now.
-	// With one of them unread it could never be found whole, so the release would start only to freeze.
-	if dr.Evidence != nil {
-		reading, err := dr.Evidence.Evidence(ctx, cand.Namespace, s.Candidate.UID, nil, nil)
-		if err != nil || !reading.Whole {
-			return State{}, fmt.Errorf("not every gateway replica could be read, so the first step could not be judged: %v", err)
-		}
-		s.Gateways, _ = witnessOf(nil, reading.Gateways)
-	}
+	s.Gateways = gateways
 	return s, dr.write(ctx, &cand, s)
 }
 
@@ -280,6 +291,18 @@ func (dr *Driver) step(ctx context.Context, candidate types.NamespacedName, abor
 		return Decision{Action: ActionWait, Next: s}, fmt.Errorf("%w: found %q, the record says %q", ErrForeignWeight,
 			cand.Annotations[WeightAnnotation], s.Share().String())
 	}
+	// The weight is held for the release identity only on an object that carries the label, and the old revision's likewise.
+	// Once an operator has taken either back, anybody who may edit it can write a weight, so nothing more is decided here.
+	var stable platformv1.InferenceDeployment
+	if err := dr.Client.Get(ctx, types.NamespacedName{Namespace: cand.Namespace, Name: s.Stable.Name}, &stable); client.IgnoreNotFound(err) != nil {
+		return Decision{Action: ActionWait, Next: s}, err
+	}
+	for _, d := range []*platformv1.InferenceDeployment{&cand, &stable} {
+		// An old revision that is gone has no label to miss, and the proof it cannot give is what stops a rollback to it.
+		if d.Name != "" && d.Labels[OwnerLabel] != OwnerValue {
+			return Decision{Action: ActionWait, Next: s}, fmt.Errorf("%w: %s does not carry the label %s=%s", ErrNotOwned, d.Name, OwnerLabel, OwnerValue)
+		}
+	}
 	in := Inputs{Candidate: IdentityOf(&cand), Budget: BudgetUnknown, Abort: abort}
 	if in.OtherBackends, err = dr.others(ctx, &cand, s.Stable.Name); err != nil {
 		return Decision{Action: ActionWait, Next: s}, err
@@ -291,7 +314,7 @@ func (dr *Driver) step(ctx context.Context, candidate types.NamespacedName, abor
 		}
 		// An error leaves the evidence empty, which can freeze a release and can never move its weight.
 		// Rows that came back beside the error are dropped too: the source says it could not read everything.
-		if reading, err := dr.Evidence.Evidence(ctx, cand.Namespace, s.Candidate.UID, epochs, s.Gateways); err == nil {
+		if reading, err := dr.Evidence.Evidence(ctx, cand.Namespace, cand.Spec.Model.Name, s.Candidate.UID, epochs, s.Gateways); err == nil {
 			in.Evidence, in.Gateways = reading.Rows, reading.Gateways
 		}
 	}
@@ -304,8 +327,7 @@ func (dr *Driver) step(ctx context.Context, candidate types.NamespacedName, abor
 	d := Decide(s, in)
 	// The replicas are asked only when a rollback is owed, because asking costs a request to each of them.
 	if d.Next.RollbackDue && dr.Prover != nil {
-		var stable platformv1.InferenceDeployment
-		if err := dr.Client.Get(ctx, types.NamespacedName{Namespace: cand.Namespace, Name: s.Stable.Name}, &stable); err == nil {
+		if stable.Name != "" {
 			if proof, err := dr.Prover.Prove(ctx, &stable); err == nil {
 				// The clock is read again, because asking took time and the proof is stamped after the first reading.
 				in.StableProof, in.Now = proof, dr.Now()

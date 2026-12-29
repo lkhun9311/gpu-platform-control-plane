@@ -702,7 +702,7 @@ func TestTheStepCountsAreReadBackByTheEvidenceReader(t *testing.T) {
 	}
 	p := scrape()
 	key := releasesteps.PickKey{Namespace: candidate.Namespace, UID: string(candidate.UID), Epoch: "r1.1"}
-	if got := p.Picks[key]; got != (releasesteps.PickCounts{Started: 5, OK: 3, Failed: 1}) || !slices.Equal(p.Current[candidate.Namespace], []string{"r1.1"}) ||
+	if got := p.Picks[key]; got != (releasesteps.PickCounts{Started: 5, OK: 3, Failed: 1}) || !slices.Equal(p.Current[releasesteps.ModelKey{Namespace: candidate.Namespace, Model: candidate.Spec.Model.Name}], []string{"r1.1"}) ||
 		p.StartText != "1798498800.25" {
 		t.Fatalf("read back %+v", p)
 	}
@@ -714,7 +714,7 @@ func TestTheStepCountsAreReadBackByTheEvidenceReader(t *testing.T) {
 	if err := cl.Update(t.Context(), candidate); err != nil {
 		t.Fatal(err)
 	}
-	if p = scrape(); !slices.Equal(p.Current[candidate.Namespace], []string{"r1.2"}) || p.Picks[key].Started != 5 {
+	if p = scrape(); !slices.Equal(p.Current[releasesteps.ModelKey{Namespace: candidate.Namespace, Model: candidate.Spec.Model.Name}], []string{"r1.2"}) || p.Picks[key].Started != 5 {
 		t.Errorf("after the epoch was closed: %+v", p)
 	}
 }

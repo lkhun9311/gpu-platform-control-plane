@@ -17,6 +17,7 @@ limitations under the License.
 package releasesteps
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -39,6 +40,8 @@ type gw struct {
 	// down fails the scrape, and body replaces it.
 	down bool
 	body string
+	// model is the model whose epoch it names, and "m" when empty.
+	model string
 }
 
 func (g gw) id() string { return ProcessID("uid-"+g.pod, startText(g.start)) }
@@ -54,7 +57,7 @@ func (g gw) scrape() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# TYPE %s gauge\n%s %s\n", SeriesProcessStart, SeriesProcessStart, startText(g.start))
 	if g.current != "" {
-		fmt.Fprintf(&b, "# TYPE %s gauge\n%s{namespace=\"ns\",model=\"m\",epoch=%q} 1\n", SeriesStepEpoch, SeriesStepEpoch, g.current)
+		fmt.Fprintf(&b, "# TYPE %s gauge\n%s{namespace=\"ns\",model=%q,epoch=%q} 1\n", SeriesStepEpoch, SeriesStepEpoch, cmp.Or(g.model, "m"), g.current)
 	}
 	if len(g.picks) > 0 {
 		fmt.Fprintf(&b, "# TYPE %s counter\n", SeriesStepPicks)
@@ -163,7 +166,7 @@ func TestGatewayEvidenceIsWholeOnlyWithEveryProcessOfTheCohort(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r, err := sourceOf(&c.gws).Evidence(t.Context(), "ns", cand.UID, []string{"r1.2", "r1.1"}, c.witnessed)
+			r, err := sourceOf(&c.gws).Evidence(t.Context(), "ns", "m", cand.UID, []string{"r1.2", "r1.1"}, c.witnessed)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -188,7 +191,7 @@ func TestGatewayEvidenceCountsOnlyTheBackendAndNamespaceAsked(t *testing.T) {
 		pickLines("ns", cand.UID, "r1.1", 30, 30, 0, 0), pickLines("other", cand.UID, "r1.1", 500, 500, 0, 0),
 		pickLines("ns", stab.UID, "r1.1", 700, 700, 0, 0), pickLines("ns", cand.UID, "r0.1", 900, 900, 0, 0), ""}, "\n")}
 	gws := []gw{a}
-	r, err := sourceOf(&gws).Evidence(t.Context(), "ns", cand.UID, []string{"r1.1"}, []string{a.id()})
+	r, err := sourceOf(&gws).Evidence(t.Context(), "ns", "m", cand.UID, []string{"r1.1"}, []string{a.id()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +214,7 @@ func TestGatewayEvidenceRemembersACountThatWentBack(t *testing.T) {
 	src := sourceOf(&gws)
 	read := func() Evidence {
 		t.Helper()
-		r, err := src.Evidence(t.Context(), "ns", cand.UID, []string{"r1.1"}, []string{gws[0].id()})
+		r, err := src.Evidence(t.Context(), "ns", "m", cand.UID, []string{"r1.1"}, []string{gws[0].id()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -242,7 +245,7 @@ func TestGatewayEvidenceRemembersACountThatWentBack(t *testing.T) {
 
 func TestGatewayEvidenceRefusesWhatItCannotTellApart(t *testing.T) {
 	src := &GatewayEvidence{Replicas: func(context.Context) ([]GatewayReplica, error) { return nil, errors.New("forbidden") }}
-	if _, err := src.Evidence(t.Context(), "ns", cand.UID, []string{"r1.1"}, nil); err == nil {
+	if _, err := src.Evidence(t.Context(), "ns", "m", cand.UID, []string{"r1.1"}, nil); err == nil {
 		t.Error("a list that failed gave a reading")
 	}
 	one := gw{pod: "a", start: -60, current: "r1.2"}
@@ -254,7 +257,7 @@ func TestGatewayEvidenceRefusesWhatItCannotTellApart(t *testing.T) {
 			return io.NopCloser(strings.NewReader(one.scrape())), nil
 		},
 	}
-	if _, err := src.Evidence(t.Context(), "ns", cand.UID, []string{"r1.1"}, nil); err == nil {
+	if _, err := src.Evidence(t.Context(), "ns", "m", cand.UID, []string{"r1.1"}, nil); err == nil {
 		t.Error("two replicas that answer as one process gave a reading")
 	}
 	gws := []gw{one}
@@ -262,7 +265,7 @@ func TestGatewayEvidenceRefusesWhatItCannotTellApart(t *testing.T) {
 	src.Replicas = func(context.Context) ([]GatewayReplica, error) {
 		return []GatewayReplica{{Pod: "a", UID: "uid-a"}}, nil
 	}
-	if r, err := src.Evidence(t.Context(), "ns", cand.UID, []string{"r1.1"}, nil); err != nil || r.Whole || len(r.Gateways) != 0 {
+	if r, err := src.Evidence(t.Context(), "ns", "m", cand.UID, []string{"r1.1"}, nil); err != nil || r.Whole || !slices.Equal(r.Gateways, []string{ProcessID("uid-a", UnreadProcess)}) {
 		t.Errorf("a replica with no address: %+v, %v", r, err)
 	}
 }
@@ -273,7 +276,7 @@ func TestParseStepScrapeRefusesWhatItWouldHaveToGuess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := p.Picks[PickKey{"ns", cand.UID, "r1.1"}]; got != (PickCounts{7, 4, 2, 1}) || !slices.Equal(p.Current["ns"], []string{"r1.2"}) ||
+	if got := p.Picks[PickKey{"ns", cand.UID, "r1.1"}]; got != (PickCounts{7, 4, 2, 1}) || !slices.Equal(p.Current[ModelKey{"ns", "m"}], []string{"r1.2"}) ||
 		!p.Start.Equal(t0.Add(-60500*time.Millisecond)) || p.StartText != startText(-60.5) {
 		t.Errorf("parsed %+v", p)
 	}
@@ -311,5 +314,74 @@ func TestLaterOfReadsOnlyTheSameRelease(t *testing.T) {
 		if got := laterOf(c.now, c.then); got != c.want {
 			t.Errorf("laterOf(%q, %q) = %v", c.now, c.then, got)
 		}
+	}
+}
+
+// Two models of a namespace may be released under one release id, and each cohort is closed by its own model's epoch only.
+func TestGatewayEvidenceReadsTheEpochOfTheModelAsked(t *testing.T) {
+	// The process has left the cohort of another model's release of the same name, and still credits this model's.
+	gws := []gw{{pod: "a", start: -60, current: "r1.2", model: "other", picks: map[string][4]int64{"r1.1": {50, 50, 0, 0}}}}
+	r, err := sourceOf(&gws).Evidence(t.Context(), "ns", "m", cand.UID, []string{"r1.1"}, []string{gws[0].id()})
+	if err != nil || r.Rows[0].Left || passes(r.Rows[0]) {
+		t.Fatalf("another model's later epoch closed the cohort: %+v, %v", r, err)
+	}
+	gws[0].model = "m"
+	if r, err = sourceOf(&gws).Evidence(t.Context(), "ns", "m", cand.UID, []string{"r1.1"}, []string{gws[0].id()}); err != nil || !passes(r.Rows[0]) {
+		t.Fatalf("the model's own later epoch: %+v, %v", r, err)
+	}
+}
+
+// A replica that is listed and gives no answer is on the reading by its Pod, so a cohort it may have counted for is held to it.
+func TestGatewayEvidenceNamesAReplicaItCouldNotRead(t *testing.T) {
+	a := gw{pod: "a", start: -60, current: "r1.2", picks: map[string][4]int64{"r1.1": {50, 50, 0, 0}}}
+	b := gw{pod: "b", start: -60, current: "r1.2", down: true}
+	gws := []gw{a, b}
+	src := sourceOf(&gws)
+	r, err := src.Evidence(t.Context(), "ns", "m", cand.UID, []string{"r1.1"}, []string{a.id()})
+	unread := ProcessID("uid-b", UnreadProcess)
+	if err != nil || r.Whole || !slices.Equal(r.Gateways, []string{a.id(), unread}) {
+		t.Fatalf("with b unread: %+v, %v", r, err)
+	}
+	witnessed := []string{a.id(), unread}
+	// The replica is gone at the verdict: whatever it counted is lost, and the cohort does not pass.
+	gws = []gw{a}
+	if r, _ = src.Evidence(t.Context(), "ns", "m", cand.UID, []string{"r1.1"}, witnessed); passes(r.Rows[0]) || !r.Rows[0].Partial {
+		t.Errorf("after the unread replica was gone: %+v", r.Rows[0])
+	}
+	// Another Pod does not stand in for it.
+	gws = []gw{a, {pod: "c", start: -60, current: "r1.2"}}
+	if r, _ = src.Evidence(t.Context(), "ns", "m", cand.UID, []string{"r1.1"}, witnessed); passes(r.Rows[0]) {
+		t.Errorf("with another Pod in its place: %+v", r.Rows[0])
+	}
+	// It answers at the verdict, older than the cohort and with its counts: nothing is missing.
+	b.down, b.picks = false, map[string][4]int64{"r1.1": {10, 10, 0, 0}}
+	gws = []gw{a, b}
+	if r, _ = src.Evidence(t.Context(), "ns", "m", cand.UID, []string{"r1.1"}, witnessed); !passes(r.Rows[0]) || r.Rows[0].Started != 60 {
+		t.Errorf("once it answered: %+v", r.Rows[0])
+	}
+}
+
+// A process that was not read in one look is held to what it said before that look.
+func TestGatewayEvidenceKeepsTheCountsOfAProcessItDidNotReadOnce(t *testing.T) {
+	gws := []gw{{pod: "a", start: -60, current: "r1.2", picks: map[string][4]int64{"r1.1": {100, 100, 0, 0}}}}
+	src := sourceOf(&gws)
+	read := func() Evidence {
+		t.Helper()
+		r, err := src.Evidence(t.Context(), "ns", "m", cand.UID, []string{"r1.1"}, []string{gws[0].id()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Rows[0]
+	}
+	if e := read(); !passes(e) {
+		t.Fatalf("the first reading does not pass: %+v", e)
+	}
+	gws[0].down = true
+	if e := read(); passes(e) {
+		t.Fatalf("an unread process passed: %+v", e)
+	}
+	gws[0].down, gws[0].picks = false, map[string][4]int64{"r1.1": {50, 50, 0, 0}}
+	if e := read(); !e.Partial || passes(e) {
+		t.Errorf("a count that went back across a look that failed: %+v", e)
 	}
 }

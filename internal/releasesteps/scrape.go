@@ -47,6 +47,9 @@ const (
 	OutcomeUnjudged = "unjudged"
 )
 
+// ModelKey names a model of a namespace, which is what an epoch is current for.
+type ModelKey struct{ Namespace, Model string }
+
 // PickKey names the picks of one backend in one epoch.
 type PickKey struct{ Namespace, UID, Epoch string }
 
@@ -59,8 +62,9 @@ type ProcessCounts struct {
 	Start time.Time
 	// StartText is the same time as the process wrote it, which names the process.
 	StartText string
-	// Current is, by namespace, the epochs the process credits picks to now.
-	Current map[string][]string
+	// Current is the epochs the process credits now, by the model each is current for.
+	// Two models of a namespace may be released under one release id, so an epoch says nothing of another model's cohort.
+	Current map[ModelKey][]string
 	Picks   map[PickKey]PickCounts
 }
 
@@ -77,7 +81,7 @@ func ParseStepScrape(r io.Reader) (ProcessCounts, error) {
 	if err != nil {
 		return ProcessCounts{}, fmt.Errorf("parse the scrape: %w", err)
 	}
-	out := ProcessCounts{Current: map[string][]string{}, Picks: map[PickKey]PickCounts{}}
+	out := ProcessCounts{Current: map[ModelKey][]string{}, Picks: map[PickKey]PickCounts{}}
 	start, ok := families[SeriesProcessStart]
 	if !ok || start.GetType() != dto.MetricType_GAUGE || len(start.GetMetric()) != 1 || len(start.GetMetric()[0].GetLabel()) != 0 {
 		return ProcessCounts{}, fmt.Errorf("the scrape has no single %s", SeriesProcessStart)
@@ -97,7 +101,8 @@ func ParseStepScrape(r io.Reader) (ProcessCounts, error) {
 			if m.GetGauge().GetValue() != 1 {
 				return ProcessCounts{}, fmt.Errorf("%s%v is %v, want 1", SeriesStepEpoch, l, m.GetGauge().GetValue())
 			}
-			out.Current[l["namespace"]] = append(out.Current[l["namespace"]], l["epoch"])
+			k := ModelKey{Namespace: l["namespace"], Model: l["model"]}
+			out.Current[k] = append(out.Current[k], l["epoch"])
 		}
 	}
 	f, ok := families[SeriesStepPicks]

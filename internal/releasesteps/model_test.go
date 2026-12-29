@@ -110,7 +110,7 @@ func oracle(s State, in Inputs) Action {
 		return ActionRollBack
 	case in.Abort:
 		return ActionFreeze
-	case s.Phase == PhaseObserving && unwitnessed(s, in):
+	case (s.Phase == PhaseObserving || s.Phase == PhaseSettling) && unwitnessed(s, in):
 		return ActionWitness
 	case s.Phase == PhaseObserving && in.Now.Sub(s.Since) >= s.Plan.Steps[s.Step].Observe:
 		return ActionCloseEpoch

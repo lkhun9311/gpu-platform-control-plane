@@ -126,7 +126,11 @@ func TestAnAnswerThatLeavesSomethingOpenIsNoProof(t *testing.T) {
 	}{
 		"a later replica that serves something else": {change(`"revision":"abc"}]`, `"revision":"abd"}]`), 1, 1},
 		"a replica with no answer beside one that names nothing": {`{"namespace":"ns","name":"chat","uid":"uid-chat","generation":7,"uncovered":[],"refusal":"",
-			"replicas":[{"pod":"a","answered":true},{"pod":"b","answered":false}]}`, 1, 1},
+			"replicas":[{"pod":"a","answered":true},{"pod":"b","answered":false}]}`, 0, 2},
+		"a replica that answers and names no artifact": {`{"namespace":"ns","name":"chat","uid":"uid-chat","generation":7,"uncovered":[],"refusal":"",
+			"replicas":[{"pod":"a","answered":true}]}`, 0, 1},
+		"a replica that names no artifact before one that does": {`{"namespace":"ns","name":"chat","uid":"uid-chat","generation":7,"uncovered":[],"refusal":"",
+			"replicas":[{"pod":"a","answered":true},{"pod":"b","answered":true,"artifact":"x"}]}`, 1, 1},
 		"only replicas on their way out": {`{"namespace":"ns","name":"chat","uid":"uid-chat","generation":7,"uncovered":[],"refusal":"",
 			"replicas":[{"pod":"a","answered":true,"draining":true,"artifact":"x"}]}`, 0, 1},
 	} {

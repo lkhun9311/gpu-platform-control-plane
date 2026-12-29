@@ -41,11 +41,14 @@ type fakeEvidence struct {
 	// gateways is the processes the reading names, unread says one of them gave no answer, and witnessed is what the driver last asked with.
 	gateways, witnessed []string
 	unread              bool
+	// models is the model each reading was asked for.
+	models []string
 	// takes is called before the rows come back, as the time the reading took.
 	takes func()
 }
 
-func (f *fakeEvidence) Evidence(_ context.Context, _, _ string, _, witnessed []string) (Reading, error) {
+func (f *fakeEvidence) Evidence(_ context.Context, _, model, _ string, _, witnessed []string) (Reading, error) {
+	f.models = append(f.models, model)
 	if f.takes != nil {
 		f.takes()
 	}
@@ -454,6 +457,69 @@ func TestStartAbortAndCloseOnAnAPIServer(t *testing.T) {
 	if d, err := dr.Abort(ctx, key("c-2")); err != nil || d.Action != ActionRollBack || d.Next.Weight() != 0 {
 		t.Fatalf("Abort = %s, %v", d.Action, err)
 	}
+
+	// Every reading was asked for the model of the release it was for.
+	if slices.ContainsFunc(ev.models, func(m string) bool { return m != "a" && m != "c" }) || !slices.Contains(ev.models, "a") || !slices.Contains(ev.models, "c") {
+		t.Fatalf("the readings were asked for the models %v", ev.models)
+	}
+
+	// A release whose object was taken back from the release identity is not driven on: its weight is anybody's to write now.
+	create("e", "e-1", nil)
+	time.Sleep(1100 * time.Millisecond)
+	create("e", "e-2", nil)
+	if err := begin("e-2", "e-1", "r1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"e-2", "e-1"} {
+		d, _ := state(name)
+		delete(d.Labels, OwnerLabel)
+		if err := cl.Update(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := state("e-2")
+		now = now.Add(time.Hour)
+		if _, err := dr.Step(ctx, key("e-2")); !errors.Is(err, ErrNotOwned) {
+			t.Fatalf("Step with %s taken back: %v", name, err)
+		}
+		if _, err := dr.Abort(ctx, key("e-2")); !errors.Is(err, ErrNotOwned) {
+			t.Fatalf("Abort with %s taken back: %v", name, err)
+		}
+		if after, _ := state("e-2"); after.ResourceVersion != before.ResourceVersion {
+			t.Fatalf("with %s taken back the candidate was written", name)
+		}
+		now = now.Add(-time.Hour)
+		d, _ = state(name)
+		d.Labels = map[string]string{OwnerLabel: OwnerValue}
+		if err := cl.Update(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d, err := dr.Step(ctx, key("e-2")); err != nil || d.Action != ActionWait {
+		t.Fatalf("Step once both were handed over again = %s, %v", d.Action, err)
+	}
+
+	// An old revision whose replicas name no artifact is nothing a rollback could be held to.
+	create("f", "f-1", nil)
+	time.Sleep(1100 * time.Millisecond)
+	create("f", "f-2", nil)
+	prover.artifact["f-1"] = ""
+	refused("an old revision that names no artifact", begin("f-2", "f-1", "r1"), "no proof that every replica of the old revision")
+	prover.artifact["f-1"] = "rev-f-1"
+	// The first step begins when its weight is written, which is after the gateways were read.
+	ev.takes = func() { now = now.Add(7 * time.Second) }
+	if err := begin("f-2", "f-1", "r1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, s := state("f-2"); !s.StepSince.Equal(now) || !s.Since.Equal(now) {
+		t.Fatalf("the first step is stamped %s, and the weight was written at %s", s.StepSince, now)
+	}
+	// And a reading that outlasts the proofs leaves nothing to start on.
+	create("g", "g-1", nil)
+	time.Sleep(1100 * time.Millisecond)
+	create("g", "g-2", nil)
+	ev.takes = func() { now = now.Add(plan.ProofMaxAge + time.Second) }
+	refused("proofs that aged while the gateways were read", begin("g-2", "g-1", "r1"), "no proof")
+	ev.takes = nil
 
 	// A release that completed is closed only when its candidate is the model's one deployment.
 	create("d", "d-1", nil)

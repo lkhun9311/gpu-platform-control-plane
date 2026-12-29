@@ -11,6 +11,12 @@ import sys
 from datetime import datetime
 
 
+# The first step's weight, the gateway's replicas, and the bound on a rollback, as the rehearsal sets and declares them.
+FIRST_WEIGHT = 10
+GATEWAYS = 2
+ROLLBACK_BOUND_S = 10
+
+
 def stamp(text):
     """The seconds since the epoch of an RFC 3339 time, as the driver writes it."""
     text = text.replace("Z", "+00:00")
@@ -128,10 +134,18 @@ def judge(scenario, d):
         start, back = stamp(rec["stepSince"]), stamp(rec["since"])
         inside = window(rows, start, back)
         s, n = share(inside, lambda r: r["status"] >= 500)
-        figures["failedShareBeforeRollback"] = {"share": s, "of": n, "failed": sum(1 for r in inside if r["status"] >= 500),
-                                                "seconds": round(back - start, 1)}
-        c.add("the client saw failures for at most 15 percent of its requests before the rollback, at weight 10",
-              n >= 100 and s is not None and 0 < s <= 0.15, figures["failedShareBeforeRollback"])
+        bad = [r for r in inside if r["status"] >= 500]
+        figures["failedShareBeforeRollback"] = {"share": s, "of": n, "failed": len(bad), "seconds": round(back - start, 1)}
+        # The pick is a credit counter per gateway process, so the candidate's requests are the weight's share and less than one more for each process.
+        allowed = n * FIRST_WEIGHT / 100 + GATEWAYS
+        figures["failedAllowedBeforeRollback"] = round(allowed, 1)
+        c.add("before the rollback the client's failed answers are at most the first weight's share of its requests, and one for each gateway process",
+              n > 0 and 0 < len(bad) <= allowed, [len(bad), round(allowed, 1), n])
+        # Declared before the first run: three looks of the driver at two seconds each, and the asking of the old revision.
+        first = min((r["ended"] for r in rows if r["status"] >= 500), default=None)
+        figures["secondsFromFirstFailureToRollback"] = None if first is None else round(back - first, 1)
+        c.add("the weight was 0 within %d seconds of the first failed answer" % ROLLBACK_BOUND_S,
+              first is not None and back - first <= ROLLBACK_BOUND_S, figures["secondsFromFirstFailureToRollback"])
         late = window(rows, back + 3, math.inf)
         s2, n2 = share(late, lambda r: r["status"] != 200 or r["said"] != "stable")
         figures["requestsNotStableAfterRollback"] = {"share": s2, "of": n2}
