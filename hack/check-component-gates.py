@@ -11,7 +11,7 @@ Rules:
   shape    each gate workflow runs on pull requests and on pushes to dev and main only, grants no more than contents: read,
            bounds every job with a timeout, pins every action to a commit and keeps no credential after checkout
   ignored  a library finding is accepted in hack/vuln-scan/trivyignore.yaml because a feature is absent,
-           so that feature must stay absent from the services' sources
+           so that feature must stay absent from the services' sources for as long as the acceptance is in the file
 
 The workflows are read with PyYAML, which hack/python-ci-requirements.txt pins.
 """
@@ -53,11 +53,16 @@ CONSOLE_OUTSIDE_READS = {
     "web/console/src/api/metric-names.test.ts": ["internal/gateway/metrics.go"],
     "web/console/src/report-words.test.ts": ["internal/incident/decide.go", "internal/incident/investigate.go"],
 }
-# What trivyignore.yaml says the services do not have.
-ABSENT_FEATURES = re.compile(
-    r"XsltView|SseEmitter|ResponseBodyEmitter|text/event-stream|TEXT_EVENT_STREAM|@ModelAttribute|@InitBinder|WebDataBinder"
-    r"|spring-boot-starter-webflux|spring-boot-starter-jetty"
-)
+# What each acceptance in trivyignore.yaml says the services do not have.
+# A feature is refused only while its acceptance is in the file, so it can come back with the library that fixes it.
+ABSENT_FEATURES = {
+    "CVE-2026-47884": r"XsltView",
+    "CVE-2026-47889": r"spring-boot-starter-webflux|spring-boot-starter-jetty",
+    "CVE-2026-47890": r"SseEmitter|ResponseBodyEmitter|text/event-stream|TEXT_EVENT_STREAM",
+    "CVE-2026-59313": r"SseEmitter|ResponseBodyEmitter|text/event-stream|TEXT_EVENT_STREAM",
+    "CVE-2026-59282": r"@ModelAttribute|@InitBinder|WebDataBinder",
+}
+IGNORE_FILE = "hack/vuln-scan/trivyignore.yaml"
 # One example per kind of change, for the table.
 EXAMPLES = [
     "services/control-api/src/main/proto/gpuaas/v1/usage.proto",
@@ -294,11 +299,15 @@ def check_shape(tree):
 
 def check_ignored(tree):
     found = []
+    accepted = {entry["id"] for entry in yaml.safe_load(tree.text(IGNORE_FILE)).get("vulnerabilities") or []}
+    refused = {cve: re.compile(pattern) for cve, pattern in ABSENT_FEATURES.items() if cve in accepted}
     for pattern in ("services/*/src/main/**/*.java", "services/*/src/main/**/*.kt", "services/*/build.gradle"):
         for path in tree.glob(pattern):
-            hit = ABSENT_FEATURES.search(tree.text(path))
-            if hit:
-                found.append(f"ignored: {path} has {hit.group(0)}, which hack/vuln-scan/trivyignore.yaml says the services do not use")
+            text = tree.text(path)
+            for cve, feature in sorted(refused.items()):
+                hit = feature.search(text)
+                if hit:
+                    found.append(f"ignored: {path} has {hit.group(0)}, and {IGNORE_FILE} accepts {cve} because the services do not use it")
     return found
 
 

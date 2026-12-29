@@ -8,7 +8,7 @@
 
 Trivy runs from the image images.json pins by digest, so nothing is installed.
 An unfixed finding is left out, because a rebuild cannot act on it and a gate that cannot be cleared gets ignored.
-A scan that examined no library exits 1 too: an unreadable jar and a clean jar would otherwise print the same.
+A scan that listed no library of the jar or of the image's own binary exits 1 too: an unreadable file and a clean one would otherwise print the same.
 hack/vuln-scan/trivyignore.yaml holds the findings accepted for now, each with a reason and a date it expires on.
 """
 import json
@@ -57,6 +57,10 @@ def problems(doc, tracked, root=ROOT):
     if len(set(names)) != len(names):
         found.append("two scanned images share one name")
     for entry in doc["scanned"]:
+        if not entry.get("artifact"):
+            found.append(f"{entry['name']}: no artifact, the file whose libraries the scan must have read")
+        if "gradle" in entry and not entry.get("jar"):
+            found.append(f"{entry['name']}: no jar, the file ./gradlew bootJar writes")
         for key in ("context", "gradle"):
             if key in entry and not (root / entry[key]).is_dir():
                 found.append(f"{entry['name']}: {key} {entry[key]} is not a directory")
@@ -82,17 +86,33 @@ def trivy(doc, mounts, args):
     return json.loads(done.stdout)
 
 
-def verdict(report, what):
+def libraries_of(results, artifact):
+    """How many libraries Trivy listed for one file: a Go binary is a result of its own, a jar is the file of each library in it."""
+    count = 0
+    for r in results:
+        if r.get("Class") != "lang-pkgs":
+            continue
+        for package in r.get("Packages") or []:
+            path = package.get("FilePath") or ""
+            if r.get("Target") == artifact or path == artifact or path.startswith(artifact + "/"):
+                count += 1
+    return count
+
+
+def verdict(report, what, artifact):
     """Prints the findings and returns the exit code.
 
-    The libraries are what every scan here is for: a jar's, or the ones compiled into an image's binary.
-    So a report with no library in it is a scan that did not read them, whatever else it lists.
+    artifact is the file the scan is for: the service's jar, or the binary an image starts.
+    A report with no library of that file is a scan that did not read it, whatever else it lists.
+    A base image brings programs of its own, so libraries somewhere in the image do not show that.
     """
     results = report.get("Results") or []
     counts = {}
     for r in results:
         counts[r.get("Class")] = counts.get(r.get("Class"), 0) + len(r.get("Packages") or [])
+    own = libraries_of(results, artifact)
     examined = ", ".join(f"{n} {kind}" for kind, n in sorted(counts.items(), key=str)) or "nothing"
+    examined += f", {own} of them in {artifact}"
     # Said on every run, so the list of accepted findings is never out of sight.
     accepted = sum(len(r.get("ExperimentalModifiedFindings") or []) for r in results)
     examined += f"; {accepted} finding(s) accepted by {IGNORE.name}"
@@ -100,8 +120,8 @@ def verdict(report, what):
     for target, v in findings:
         print(f"{v.get('Severity')} {v.get('VulnerabilityID')} {v.get('PkgName')} {v.get('InstalledVersion')}"
               f" -> fixed in {v.get('FixedVersion')} ({target})")
-    if not counts.get("lang-pkgs"):
-        print(f"vuln-scan: FAIL {what}: Trivy examined {examined} and no library, so this is not a clean result")
+    if own == 0:
+        print(f"vuln-scan: FAIL {what}: Trivy examined {examined}, so this is not a clean result")
         return 1
     if findings:
         print(f"vuln-scan: FAIL {what}: {len(findings)} fixable {SEVERITY} finding(s); examined {examined}")
@@ -123,17 +143,18 @@ def scan_image(doc, name):
     tag = f"scan/{name}:ci"
     run(["docker", "build", "-f", entry["dockerfile"], "-t", tag, entry["context"]], cwd=ROOT)
     report = trivy(doc, ["/var/run/docker.sock:/var/run/docker.sock"], ["image", tag])
-    return verdict(report, f"image {name}")
+    return verdict(report, f"image {name}", entry["artifact"])
 
 
 def scan_jar(doc, directory):
     directory = directory.rstrip("/")
-    if directory not in [e.get("gradle") for e in doc["scanned"]]:
+    entry = next((e for e in doc["scanned"] if e.get("gradle") == directory), None)
+    if entry is None:
         sys.exit(f"vuln-scan: {directory} is not the gradle directory of a scanned image of {LIST}")
     boot_jar(directory)
     libs = ROOT / directory / "build" / "libs"
     report = trivy(doc, [f"{libs}:/scan:ro"], ["rootfs", "--scanners", "vuln", "/scan"])
-    return verdict(report, f"jar {directory}")
+    return verdict(report, f"jar {directory}", entry["jar"])
 
 
 def main(argv):

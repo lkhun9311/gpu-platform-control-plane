@@ -6,6 +6,7 @@ Run from anywhere: python3 -I -B hack/component-gates/selftest.py
 """
 import importlib.util
 import pathlib
+import re
 import shutil
 import sys
 import tempfile
@@ -38,6 +39,7 @@ COPIED = [
     "web/console/src",
     "internal/gateway/metrics.go",
     "internal/incident",
+    "hack/vuln-scan/trivyignore.yaml",
 ]
 
 
@@ -122,7 +124,11 @@ class Rules(unittest.TestCase):
         self.expect("shape:", "console.yml", "timeout-minutes")
 
     def test_action_pinned_to_a_tag(self):
-        self.edit(".github/workflows/console.yml", "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce", "actions/setup-node@v7", 4)
+        # Whatever commit the action is pinned to today, so an update of the pin does not fail this case.
+        file = self.root / ".github/workflows/console.yml"
+        text, swapped = re.subn(r"actions/setup-node@[0-9a-f]{40}", "actions/setup-node@v7", file.read_text(encoding="utf-8"))
+        self.assertEqual(swapped, 4)
+        file.write_text(text, encoding="utf-8")
         self.expect("shape:", "console.yml", "not pinned")
 
     def test_checkout_keeps_the_credential(self):
@@ -145,6 +151,22 @@ class Rules(unittest.TestCase):
         (self.root / "services/billing/src/main/kotlin/Stream.kt").write_text("val e = SseEmitter()\n", encoding="utf-8")
         self.expect("ignored:", "Stream.kt", "SseEmitter")
 
+    def test_a_feature_may_return_once_its_acceptance_is_gone(self):
+        (self.root / "services/billing/src/main/kotlin/Stream.kt").write_text("val e = SseEmitter()\n", encoding="utf-8")
+        file = self.root / "hack/vuln-scan/trivyignore.yaml"
+        doc = gates.yaml.safe_load(file.read_text(encoding="utf-8"))
+        doc["vulnerabilities"] = [e for e in doc["vulnerabilities"] if e["id"] not in ("CVE-2026-47890", "CVE-2026-59313")]
+        file.write_text(gates.yaml.safe_dump(doc), encoding="utf-8")
+        self.assertEqual(self.findings(), [])
+
+    def test_one_of_two_acceptances_still_refuses_the_feature(self):
+        (self.root / "services/billing/src/main/kotlin/Stream.kt").write_text("val e = SseEmitter()\n", encoding="utf-8")
+        file = self.root / "hack/vuln-scan/trivyignore.yaml"
+        doc = gates.yaml.safe_load(file.read_text(encoding="utf-8"))
+        doc["vulnerabilities"] = [e for e in doc["vulnerabilities"] if e["id"] != "CVE-2026-47890"]
+        file.write_text(gates.yaml.safe_dump(doc), encoding="utf-8")
+        self.expect("ignored:", "Stream.kt", "CVE-2026-59313")
+
 
 class Globs(unittest.TestCase):
     def test_one_star_stops_at_a_slash(self):
@@ -166,7 +188,7 @@ class Globs(unittest.TestCase):
 
 
 class ImageList(unittest.TestCase):
-    DOC = {"scanned": [{"name": "a", "dockerfile": "Dockerfile", "context": ".", "why": "ships"}],
+    DOC = {"scanned": [{"name": "a", "dockerfile": "Dockerfile", "context": ".", "artifact": "a", "why": "ships"}],
            "not_scanned": [{"dockerfile": "lab/Dockerfile", "why": "a lab"}]}
 
     def problems(self, doc, tracked):
@@ -188,6 +210,10 @@ class ImageList(unittest.TestCase):
         found = self.problems(doc, ["Dockerfile", "lab/Dockerfile"])
         self.assertTrue(any("without a reason" in f for f in found), found)
 
+    def test_no_artifact(self):
+        doc = {"scanned": [{"name": "a", "dockerfile": "Dockerfile", "context": ".", "why": "ships"}], "not_scanned": []}
+        self.assertTrue(any("no artifact" in f for f in self.problems(doc, ["Dockerfile"])))
+
     def test_listed_twice(self):
         doc = {"scanned": self.DOC["scanned"], "not_scanned": [{"dockerfile": "Dockerfile", "why": "x"}]}
         self.assertTrue(any("listed twice" in f for f in self.problems(doc, ["Dockerfile"])))
@@ -197,22 +223,34 @@ class ImageList(unittest.TestCase):
 
 
 class Verdict(unittest.TestCase):
-    PKG = {"Class": "lang-pkgs", "Target": "Java", "Packages": [{"Name": "a"}]}
+    JAR = {"Class": "lang-pkgs", "Target": "Java", "Packages": [{"Name": "a", "FilePath": "app/billing.jar/BOOT-INF/lib/a.jar"}]}
+    AGENT = {"Class": "lang-pkgs", "Target": "Java", "Packages": [{"Name": "o", "FilePath": "app/otel/agent.jar"}]}
+    BASE = {"Class": "lang-pkgs", "Target": "usr/bin/pebble", "Packages": [{"Name": "stdlib"}]}
+    BINARY = {"Class": "lang-pkgs", "Target": "manager", "Packages": [{"Name": "stdlib"}]}
+    OS = {"Class": "os-pkgs", "Target": "image (debian 13)", "Packages": [{"Name": "tzdata"}]}
     VULN = {"Severity": "HIGH", "VulnerabilityID": "X-1", "PkgName": "a", "InstalledVersion": "1", "FixedVersion": "2"}
 
     def test_clean(self):
-        self.assertEqual(scan.verdict({"Results": [self.PKG]}, "t"), 0)
+        self.assertEqual(scan.verdict({"Results": [self.OS, self.JAR]}, "t", "app/billing.jar"), 0)
+        self.assertEqual(scan.verdict({"Results": [self.OS, self.BINARY]}, "t", "manager"), 0)
 
     def test_finding(self):
-        self.assertEqual(scan.verdict({"Results": [dict(self.PKG, Vulnerabilities=[self.VULN])]}, "t"), 1)
+        self.assertEqual(scan.verdict({"Results": [dict(self.JAR, Vulnerabilities=[self.VULN])]}, "t", "app/billing.jar"), 1)
 
     def test_nothing_examined_is_not_clean(self):
-        self.assertEqual(scan.verdict({"Results": []}, "t"), 1)
-        self.assertEqual(scan.verdict({}, "t"), 1)
-        self.assertEqual(scan.verdict({"Results": [dict(self.PKG, Packages=[])]}, "t"), 1)
+        self.assertEqual(scan.verdict({"Results": []}, "t", "manager"), 1)
+        self.assertEqual(scan.verdict({}, "t", "manager"), 1)
+        self.assertEqual(scan.verdict({"Results": [dict(self.BINARY, Packages=[])]}, "t", "manager"), 1)
 
     def test_a_scan_that_saw_only_os_packages_is_not_clean(self):
-        self.assertEqual(scan.verdict({"Results": [dict(self.PKG, Class="os-pkgs")]}, "t"), 1)
+        self.assertEqual(scan.verdict({"Results": [self.OS]}, "t", "manager"), 1)
+
+    def test_libraries_of_the_base_or_the_agent_do_not_stand_for_the_service(self):
+        self.assertEqual(scan.verdict({"Results": [self.OS, self.AGENT, self.BASE]}, "t", "app/billing.jar"), 1)
+
+    def test_a_jar_with_a_longer_name_is_another_file(self):
+        other = dict(self.JAR, Packages=[{"Name": "a", "FilePath": "app/billing.jar.bak/BOOT-INF/lib/a.jar"}])
+        self.assertEqual(scan.verdict({"Results": [other]}, "t", "app/billing.jar"), 1)
 
 
 if __name__ == "__main__":
