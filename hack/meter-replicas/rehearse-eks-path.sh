@@ -20,12 +20,12 @@
 #   - Argo CD is not installed.
 #     Its Applications are objects of a stand-in definition, and those with a cascade finalizer are left out together
 #     with what they deploy, because Argo CD deletes both itself before the study starts.
-#   - The volumes are directories under one path that both workers mount, so a volume follows a Pod to the other node as
+#   - The volumes are directories under one path that both nodes mount, so a volume follows a Pod to the other node as
 #     an EBS volume does within one zone; nothing attaches or detaches one.
 #   - The cluster's context is renamed, because run-eks.sh refuses a context that starts with kind-.
 #     It refuses those because a kind volume cannot follow a Pod, and here it can.
 #   - studies_storage is not run: it asks for the EBS driver, which kind does not have.
-#     A claim written on one worker and read on the other is the check in its place.
+#     A claim written on one node and read on the other is the check in its place.
 #
 # What it cannot show: how long EBS takes to move a volume, a default class made by the session, Argo CD's own deletion of
 # what its other Applications deployed, the cert-manager definitions its chart keeps, images pulled through a NAT gateway
@@ -194,8 +194,7 @@ containerdConfigPatches:
   [plugins."io.containerd.grpc.v1.cri".registry]
     config_path = "/etc/containerd/certs.d"
 nodes:
-- {role: control-plane, image: "$KO_EKS_NODE_IMAGE"}
-- {role: worker, image: "$KO_EKS_NODE_IMAGE", extraMounts: [{hostPath: "$WORK/volumes", containerPath: "$SHARED"}]}
+- {role: control-plane, image: "$KO_EKS_NODE_IMAGE", extraMounts: [{hostPath: "$WORK/volumes", containerPath: "$SHARED"}]}
 - {role: worker, image: "$KO_EKS_NODE_IMAGE", extraMounts: [{hostPath: "$WORK/volumes", containerPath: "$SHARED"}]}
 EOF
 run ko_create "$CLUSTER_NAME" "$KO_MARK" --config "$WORK/kind.yaml" --wait 180s || die "kind create"
@@ -203,7 +202,10 @@ CREATED=1
 run kubectl config rename-context "kind-$CLUSTER_NAME" "$CTX" || die "rename the context"
 REG_ID=$(docker run -d --restart=no --network kind -p "127.0.0.1:$REG_PORT:5000" "$REG_IMAGE" 2>>"$LOG") || die "start the registry"
 REG_NAME=$(docker inspect -f '{{slice .Name 1}}' "$REG_ID") || die "read the registry's name"
-for n in "$CLUSTER_NAME-control-plane" "$CLUSTER_NAME-worker" "$CLUSTER_NAME-worker2"; do
+# The scorer gives a cell no result unless the cluster has exactly two nodes, as the paid session's has.
+# So the control plane is the second node, and its taint goes, because a replica has to be able to move to it.
+run k taint nodes "$CLUSTER_NAME-control-plane" node-role.kubernetes.io/control-plane:NoSchedule- || die "open the control plane to Pods"
+for n in "$CLUSTER_NAME-control-plane" "$CLUSTER_NAME-worker"; do
   run docker update --cpuset-cpus "$CPUSET" "$n" || die "confine $n"
   run docker exec "$n" mkdir -p "/etc/containerd/certs.d/localhost:$REG_PORT" || die "the registry's directory on $n"
   printf '[host."http://%s:5000"]\n' "$REG_NAME" |
@@ -215,7 +217,7 @@ k -n local-path-storage get configmap local-path-config -o json 2>>"$LOG" |
   run k apply -f - || die "tell the provisioner about the shared path"
 run k -n local-path-storage rollout restart deploy/local-path-provisioner || die "restart the provisioner"
 run k -n local-path-storage rollout status deploy/local-path-provisioner --timeout=180s || die "the provisioner's rollout"
-# In place of studies_storage: one claim, written on one worker and read on the other.
+# In place of studies_storage: one claim, written on one node and read on the other.
 probe_pod() {
   cat <<EOF
 apiVersion: v1
@@ -246,11 +248,11 @@ spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}
 EOF
 probe_pod write "$CLUSTER_NAME-worker" "echo ok >/v/ok && sync" | run k apply -f - || die "the probe that writes"
 probe_phase write || die "a claim got no volume a Pod could write to"
-probe_pod read "$CLUSTER_NAME-worker2" "grep -qx ok /v/ok" | run k apply -f - || die "the probe that reads"
-probe_phase read || die "what one worker wrote to a volume could not be read on the other, so no volume can follow a Pod here"
+probe_pod read "$CLUSTER_NAME-control-plane" "grep -qx ok /v/ok" | run k apply -f - || die "the probe that reads"
+probe_phase read || die "what one node wrote to a volume could not be read on the other, so no volume can follow a Pod here"
 k -n "$STUDIES_PROBE_NS" describe pvc,pod >"$OUT/probe.txt" 2>&1 || true
 run k delete namespace "$STUDIES_PROBE_NS" --wait=false || true
-ok "a claim that names no class got a volume, and what a Pod wrote on one worker another read on the other"
+ok "a claim that names no class got a volume, and what a Pod wrote on one node another read on the other"
 
 log "== the commit's clone and its images, as studies_prepare makes them, with a local registry in place of ECR"
 STUDIES_DIR=$OUT/studies

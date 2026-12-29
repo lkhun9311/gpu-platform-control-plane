@@ -136,8 +136,9 @@ Then the session's own clearing code runs, and the study is started by the sessi
 What stands in for EKS:
 
 - Argo CD is not installed, and its Applications are objects of a stand-in definition.
-- The volumes are directories under one path that both workers mount, so a volume follows a Pod to the other node.
-- The storage check of the session is replaced by one claim that is written on one worker and read on the other.
+- The cluster has two nodes, as the scorer demands, and one of them is the control plane with its taint taken off.
+- The volumes are directories under one path that both nodes mount, so a volume follows a Pod to the other node.
+- The storage check of the session is replaced by one claim that is written on one node and read on the other.
 
 A pass says that the study runs from the handover and that every cell can be a result.
 It is not a result, and it says nothing about how long EBS takes.
