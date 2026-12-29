@@ -127,7 +127,8 @@ func (dr *Driver) write(ctx context.Context, cand *platformv1.InferenceDeploymen
 }
 
 // others counts the model's backends in the namespace that are neither of the two.
-func (dr *Driver) others(ctx context.Context, cand *platformv1.InferenceDeployment, stable string) (int, error) {
+// An object made again under the old revision's name is another backend: nobody asked it what it serves.
+func (dr *Driver) others(ctx context.Context, cand *platformv1.InferenceDeployment, stableUID string) (int, error) {
 	var list platformv1.InferenceDeploymentList
 	if err := dr.Client.List(ctx, &list, client.InNamespace(cand.Namespace)); err != nil {
 		return 0, err
@@ -135,7 +136,7 @@ func (dr *Driver) others(ctx context.Context, cand *platformv1.InferenceDeployme
 	n := 0
 	for i := range list.Items {
 		d := &list.Items[i]
-		if d.Spec.Model.Name == cand.Spec.Model.Name && d.Name != cand.Name && d.Name != stable {
+		if d.Spec.Model.Name == cand.Spec.Model.Name && d.UID != cand.UID && string(d.UID) != stableUID {
 			n++
 		}
 	}
@@ -176,7 +177,7 @@ func (dr *Driver) Begin(ctx context.Context, candidate types.NamespacedName, sta
 	if stable.Spec.Model.Name != cand.Spec.Model.Name {
 		return State{}, fmt.Errorf("%s serves %q and %s serves %q", cand.Name, cand.Spec.Model.Name, stable.Name, stable.Spec.Model.Name)
 	}
-	n, err := dr.others(ctx, &cand, stableName)
+	n, err := dr.others(ctx, &cand, string(stable.UID))
 	if err != nil {
 		return State{}, err
 	}
@@ -304,7 +305,7 @@ func (dr *Driver) step(ctx context.Context, candidate types.NamespacedName, abor
 		}
 	}
 	in := Inputs{Candidate: IdentityOf(&cand), Budget: BudgetUnknown, Abort: abort}
-	if in.OtherBackends, err = dr.others(ctx, &cand, s.Stable.Name); err != nil {
+	if in.OtherBackends, err = dr.others(ctx, &cand, s.Stable.UID); err != nil {
 		return Decision{Action: ActionWait, Next: s}, err
 	}
 	if dr.Evidence != nil {

@@ -463,6 +463,27 @@ func TestStartAbortAndCloseOnAnAPIServer(t *testing.T) {
 		t.Fatalf("the readings were asked for the models %v", ev.models)
 	}
 
+	// An object made again under the old revision's name takes its traffic, and nobody has asked it what it serves.
+	//
+	// Mutation that turns this red: tell the old revision from another backend by its name.
+	create("again", "again-1", nil)
+	time.Sleep(1100 * time.Millisecond)
+	create("again", "again-2", nil)
+	if err := begin("again-2", "again-1", "r1"); err != nil {
+		t.Fatal(err)
+	}
+	obj, s = state("again-2")
+	if n, err := dr.others(ctx, obj, s.Stable.UID); err != nil || n != 0 {
+		t.Fatalf("%d other backends beside the two of the release, %v", n, err)
+	}
+	if err := cl.Delete(ctx, deployment("again", "again-1", "")); err != nil {
+		t.Fatal(err)
+	}
+	create("again", "again-1", nil)
+	if n, err := dr.others(ctx, obj, s.Stable.UID); err != nil || n != 1 {
+		t.Fatalf("%d other backends with the old revision made again, %v", n, err)
+	}
+
 	// A release whose object was taken back from the release identity is not driven on: its weight is anybody's to write now.
 	create("e", "e-1", nil)
 	time.Sleep(1100 * time.Millisecond)
