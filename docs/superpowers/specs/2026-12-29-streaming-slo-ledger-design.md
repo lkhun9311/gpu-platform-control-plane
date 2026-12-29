@@ -2,7 +2,8 @@
 
 Issue #1018, second part: the offline calculator, the alert replay and the budget state.
 Date: 2026-12-29.
-Status: design; the thresholds below are fixed here, before any run uses them.
+Status: built and tested offline; the thresholds below were fixed here, before any run used them.
+Use: `go run ./cmd/sloledger score -gateway FILE -client FILE -client-meta FILE -budget FILE` and `go run ./cmd/sloledger replay -namespace NS POD=FILE`; `hack/check-slo-replay.sh` compares the replay with promtool.
 
 ## Question
 
@@ -119,7 +120,9 @@ One was a wording error about what the gateway already computed.
 
 ## Limits
 
-- No committed evidence holds gateway request records, so the join has run only on rows written for the tests.
+- No committed evidence holds gateway request records, so the join and the replay have run only on rows written for the tests.
+  The one fitting set of recorded rows is a client's alone: the six Redis-kill runs of `hack/gateway-ha/runs/gwha-run-3d`, 54,000 rows.
+  Over them completion is MISSED in every run, 10,817 of the 54,000 requests being 5xx, and first content and the gap are NO RESULT.
 - The existing client learns the request ID from the response, so a request that got no answer cannot be paired; a client that sends its own ID would close that.
 - First content and the gap are measured only by the gateway, so client rows alone never give MET for them or for the good request; enough witnessed losses can still give MISSED.
 - A client row without an ID and its gateway record are counted as two unknowns, so a killed gateway widens the answer by more than it lost.
@@ -128,5 +131,9 @@ One was a wording error about what the gateway already computed.
   A stream that had its first content and then died with its gateway was in the live histogram and has no done line.
   A gateway that restarts appends to the same file with nothing marking the restart, so the replay shows no counter reset there; one file per process does.
   A live scrape can miss the first increments of a new series, and the replay samples every step.
+  A live Prometheus evaluates its rule groups apart, so an alert can read a ratio one interval old; the replay and the promtool test read the ratio of the same step.
+- The comparison ran against promtool 2.55.1; Prometheus 3 leaves the first sample of a range out, which the replay does on request and which no promtool here has checked.
+- A budget state is never `ok` while an objective counted nothing, so client rows alone, or streams without content, freeze.
+- A 5xx the gateway sends before it has read the body is in no stream outcome; a client row still counts it as a lost request.
 - One bar for every model; `spec.slo` is still not built.
 - No cluster has run any of this.

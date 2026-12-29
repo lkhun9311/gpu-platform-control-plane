@@ -445,10 +445,10 @@ func TestTheOutcomeSetsAreTheRuleFiles(t *testing.T) {
 		t.Fatalf("found %d outcome sets in the first rule, want the lost set and the counted set", len(sets))
 	}
 	lost, counted := map[string]bool{}, map[string]bool{}
-	for _, o := range strings.Split(sets[0][1], "|") {
+	for o := range strings.SplitSeq(sets[0][1], "|") {
 		lost[o] = true
 	}
-	for _, o := range strings.Split(sets[1][1], "|") {
+	for o := range strings.SplitSeq(sets[1][1], "|") {
 		counted[o] = true
 	}
 	if len(gatewayOutcomeClass) != 10 {
