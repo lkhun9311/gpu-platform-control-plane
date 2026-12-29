@@ -123,7 +123,7 @@ func TestWeightedShareStaysWithinOneRequestPerEpoch(t *testing.T) {
 		targets := refsAt(weight, "r1.1")
 		picked := 0
 		for n := 1; n <= 1000; n++ {
-			ordered, dec, ok := r.routeByWeight(targets, "model-m")
+			ordered, dec, ok := r.routeByWeight(targets, "model-m", nil)
 			if !ok || len(ordered) != 2 || dec.reason != routeWeighted || dec.backend != ordered[0] {
 				t.Fatalf("weight %d: routeByWeight = %v, %+v, %v", weight, ordered, dec, ok)
 			}
@@ -149,14 +149,14 @@ func TestANewEpochStartsItsShareAgain(t *testing.T) {
 	r := newRouter(DefaultRoutingConfig())
 	// Nine requests at 10 percent leave the candidate one short of its first pick.
 	for range 9 {
-		if ordered, dec, _ := r.routeByWeight(refsAt(10, "r1.1"), "model-m"); ordered[0].Name != "m" {
+		if ordered, dec, _ := r.routeByWeight(refsAt(10, "r1.1"), "model-m", nil); ordered[0].Name != "m" {
 			t.Fatal("the candidate was picked before its share came up")
 		} else {
 			dec.done()
 		}
 	}
 	// The next epoch does not inherit that, or its first pick would belong to the old weight.
-	ordered, _, _ := r.routeByWeight(refsAt(10, "r1.2"), "model-m")
+	ordered, _, _ := r.routeByWeight(refsAt(10, "r1.2"), "model-m", nil)
 	if ordered[0].Name != "m" {
 		t.Fatal("the first request of a new epoch was picked on the old epoch's credit")
 	}
@@ -173,7 +173,7 @@ func TestABackendAtWeightZeroGetsNoRequestWhileAnotherServes(t *testing.T) {
 	for name, annotation := range cases {
 		candidate.Annotations = map[string]string{releasesteps.WeightAnnotation: annotation}
 		for range 50 {
-			ordered, dec, ok := r.routeByWeight([]*BackendRef{backendRefOf(stable), backendRefOf(candidate)}, "model-m")
+			ordered, dec, ok := r.routeByWeight([]*BackendRef{backendRefOf(stable), backendRefOf(candidate)}, "model-m", nil)
 			// Not as a fallback either: the list is what the proxy may try.
 			if !ok || len(ordered) != 1 || ordered[0].Name != "m" {
 				t.Fatalf("%s: routeByWeight = %v, %v; want the old revision alone", name, ordered, ok)
@@ -183,24 +183,24 @@ func TestABackendAtWeightZeroGetsNoRequestWhileAnotherServes(t *testing.T) {
 	}
 	// With nothing else to serve, the weights say nothing and the old ordering stands.
 	candidate.Annotations = map[string]string{releasesteps.WeightAnnotation: shareOf(candidate, 0, "r1.4")}
-	if _, _, ok := r.routeByWeight([]*BackendRef{backendRefOf(candidate)}, "model-m"); ok {
+	if _, _, ok := r.routeByWeight([]*BackendRef{backendRefOf(candidate)}, "model-m", nil); ok {
 		t.Error("a lone backend at weight zero was routed by weight")
 	}
-	if _, _, ok := r.routeByWeight([]*BackendRef{backendRefOf(stable)}, "model-m"); ok {
+	if _, _, ok := r.routeByWeight([]*BackendRef{backendRefOf(stable)}, "model-m", nil); ok {
 		t.Error("a model with no weight was routed by weight")
 	}
 	// HoldCap enters a backend as the head only, which a weighted pick would break.
 	held := backendRefOf(stable)
 	held.Admission = AdmissionHoldCap
 	candidate.Annotations = map[string]string{releasesteps.WeightAnnotation: shareOf(candidate, 50, "r1.1")}
-	if _, _, ok := r.routeByWeight([]*BackendRef{held, backendRefOf(candidate)}, "model-m"); ok {
+	if _, _, ok := r.routeByWeight([]*BackendRef{held, backendRefOf(candidate)}, "model-m", nil); ok {
 		t.Error("weights were applied to a model with a HoldCap backend")
 	}
 }
 
 func TestAtFullWeightTheOldRevisionStaysAsTheFallback(t *testing.T) {
 	r := newRouter(DefaultRoutingConfig())
-	ordered, _, ok := r.routeByWeight(refsAt(100, "r1.3"), "model-m")
+	ordered, _, ok := r.routeByWeight(refsAt(100, "r1.3"), "model-m", nil)
 	if !ok || len(ordered) != 2 || ordered[0].Name != "m-canary" || ordered[1].Name != "m" {
 		t.Fatalf("routeByWeight at 100 = %v, %v", ordered, ok)
 	}
@@ -209,7 +209,7 @@ func TestAtFullWeightTheOldRevisionStaysAsTheFallback(t *testing.T) {
 // pickCandidate routes at full weight in epoch and returns the candidate's tally.
 func pickCandidate(t *testing.T, r *router, epoch string) ([]*BackendRef, routingDecision) {
 	t.Helper()
-	ordered, dec, ok := r.routeByWeight(refsAt(100, epoch), "model-m")
+	ordered, dec, ok := r.routeByWeight(refsAt(100, epoch), "model-m", nil)
 	if !ok || ordered[0].Name != "m-canary" || dec.step == nil {
 		t.Fatalf("routeByWeight = %v, %v", ordered, ok)
 	}
@@ -225,42 +225,50 @@ func TestEveryPickIsJudgedOnceAndInTheEpochThatRoutedIt(t *testing.T) {
 		run  func(targets []*BackendRef, s *stepTally)
 		want stepCounts
 	}{
-		"answered":                             {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusOK, true, "", false) }, stepCounts{started: 1, ok: 1}},
-		"answered with the client's own error": {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusBadRequest, true, "", false) }, stepCounts{started: 1, ok: 1}},
-		"answered 503 itself, which no failure callback reports": {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusServiceUnavailable, true, "", false) }, stepCounts{started: 1, failed: 1}},
+		"answered":                             {func(_ []*BackendRef, s *stepTally) { s.finish(here, nil, http.StatusOK, true, "", false) }, stepCounts{started: 1, ok: 1}},
+		"answered with the client's own error": {func(_ []*BackendRef, s *stepTally) { s.finish(here, nil, http.StatusBadRequest, true, "", false) }, stepCounts{started: 1, ok: 1}},
+		"answered 503 itself, which no failure callback reports": {func(_ []*BackendRef, s *stepTally) {
+			s.finish(here, nil, http.StatusServiceUnavailable, true, "", false)
+		}, stepCounts{started: 1, failed: 1}},
 		"failed, and the final code is seen again at the end": {func(_ []*BackendRef, s *stepTally) {
 			s.failed(here, nil)
-			s.finish(here, http.StatusBadGateway, true, "", false)
+			s.finish(here, nil, http.StatusBadGateway, true, "", false)
 		}, stepCounts{started: 1, failed: 1}},
 		"failed and rescued by the old revision": {func(_ []*BackendRef, s *stepTally) {
 			s.failed(here, nil)
-			s.finish(here, http.StatusOK, true, "", false)
+			s.finish(here, nil, http.StatusOK, true, "", false)
 		}, stepCounts{started: 1, failed: 1}},
 		"failed, and the fallback failed as well": {func(_ []*BackendRef, s *stepTally) {
 			s.failed(here, nil)
 			s.failed(here, nil)
-			s.finish(here, http.StatusBadGateway, true, "", false)
+			s.finish(here, nil, http.StatusBadGateway, true, "", false)
 		}, stepCounts{started: 1, failed: 1}},
-		"cut by the engine after it began":    {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusOK, true, cutShortUpstream, false) }, stepCounts{started: 1, failed: 1}},
-		"left idle by the engine":             {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusOK, true, cutShortIdle, false) }, stepCounts{started: 1, failed: 1}},
-		"left by the client":                  {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusOK, true, cutShortClient, false) }, stepCounts{started: 1, unjudged: 1}},
-		"cut by the gateway's own lease":      {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusOK, true, cutShortLease, false) }, stepCounts{started: 1, unjudged: 1}},
-		"refused by the gateway, not opened":  {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusServiceUnavailable, true, "", true) }, stepCounts{started: 1, unjudged: 1}},
-		"never answered and never failed":     {func(_ []*BackendRef, s *stepTally) { s.finish(here, http.StatusOK, false, "", false) }, stepCounts{started: 1, unjudged: 1}},
+		"cut by the engine after it began": {func(_ []*BackendRef, s *stepTally) { s.finish(here, nil, http.StatusOK, true, cutShortUpstream, false) }, stepCounts{started: 1, failed: 1}},
+		"left idle by the engine":          {func(_ []*BackendRef, s *stepTally) { s.finish(here, nil, http.StatusOK, true, cutShortIdle, false) }, stepCounts{started: 1, failed: 1}},
+		"left by the client":               {func(_ []*BackendRef, s *stepTally) { s.finish(here, nil, http.StatusOK, true, cutShortClient, false) }, stepCounts{started: 1, unjudged: 1}},
+		"cut by the gateway's own lease":   {func(_ []*BackendRef, s *stepTally) { s.finish(here, nil, http.StatusOK, true, cutShortLease, false) }, stepCounts{started: 1, unjudged: 1}},
+		"refused by the gateway, not opened": {func(_ []*BackendRef, s *stepTally) {
+			s.finish(here, nil, http.StatusServiceUnavailable, true, "", true)
+		}, stepCounts{started: 1, unjudged: 1}},
+		"never answered and never failed":     {func(_ []*BackendRef, s *stepTally) { s.finish(here, nil, http.StatusOK, false, "", false) }, stepCounts{started: 1, unjudged: 1}},
 		"refused in admission, so never sent": {func([]*BackendRef, *stepTally) {}, stepCounts{started: 1, unjudged: 1}},
 		"failed because the client left before the headers": {func(_ []*BackendRef, s *stepTally) {
 			s.failed(gone, nil)
-			s.finish(gone, http.StatusBadGateway, false, "", false)
+			s.finish(gone, nil, http.StatusBadGateway, false, "", false)
 		}, stepCounts{started: 1, unjudged: 1}},
 		"failed because the gateway's lease was lost": {func(_ []*BackendRef, s *stepTally) {
 			s.failed(here, lost)
-			s.finish(here, http.StatusOK, true, cutShortLease, false)
+			s.finish(here, nil, http.StatusOK, true, cutShortLease, false)
+		}, stepCounts{started: 1, unjudged: 1}},
+		"cancelled by the lost lease before the headers, and answered 502 by the gateway": {func(_ []*BackendRef, s *stepTally) {
+			s.failed(here, lost)
+			s.finish(here, lost, http.StatusBadGateway, true, "", false)
 		}, stepCounts{started: 1, unjudged: 1}},
 		"failed with the lease still held": {func(_ []*BackendRef, s *stepTally) {
 			s.failed(here, &atomic.Bool{})
 		}, stepCounts{started: 1, failed: 1}},
 		"cut by the engine, and the client left on seeing it": {func(_ []*BackendRef, s *stepTally) {
-			s.finish(gone, http.StatusOK, true, cutShortUpstream, false)
+			s.finish(gone, nil, http.StatusOK, true, cutShortUpstream, false)
 		}, stepCounts{started: 1, failed: 1}},
 	}
 	for name, c := range ended {
@@ -282,7 +290,7 @@ func TestEveryPickIsJudgedOnceAndInTheEpochThatRoutedIt(t *testing.T) {
 	}
 	var none *stepTally
 	none.failed(here, nil)
-	none.finish(here, http.StatusOK, true, "", false)
+	none.finish(here, nil, http.StatusOK, true, "", false)
 	none.close()
 }
 
@@ -291,16 +299,16 @@ func TestALateReplyAndAStaleViewNeverReachAnEpochThatWasLeft(t *testing.T) {
 	targets, slow := pickCandidate(t, r, "r1.1")
 	// The step ends while the reply is still streaming.
 	_, next := pickCandidate(t, r, "r1.2")
-	next.step.finish(here, http.StatusOK, true, "", false)
+	next.step.finish(here, nil, http.StatusOK, true, "", false)
 	next.done()
 	// A request that looked at the cache before the new epoch arrived is routed now: it is a pick of the new epoch.
 	_, stale := pickCandidate(t, r, "r1.1")
-	stale.step.finish(here, http.StatusOK, true, "", false)
+	stale.step.finish(here, nil, http.StatusOK, true, "", false)
 	stale.done()
 	if got := r.counts(targets[0], "model-m", "r1.1"); got != (stepCounts{started: 1}) {
 		t.Fatalf("the closed epoch has %+v, want only its one open pick", got)
 	}
-	slow.step.finish(here, http.StatusBadGateway, true, "", false)
+	slow.step.finish(here, nil, http.StatusBadGateway, true, "", false)
 	slow.done()
 	if got := r.counts(targets[0], "model-m", "r1.1"); got != (stepCounts{started: 1, failed: 1}) {
 		t.Errorf("the late reply left the closed epoch at %+v, want its failure there", got)
@@ -345,7 +353,7 @@ func TestAScrapeLeavesTheEpochBeforeItReportsItsCounts(t *testing.T) {
 	s := &Server{Client: cl}
 	c := &releaseStepCollector{reader: cl, router: s.routerFor()}
 	targets, dec := pickCandidate(t, s.routerFor(), "r1.1")
-	dec.step.finish(here, http.StatusOK, true, "", false)
+	dec.step.finish(here, nil, http.StatusOK, true, "", false)
 	dec.done()
 	has := func(lines []string, want string) bool {
 		for _, l := range lines {
@@ -466,10 +474,7 @@ func TestTheRequestPathReportsEachPickOnce(t *testing.T) {
 	stable, candidate := weightedPair("")
 	stable.Namespace, candidate.Namespace = testTenantNS, testTenantNS
 	stable.Spec.Model.Name, candidate.Spec.Model.Name = testModel, testModel
-	weight := func(w int, epoch string) {
-		candidate.Annotations = map[string]string{releasesteps.WeightAnnotation: shareOf(candidate, w, epoch)}
-	}
-	weight(100, "r1.1")
+	candidate.Annotations = map[string]string{releasesteps.WeightAnnotation: shareOf(candidate, 100, "r1.1")}
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: testSecret, Namespace: testGatewayNS}, Data: map[string][]byte{testKey: []byte(testTenant)}}
 	policy := &platformv1.GPUQuotaPolicy{ObjectMeta: metav1.ObjectMeta{Name: "vision-policy"},
 		Spec: platformv1.GPUQuotaPolicySpec{Tenant: testTenant, TargetNamespace: testTenantNS}}
@@ -522,9 +527,30 @@ func TestTheRequestPathReportsEachPickOnce(t *testing.T) {
 	if got := counts(stable, "r1.1"); got != (stepCounts{}) {
 		t.Fatalf("the rescue was credited to the old revision as a pick: %+v", got)
 	}
-	// Rolled back: the old revision is picked and the candidate is not tried.
+	// The cache moves on to the next epoch while a request still holds the candidates it read before.
+	// It is routed by what the cache says under the lock, so the old epoch is not opened again.
+	weight := func(w int, epoch string) {
+		t.Helper()
+		var now platformv1.InferenceDeployment
+		if err := s.Client.Get(t.Context(), types.NamespacedName{Namespace: candidate.Namespace, Name: candidate.Name}, &now); err != nil {
+			t.Fatal(err)
+		}
+		now.Annotations[releasesteps.WeightAnnotation] = shareOf(candidate, w, epoch)
+		if err := s.Client.Update(t.Context(), &now); err != nil {
+			t.Fatal(err)
+		}
+	}
 	weight(0, "r1.2")
-	if code := send(); code != http.StatusOK || counts(stable, "r1.2") != (stepCounts{started: 1, ok: 1}) || counts(candidate, "r1.2") != (stepCounts{}) {
+	before := counts(candidate, "r1.1")
+	if code := send(); code != http.StatusOK || counts(candidate, "r1.1") != before || counts(stable, "r1.2") != (stepCounts{started: 1, ok: 1}) {
+		t.Fatalf("a request with a view from before the rollback: client got %d, candidate %+v, old revision in the new epoch %+v", code, counts(candidate, "r1.1"), counts(stable, "r1.2"))
+	}
+	if got := counts(stable, "r1.1"); got != (stepCounts{}) {
+		t.Fatalf("the epoch that was left was opened again: %+v", got)
+	}
+	// Rolled back: the old revision is picked and the candidate is not tried.
+	candidate.Annotations[releasesteps.WeightAnnotation] = shareOf(candidate, 0, "r1.2")
+	if code := send(); code != http.StatusOK || counts(stable, "r1.2") != (stepCounts{started: 2, ok: 2}) || counts(candidate, "r1.2") != (stepCounts{}) {
 		t.Fatalf("after the rollback: client got %d, old revision %+v, candidate %+v", code, counts(stable, "r1.2"), counts(candidate, "r1.2"))
 	}
 }
@@ -534,13 +560,13 @@ func TestTheRequestPathReportsEachPickOnce(t *testing.T) {
 func TestAStaleViewIsPickedAtTheCurrentWeight(t *testing.T) {
 	r := newRouter(DefaultRoutingConfig())
 	stale := refsAt(10, "r1.1")
-	if _, dec, _ := r.routeByWeight(stale, "model-m"); dec.step == nil {
+	if _, dec, _ := r.routeByWeight(stale, "model-m", nil); dec.step == nil {
 		t.Fatal("not routed by weight")
 	}
-	if _, dec, _ := r.routeByWeight(refsAt(100, "r1.2"), "model-m"); dec.backend.Name != "m-canary" {
+	if _, dec, _ := r.routeByWeight(refsAt(100, "r1.2"), "model-m", nil); dec.backend.Name != "m-canary" {
 		t.Fatal("the candidate was not picked at full weight")
 	}
-	ordered, _, _ := r.routeByWeight(stale, "model-m")
+	ordered, _, _ := r.routeByWeight(stale, "model-m", nil)
 	if ordered[0].Name != "m-canary" {
 		t.Fatalf("a stale view was picked at the weight it saw: %s", ordered[0].Name)
 	}
@@ -553,14 +579,14 @@ func TestAStaleViewIsPickedAtTheCurrentWeight(t *testing.T) {
 func TestAnEpochWhoseCountsWereDroppedStaysLeft(t *testing.T) {
 	r := newRouter(DefaultRoutingConfig())
 	first := refsAt(100, "r1.first")
-	if _, dec, _ := r.routeByWeight(first, "model-m"); dec.step == nil {
+	if _, dec, _ := r.routeByWeight(first, "model-m", nil); dec.step == nil {
 		t.Fatal("not routed by weight")
 	}
 	for i := range keptEpochs + 5 {
-		r.routeByWeight(refsAt(100, "r1."+strconv.Itoa(i)), "model-m")
+		r.routeByWeight(refsAt(100, "r1."+strconv.Itoa(i)), "model-m", nil)
 	}
 	last := "r1." + strconv.Itoa(keptEpochs+4)
-	r.routeByWeight(first, "model-m")
+	r.routeByWeight(first, "model-m", nil)
 	if got := r.counts(first[1], "model-m", "r1.first"); got != (stepCounts{}) {
 		t.Errorf("the dropped epoch was opened again: %+v", got)
 	}
@@ -592,5 +618,50 @@ func TestAScrapeListsUnderTheRoutersLock(t *testing.T) {
 	collected(t, &releaseStepCollector{reader: reader, router: r})
 	if reader.unlocked {
 		t.Error("the scrape listed the deployments without holding the router's lock")
+	}
+}
+
+// A gateway learns of the new epoch first, from a scrape or another request, and then routes a request that read the old one.
+// With a look at the cache under the lock the old epoch is not taken for a new one, although this process never saw it.
+func TestAnEpochTheProcessNeverSawIsNotTakenForANewOne(t *testing.T) {
+	r := newRouter(DefaultRoutingConfig())
+	if _, dec, _ := r.routeByWeight(refsAt(100, "r1.2"), "model-m", nil); dec.step == nil {
+		t.Fatal("not routed by weight")
+	}
+	old := refsAt(10, "r1.1")
+	cache := func() (stepView, bool) { return stepView{epoch: "r1.2", weights: weightsOf(refsAt(100, "r1.2"))}, true }
+	ordered, _, _ := r.routeByWeight(old, "model-m", cache)
+	if ordered[0].Name != "m-canary" {
+		t.Errorf("picked %s by the weight of the old view", ordered[0].Name)
+	}
+	if got := r.counts(old[1], "model-m", "r1.1"); got != (stepCounts{}) {
+		t.Errorf("the older epoch was opened: %+v", got)
+	}
+	if got := r.counts(old[1], "model-m", "r1.2"); got.started != 2 {
+		t.Errorf("the current epoch has %+v, want both picks", got)
+	}
+	// The weighted backend is gone by now: the view is of the past and moves nothing on.
+	gone := func() (stepView, bool) { return stepView{}, false }
+	r.routeByWeight(old, "model-m", gone)
+	for _, b := range old {
+		if got := r.counts(b, "model-m", "r1.1"); got != (stepCounts{}) {
+			t.Errorf("a view whose backend is gone opened its epoch for %s: %+v", b.Name, got)
+		}
+	}
+}
+
+// A deployment deleted and made again under its name is another object, and its weight is not the one this request was given.
+func TestTheWeightOfALaterObjectOfTheSameNameIsNotTaken(t *testing.T) {
+	stable, candidate := weightedPair("")
+	candidate.Annotations = map[string]string{releasesteps.WeightAnnotation: shareOf(candidate, 100, "r2.1")}
+	s := &Server{Client: weightedClient(t, stable, candidate)}
+	read := backendRefOf(candidate)
+	if view, ok := s.weightsNow(t.Context(), []*BackendRef{backendRefOf(stable), read}); !ok || view.epoch != "r2.1" || view.weights[routeKey(read)] != 100 {
+		t.Fatalf("the same object: %+v, %v", view, ok)
+	}
+	earlier := *read
+	earlier.UID = "uid-of-the-object-before"
+	if view, ok := s.weightsNow(t.Context(), []*BackendRef{backendRefOf(stable), &earlier}); ok {
+		t.Errorf("took the weight of a later object: %+v", view)
 	}
 }

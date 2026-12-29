@@ -205,12 +205,23 @@ func (r *router) countsOf(k stepKey) *stepCounts {
 	return c
 }
 
+// stepView is the epoch and the weights of a model at one look.
+type stepView struct {
+	epoch   string
+	weights map[string]int
+}
+
 // routeByWeight picks by the declared weights, and reports false when the candidates declare none it can apply.
 //
 // A backend that declares a weight is picked for that percent of the requests, and those that declare none take the rest in their order.
 // A backend at zero is left out of what comes back, so it is not tried as a fallback either.
 // The pick is counted as started here, under the lock that chose it and before admission, so a request that waits is already in its epoch.
-func (r *router) routeByWeight(targets []*BackendRef, model string) ([]*BackendRef, routingDecision, bool) {
+//
+// fresh looks at the cache again, under the lock.
+// The candidates were read before the lock, so two requests can arrive here in the other order than they read, and the older view would then pass for a new epoch.
+// Looks taken under the lock follow the cache, which only moves forward, so the epochs are met in the order they were written.
+// Nil takes the candidates' own view, which is what a caller with nothing newer has.
+func (r *router) routeByWeight(targets []*BackendRef, model string, fresh func() (stepView, bool)) ([]*BackendRef, routingDecision, bool) {
 	declared := slices.IndexFunc(targets, func(t *BackendRef) bool { return t.Traffic.Declared() })
 	if declared < 0 {
 		return nil, routingDecision{}, false
@@ -232,7 +243,16 @@ func (r *router) routeByWeight(targets []*BackendRef, model string) ([]*BackendR
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key := targets[declared].Namespace + "/" + model
-	set := r.creditEpoch(key, targets[declared].Traffic.Epoch(), weightsOf(targets))
+	view := stepView{epoch: targets[declared].Traffic.Epoch(), weights: weightsOf(targets)}
+	if fresh != nil {
+		if now, ok := fresh(); ok {
+			view = now
+		} else if set := r.sets[key]; set != nil {
+			// The weighted backend is gone or declares nothing now, so this view is of the past and moves nothing on.
+			view = stepView{epoch: set.current, weights: set.weights}
+		}
+	}
+	set := r.creditEpoch(key, view.epoch, view.weights)
 	epoch := set.current
 	// Each weighted backend earns its percent of every request and is picked when a whole request has come together.
 	// After n requests it has been picked for the whole part of n times its weight over 100, which is where the bound of one request comes from.
@@ -293,13 +313,18 @@ func (t *stepTally) judge(how func(*stepCounts)) {
 	}
 }
 
+// endedHere reports whether the client or the gateway's own lease ended the request, whatever the attempt then reported.
+func endedHere(client context.Context, leaseLost *atomic.Bool) bool {
+	return client.Err() != nil || (leaseLost != nil && leaseLost.Load())
+}
+
 // failed is a failed attempt.
 //
 // The picked backend is always attempted first, so the first failure is its own, also when a fallback then rescues the request.
 // A later one is the fallback's, and finds the pick judged already.
 // An attempt the client or the gateway's own lease ended is reported as a failure too, and is no finding about the backend.
 func (t *stepTally) failed(client context.Context, leaseLost *atomic.Bool) {
-	if client.Err() != nil || (leaseLost != nil && leaseLost.Load()) {
+	if endedHere(client, leaseLost) {
 		return
 	}
 	t.judge(func(c *stepCounts) { c.failed++ })
@@ -311,10 +336,11 @@ func (t *stepTally) failed(client context.Context, leaseLost *atomic.Bool) {
 // A reply the client left or the gateway's own lease cut is none either.
 // A 5xx counts although no failure was reported for it, because an engine's own 503 is passed on as an answer.
 // After a failure was counted this changes nothing, so a fallback's answer is never taken for the pick's.
-func (t *stepTally) finish(client context.Context, code int, answered bool, cut string, refused bool) {
+func (t *stepTally) finish(client context.Context, leaseLost *atomic.Bool, code int, answered bool, cut string, refused bool) {
 	switch {
-	// With no cause named, a client that is gone is the cause: its leaving is what ended the attempt.
-	case refused, cut == cutShortClient, cut == cutShortLease, cut == "" && client.Err() != nil:
+	// With no cause named, a client that is gone or a lease that was lost is the cause.
+	// The gateway answers 502 itself for an attempt it cancelled before the headers, and that is not the engine's answer.
+	case refused, cut == cutShortClient, cut == cutShortLease, cut == "" && endedHere(client, leaseLost):
 		t.judge(func(c *stepCounts) { c.unjudged++ })
 	case cut != "":
 		t.judge(func(c *stepCounts) { c.failed++ })
@@ -429,6 +455,25 @@ func (c *releaseStepCollector) Collect(ch chan<- prometheus.Metric) {
 				k.namespace, k.name, string(k.uid), k.epoch, outcome)
 		}
 	}
+}
+
+// weightsNow looks again at the backends that declared a weight when the request read them.
+// It reports false when none of them is there and declaring one any more.
+func (s *Server) weightsNow(ctx context.Context, targets []*BackendRef) (stepView, bool) {
+	var now []*BackendRef
+	for _, t := range targets {
+		if !t.Traffic.Declared() {
+			continue
+		}
+		// A later object of the same name is another deployment, whose weight was not given to this one.
+		if ref, err := s.backendNow(ctx, t); err == nil && ref.UID == t.UID && ref.Traffic.Declared() {
+			now = append(now, ref)
+		}
+	}
+	if len(now) == 0 {
+		return stepView{}, false
+	}
+	return stepView{epoch: now[0].Traffic.Epoch(), weights: weightsOf(now)}, true
 }
 
 // RegisterReleaseStepMetric adds the release step counts to the registry /metrics serves.
