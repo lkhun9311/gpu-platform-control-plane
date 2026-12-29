@@ -326,9 +326,18 @@ func heldFaults(latched, fp string, a gpufault.Assessment) string {
 		return fp
 	}
 	parts := append(carried, strings.Split(fp, ",")...)
+	// The same faults in another order are the same state, and writing them again would latch a fault that is not new.
+	if sameParts(parts, strings.Split(latched, ",")) {
+		return latched
+	}
 	card := func(part string) string { uuid, _, _ := strings.Cut(part, "/"); return uuid }
 	slices.SortStableFunc(parts, func(x, y string) int { return strings.Compare(card(x), card(y)) })
 	return strings.Join(parts, ",")
+}
+
+// sameParts reports whether two fingerprints hold the same parts, in any order.
+func sameParts(a, b []string) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }
 
 // acknowledges reports whether an operator's acknowledgement takes the held fault state.
@@ -338,10 +347,17 @@ func heldFaults(latched, fp string, a gpufault.Assessment) string {
 // another one.
 // So the acknowledged parts of the cards that were read must be the reading's fingerprint, and every part held for
 // a card that was not read must be acknowledged by name.
+// A held part whose card is in the scrape without that part's field is not judged at all, acknowledged or not: the next
+// whole reading decides, as it does when the reading carries no fault.
 // When every acknowledged card is in the scrape this is the plain comparison of the two strings that it always was.
 func acknowledges(acknowledged, held, fp string, a gpufault.Assessment) bool {
 	if acknowledged == "" {
 		return false
+	}
+	for part := range strings.SplitSeq(held, ",") {
+		if cardField, _, _ := strings.Cut(part, "="); slices.Contains(a.Missing, cardField) {
+			return false
+		}
 	}
 	if acknowledged == held {
 		return true
