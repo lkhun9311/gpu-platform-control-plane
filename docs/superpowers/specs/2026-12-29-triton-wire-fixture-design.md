@@ -80,7 +80,11 @@ Mutations for the guards: change one byte of a fixture file (checksum guard), dr
 
 ## Result
 
-Fifteen specs replay thirteen recorded exchanges, and the gateway needed no change.
+Thirteen exchanges are recorded and seventeen specs read them, and the gateway needed no change.
+Ten exchanges are replayed through the gateway, each to the request that drew it: the upstream request must be the captured one but for the model's name.
+The capture without usage is what the replay answers a gateway that did not ask for usage, so no passing spec selects it.
+The refusal of `priority` and the model list are read directly, and the unknown model's 400 is replayed to an ordinary request, because the gateway refuses a model it does not route by itself.
+A review of the diff added the request comparison, an upper bound on the first content, a check of every checksum and a check of each body's framing by Go's own reader.
 What differs from vLLM, and what the gateway does with it:
 
 | Triton's frontend | The gateway |

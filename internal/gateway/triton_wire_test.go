@@ -92,11 +92,17 @@ type wireReplay struct {
 	ln net.Listener
 	// pick chooses the exchange from the body the gateway sent.
 	pick func(body []byte) wireExchange
-	// beforeContent is waited before the first segment that carries generated text.
-	beforeContent time.Duration
+	// beforeContent is waited before the first segment that carries generated text, and beforeUsage before the usage chunk.
+	beforeContent, beforeUsage time.Duration
 
-	mu     sync.Mutex
-	bodies [][]byte
+	mu       sync.Mutex
+	requests []wireRequest
+}
+
+// wireRequest is one request the gateway sent upstream.
+type wireRequest struct {
+	line string
+	body []byte
 }
 
 func newWireReplay(pick func([]byte) wireExchange) *wireReplay {
@@ -118,11 +124,11 @@ func newWireReplay(pick func([]byte) wireExchange) *wireReplay {
 
 func (r *wireReplay) url() string { return "http://" + r.ln.Addr().String() }
 
-// sent returns the bodies the gateway sent upstream, in order.
-func (r *wireReplay) sent() [][]byte {
+// sent returns the requests the gateway sent upstream, in order.
+func (r *wireReplay) sent() []wireRequest {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([][]byte(nil), r.bodies...)
+	return append([]wireRequest(nil), r.requests...)
 }
 
 func (r *wireReplay) serve(c net.Conn) {
@@ -135,7 +141,7 @@ func (r *wireReplay) serve(c net.Conn) {
 		}
 		body, _ := io.ReadAll(req.Body)
 		r.mu.Lock()
-		r.bodies = append(r.bodies, body)
+		r.requests = append(r.requests, wireRequest{line: req.Method + " " + req.URL.RequestURI() + " " + req.Proto, body: body})
 		r.mu.Unlock()
 		e := r.pick(body)
 		waited := false
@@ -143,6 +149,9 @@ func (r *wireReplay) serve(c net.Conn) {
 			if !waited && wireHasContent(s.Bytes) {
 				time.Sleep(r.beforeContent)
 				waited = true
+			}
+			if strings.Contains(s.Bytes, `"choices":[]`) {
+				time.Sleep(r.beforeUsage)
 			}
 			if _, err := io.WriteString(c, s.Bytes); err != nil {
 				return
@@ -198,9 +207,10 @@ var _ = Describe("the recorded exchanges of Triton's OpenAI frontend", func() {
 		DeferCleanup(func() { gw.Close(); rec.Close(); _ = store.Close() })
 		return gw.URL
 	}
+	const short = "Say something short."
 	// ask sends a chat completion through the gateway and returns the response, the body read and the read's error.
-	ask := func(gw, extra string) (*http.Response, string, error) {
-		body := `{"model":"` + testModel + `","messages":[{"role":"user","content":"Say something short."}]` + extra + `}`
+	ask := func(gw, content, extra string) (*http.Response, string, error) {
+		body := `{"model":"` + testModel + `","messages":[{"role":"user","content":"` + content + `"}]` + extra + `}`
 		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, gw+"/v1/chat/completions", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+testKey)
 		resp, err := http.DefaultClient.Do(req)
@@ -275,22 +285,88 @@ var _ = Describe("the recorded exchanges of Triton's OpenAI frontend", func() {
 			return gained
 		}
 	}
-	// acceptedFields are the top-level fields of a captured request the frontend answered 200.
-	acceptedFields := func(name string) map[string]json.RawMessage {
-		var accepted map[string]json.RawMessage
-		_, body, _ := strings.Cut(wire(name).Request, "\r\n\r\n")
-		Expect(json.Unmarshal([]byte(body), &accepted)).To(Succeed())
-		Expect(wire(name).raw()).To(HavePrefix("HTTP/1.1 200 "))
-		return accepted
-	}
-	// sentFields are the top-level fields of the one request the gateway sent upstream.
-	sentFields := func(up *wireReplay) map[string]json.RawMessage {
+	// sentAsRecorded holds the one request the gateway sent upstream to the request the capture sent for that exchange.
+	// The request line is the same, and so is every field of the body but the model's name.
+	// The frontend refuses a field it does not know and a model it does not serve, so only a request it was seen to
+	// answer says that a live frontend would have given the replayed answer.
+	// The name differs because this suite's deployment serves another model than the capture's stand-in.
+	sentAsRecorded := func(up *wireReplay, name string) {
+		GinkgoHelper()
 		sent := up.sent()
 		Expect(sent).To(HaveLen(1))
-		var fields map[string]json.RawMessage
-		Expect(json.Unmarshal(sent[0], &fields)).To(Succeed())
-		return fields
+		head, recorded, _ := strings.Cut(wire(name).Request, "\r\n\r\n")
+		line, _, _ := strings.Cut(head, "\r\n")
+		Expect(sent[0].line).To(Equal(line))
+		var want map[string]json.RawMessage
+		Expect(json.Unmarshal([]byte(recorded), &want)).To(Succeed())
+		want["model"] = json.RawMessage(`"` + testModel + `"`)
+		wantJSON, err := json.Marshal(want)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sent[0].body).To(MatchJSON(wantJSON))
 	}
+
+	// Every file of the fixture is the one the capture summed, the identity and the server's log included.
+	It("holds every file its checksums name, and no exchange they do not", func() {
+		sums, err := os.ReadFile(filepath.Join(tritonWireDir, "SHA256SUMS"))
+		Expect(err).NotTo(HaveOccurred())
+		named := map[string]bool{"SHA256SUMS": true}
+		for _, l := range strings.Split(strings.TrimSpace(string(sums)), "\n") {
+			want, file, ok := strings.Cut(l, "  ")
+			Expect(ok).To(BeTrue(), l)
+			file = strings.TrimPrefix(file, "./")
+			b, err := os.ReadFile(filepath.Join(tritonWireDir, file))
+			Expect(err).NotTo(HaveOccurred())
+			sum := sha256.Sum256(b)
+			Expect(hex.EncodeToString(sum[:])).To(Equal(want), file)
+			named[file] = true
+		}
+		Expect(named).To(HaveKey("identity.txt"))
+		Expect(named).To(HaveKey("server.log"))
+		entries, err := os.ReadDir(tritonWireDir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entries).To(HaveLen(len(named)))
+		for _, e := range entries {
+			Expect(named).To(HaveKey(e.Name()))
+		}
+	})
+
+	// The capture says how each exchange ended, and Go's own reading of the framing has to agree.
+	// A body called complete ends exactly at its framing's end, and one called closed stops inside it.
+	It("holds bodies whose framing agrees with how the capture says they ended", func() {
+		entries, err := os.ReadDir(tritonWireDir)
+		Expect(err).NotTo(HaveOccurred())
+		seen := map[string]int{}
+		for _, f := range entries {
+			name, isExchange := strings.CutSuffix(f.Name(), ".json")
+			if !isExchange {
+				continue
+			}
+			e := wire(name)
+			resp, err := http.ReadResponse(bufio.NewReader(strings.NewReader(e.raw())), nil)
+			Expect(err).NotTo(HaveOccurred(), name)
+			rest, readErr := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			seen[e.End]++
+			switch e.End {
+			case "complete":
+				Expect(readErr).NotTo(HaveOccurred(), name)
+				_, whole := e.body()
+				Expect(whole).To(BeTrue(), name)
+				// Nothing follows the framing's end: the raw bytes are the headers and exactly this body.
+				if resp.ContentLength >= 0 {
+					Expect(int64(len(rest))).To(Equal(resp.ContentLength), name)
+					Expect(e.raw()).To(HaveSuffix(string(rest)), name)
+				} else {
+					Expect(e.raw()).To(HaveSuffix("\r\n0\r\n\r\n"), name)
+				}
+			case "closed":
+				Expect(readErr).To(MatchError(io.ErrUnexpectedEOF), name)
+			default:
+				Fail(name + " ended " + e.End)
+			}
+		}
+		Expect(seen).To(Equal(map[string]int{"complete": 10, "closed": 3}))
+	})
 
 	// Mutation that turns this red: drop the checksum comparison in loadWire.
 	It("refuses a fixture file that is not the one the capture summed", func() {
@@ -324,13 +400,13 @@ var _ = Describe("the recorded exchanges of Triton's OpenAI frontend", func() {
 	// engine count), or count the role-only first event as content (the first content then comes before the pause).
 	It("serves a whole stream: status, first content, the engine's usage and the end", func() {
 		up := newWireReplay(byUsage("chat-stream-usage", "chat-stream-no-usage"))
-		up.beforeContent = 150 * time.Millisecond
+		up.beforeContent, up.beforeUsage = 150*time.Millisecond, 400*time.Millisecond
 		gw := serve(up)
 		n0, sum0 := histSample(timeToFirstContent, testTenant, testModel)
 		gaps0, _ := histSample(interChunkGap, testTenant, testModel)
 		how := ended()
 
-		resp, got, readErr := ask(gw, `,"stream":true,"stream_options":{"include_usage":true}`)
+		resp, got, readErr := ask(gw, short, `,"stream":true,"stream_options":{"include_usage":true}`)
 		Expect(readErr).NotTo(HaveOccurred())
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
 		Expect(resp.Header.Get("Content-Type")).To(Equal("text/event-stream; charset=utf-8"))
@@ -348,17 +424,13 @@ var _ = Describe("the recorded exchanges of Triton's OpenAI frontend", func() {
 		n1, sum1 := histSample(timeToFirstContent, testTenant, testModel)
 		Expect(n1 - n0).To(BeNumerically("==", 1))
 		Expect(sum1-sum0).To(BeNumerically(">=", 0.15), "the role-only first event is not the first content")
+		Expect(sum1-sum0).To(BeNumerically("<", 0.4), "the first content is timed when it is sent, not when the stream ends")
 		// The frontend puts its last piece in the event that carries finish_reason, and that piece is content too.
 		gaps1, _ := histSample(interChunkGap, testTenant, testModel)
 		Expect(gaps1 - gaps0).To(BeNumerically("==", pieces-1))
 		Eventually(how).Should(Equal([]string{streamComplete}))
 
-		// What went upstream holds no field beyond those of the captured request the frontend accepted.
-		fields, accepted := sentFields(up), acceptedFields("chat-stream-usage")
-		for k := range fields {
-			Expect(accepted).To(HaveKey(k), "the frontend was not seen to accept the field %q", k)
-		}
-		Expect(string(fields["stream_options"])).To(MatchJSON(`{"include_usage":true}`))
+		sentAsRecorded(up, "chat-stream-usage")
 	})
 
 	// The frontend's model list names the model and says nothing of what was loaded: no root, no revision, no parent.
@@ -377,9 +449,11 @@ var _ = Describe("the recorded exchanges of Triton's OpenAI frontend", func() {
 		It("meters a stream whose caller did not ask for usage, and keeps the usage chunk from it: "+opt, func() {
 			up := newWireReplay(byUsage("chat-stream-usage", "chat-stream-no-usage"))
 			gw := serve(up)
-			resp, got, readErr := ask(gw, `,"stream":true`+opt)
+			resp, got, readErr := ask(gw, short, `,"stream":true`+opt)
 			Expect(readErr).NotTo(HaveOccurred())
 			Expect(resp.StatusCode).To(Equal(http.StatusOK))
+			// The gateway asked for usage on the caller's behalf, so the frontend's answer is the one with the chunk.
+			sentAsRecorded(up, "chat-stream-usage")
 
 			full, _ := wire("chat-stream-usage").body()
 			events := wireEvents(full)
@@ -401,10 +475,12 @@ var _ = Describe("the recorded exchanges of Triton's OpenAI frontend", func() {
 	// The frontend ends a stream that max_tokens stopped with finish_reason "stop", so the gateway can only call it
 	// complete; the engine's count is what says how short it was.
 	It("meters a stream that max_tokens ended", func() {
-		gw := serve(newWireReplay(only("chat-stream-max-tokens")))
-		resp, got, readErr := ask(gw, `,"max_tokens":2,"stream":true,"stream_options":{"include_usage":true}`)
+		up := newWireReplay(only("chat-stream-max-tokens"))
+		gw := serve(up)
+		resp, got, readErr := ask(gw, short, `,"max_tokens":2,"stream":true,"stream_options":{"include_usage":true}`)
 		Expect(readErr).NotTo(HaveOccurred())
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
+		sentAsRecorded(up, "chat-stream-max-tokens")
 		Expect(got).To(ContainSubstring(`"finish_reason":"stop"`))
 		row := ledger()
 		Expect(row.Completed).To(BeNumerically("==", 1))
@@ -415,15 +491,13 @@ var _ = Describe("the recorded exchanges of Triton's OpenAI frontend", func() {
 	It("serves and meters a completion that does not stream", func() {
 		up := newWireReplay(only("chat-json"))
 		gw := serve(up)
-		resp, got, readErr := ask(gw, ``)
+		resp, got, readErr := ask(gw, short, ``)
 		Expect(readErr).NotTo(HaveOccurred())
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
 		want, _ := wire("chat-json").body()
 		Expect(got).To(Equal(want))
 		Expect(got).To(ContainSubstring(`"content":"` + answer + `"`))
-		for k := range sentFields(up) {
-			Expect(acceptedFields("chat-json")).To(HaveKey(k), "the frontend was not seen to accept the field %q", k)
-		}
+		sentAsRecorded(up, "chat-json")
 		row := ledger()
 		Expect(row.Completed).To(BeNumerically("==", 1))
 		Expect(row.EngineFinal).To(BeNumerically("==", 1))
@@ -433,22 +507,28 @@ var _ = Describe("the recorded exchanges of Triton's OpenAI frontend", func() {
 
 	// The frontend's error bodies are FastAPI's {"detail": ...} and not OpenAI's {"error": ...}.
 	// The gateway passes the engine's status and body on as they are and records the request as failed.
-	for name, want := range map[string]struct {
-		status  int
+	// Each refusal is replayed to the request that drew it, sent through the gateway.
+	// The unknown model is the exception: the gateway refuses a model it does not route before any engine is asked,
+	// so that capture only shows what the frontend's own 400 looks like.
+	for name, c := range map[string]struct {
+		content, extra string
+		status         int
+		// outcome is how a streaming request ended for the SLO, empty for a request that did not stream.
 		outcome string
 	}{
-		"error-unknown-field": {http.StatusUnprocessableEntity, streamCallerError},
-		"error-unknown-model": {http.StatusBadRequest, streamCallerError},
-		"error-two-choices":   {http.StatusBadRequest, streamCallerError},
-		"error-engine-json":   {http.StatusInternalServerError, streamFailed},
+		"error-unknown-field": {short, `,"wire_unknown_field":1,"stream":true,"stream_options":{"include_usage":true}`, http.StatusUnprocessableEntity, streamCallerError},
+		"error-unknown-model": {short, `,"stream":true,"stream_options":{"include_usage":true}`, http.StatusBadRequest, streamCallerError},
+		"error-two-choices":   {short, `,"n":2,"stream":true,"stream_options":{"include_usage":true}`, http.StatusBadRequest, streamCallerError},
+		"error-engine-json":   {"WIRE-FAIL-FIRST", ``, http.StatusInternalServerError, ""},
 	} {
 		It("passes on the frontend's refusal as it was sent: "+name, func() {
-			gw := serve(newWireReplay(only(name)))
+			up := newWireReplay(only(name))
+			gw := serve(up)
 			how := ended()
-			resp, got, readErr := ask(gw, `,"stream":true`)
+			resp, got, readErr := ask(gw, c.content, c.extra)
 			Expect(readErr).NotTo(HaveOccurred())
-			Expect(resp.StatusCode).To(Equal(want.status))
-			Eventually(how).Should(Equal([]string{want.outcome}))
+			Expect(resp.StatusCode).To(Equal(c.status))
+			sentAsRecorded(up, name)
 			want, _ := wire(name).body()
 			Expect(got).To(Equal(want))
 			Expect(got).To(HavePrefix(`{"detail":`))
@@ -456,16 +536,21 @@ var _ = Describe("the recorded exchanges of Triton's OpenAI frontend", func() {
 			Expect(row.Failed).To(BeNumerically("==", 1))
 			Expect(row.Completed + row.CutShort).To(BeNumerically("==", 0))
 			Expect(row.InputTokens + row.OutputTokens).To(BeNumerically("==", 0))
+			if c.outcome != "" {
+				Expect(how()).To(Equal([]string{c.outcome}))
+			} else {
+				Expect(how()).To(BeEmpty())
+			}
 		})
 	}
 
 	// The frontend sends no error event when its engine fails under a stream.
 	// It has already answered 200, so it drops the connection, exactly as a killed server does.
 	// Mutation that turns this red: record a stream as completed whatever its end.
-	for name, want := range map[string]struct{ content, outcome string }{
-		"error-engine-stream-first": {"", streamCutBeforeContent},
-		"error-engine-stream-mid":   {"Triton answers in", streamCutAfterContent},
-		"cut-server-killed":         {"Triton answers in", streamCutAfterContent},
+	for name, want := range map[string]struct{ prompt, content, outcome string }{
+		"error-engine-stream-first": {"WIRE-FAIL-FIRST", "", streamCutBeforeContent},
+		"error-engine-stream-mid":   {"WIRE-FAIL-MID", "Triton answers in", streamCutAfterContent},
+		"cut-server-killed":         {"WIRE-SLOW", "Triton answers in", streamCutAfterContent},
 	} {
 		It("records a stream the frontend dropped as cut short, never as complete: "+name, func() {
 			e := wire(name)
@@ -475,10 +560,12 @@ var _ = Describe("the recorded exchanges of Triton's OpenAI frontend", func() {
 			Expect(partial).NotTo(ContainSubstring("[DONE]"))
 			Expect(partial).NotTo(ContainSubstring(`"error"`))
 
-			gw := serve(newWireReplay(only(name)))
+			up := newWireReplay(only(name))
+			gw := serve(up)
 			how := ended()
-			resp, got, readErr := ask(gw, `,"stream":true,"stream_options":{"include_usage":true}`)
+			resp, got, readErr := ask(gw, want.prompt, `,"stream":true,"stream_options":{"include_usage":true}`)
 			Expect(resp.StatusCode).To(Equal(http.StatusOK))
+			sentAsRecorded(up, name)
 			Expect(readErr).To(HaveOccurred(), "the caller's read ends in an error, not a clean end")
 			Eventually(how).Should(Equal([]string{want.outcome}))
 			Expect(got).NotTo(ContainSubstring("[DONE]"))
