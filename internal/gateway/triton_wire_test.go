@@ -320,7 +320,7 @@ var _ = Describe("the recorded exchanges of Triton's OpenAI frontend", func() {
 		sums, err := os.ReadFile(filepath.Join(tritonWireDir, "SHA256SUMS"))
 		Expect(err).NotTo(HaveOccurred())
 		named := map[string]bool{"SHA256SUMS": true}
-		for _, l := range strings.Split(strings.TrimSpace(string(sums)), "\n") {
+		for l := range strings.SplitSeq(strings.TrimSpace(string(sums)), "\n") {
 			want, file, ok := strings.Cut(l, "  ")
 			Expect(ok).To(BeTrue(), l)
 			file = strings.TrimPrefix(file, "./")
