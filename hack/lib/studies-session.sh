@@ -78,9 +78,10 @@ studies_settings() {
   STUDIES_MIN_TTL=$(((STUDIES_BASE_S + STUDIES_RUN_S + 59) / 60))
 }
 
-# studies_cost MINUTES: the dollars of a session whose cluster stands for so long, not rounded, because a cap is compared with it.
+# studies_cost MINUTES: the dollars of a session whose cluster stands for so long, rounded up in its last digit and never down, because a cap is compared with it.
 studies_cost() {
-  awk -v m="$1" -v h="$STUDIES_CLUSTER_HOUR" -v x="$STUDIES_EXTRA_HOUR" -v gb="$STUDIES_NAT_GB" 'BEGIN { printf "%.6f\n", (h + x) * m / 60 + gb * 0.059 }'
+  awk -v m="$1" -v h="$STUDIES_CLUSTER_HOUR" -v x="$STUDIES_EXTRA_HOUR" -v gb="$STUDIES_NAT_GB" 'BEGIN {
+    c = ((h + x) * m / 60 + gb * 0.059) * 1000000; up = int(c); if (c - up > 0.000001) up++; printf "%.6f\n", up / 1000000 }'
 }
 
 # studies_gates: everything that can refuse before the cluster is built; it ends the session through die.

@@ -141,7 +141,8 @@ def read_ledger(cell_dir, replica, begin, end):
     head = load(os.path.join(cell_dir, f"ledger-{replica}-file.json"))
     # The header is of the last page, so a dump that stopped early or read two files does not match it.
     need(head.get("ledgerId") and head.get("maxSeq") == max((r["seq"] for r in rows), default=0), f"the dump of {replica}'s ledger is not whole")
-    return head["ledgerId"], {r["entryId"]: r for r in rows if begin <= when(r["endedAt"]) < end}
+    # The whole file too, because a row whose time lies outside the window still names a request of this cell.
+    return head["ledgerId"], {r["entryId"]: r for r in rows if begin <= when(r["endedAt"]) < end}, rows
 
 
 def by_name(state, what, target="kind"):
@@ -275,10 +276,14 @@ def what_every_cell_saw(root, names):
         cell_dir = os.path.join(root, "cells", name)
         try:
             check_seal(cell_dir)
-            got = [load(os.path.join(cell_dir, "last", f)) for f in ("all-lines.json", "all-copy.json")]
         except NoResult:
             continue
-        for into, part, keys in ((lines, got[0], ("entry_id", "window_from")), (rows, got[1], ("entry_id", "request_id"))):
+        for into, file, keys in ((lines, "all-lines.json", ("entry_id", "window_from")), (rows, "all-copy.json", ("entry_id", "request_id"))):
+            # Each by itself, so a copy that could not be read does not hide a second bill.
+            try:
+                part = load(os.path.join(cell_dir, "last", file))
+            except NoResult:
+                continue
             into += [r for r in part if isinstance(r, dict) and all(k in r for k in keys)] if isinstance(part, list) else []
     return lines, rows
 
@@ -320,9 +325,10 @@ def score_cell(cell_dir, name, where="kind", moved=None, seen=((), ())):
          "the load did not run on both sides of the fault")
     need(any(r["end"] >= begin and r["start"] <= end for r in client.values()), "no request was in flight during the fault")
 
-    ledgers, ids = {}, set()
+    ledgers, ids, recorded = {}, set(), []
     for replica in rep["replicas"]:
-        file_id, ledgers[replica] = read_ledger(cell_dir, replica, lo, hi)
+        file_id, ledgers[replica], every_row = read_ledger(cell_dir, replica, lo, hi)
+        recorded += every_row
         need(ledgers[replica], f"{replica} recorded no request, so the load did not reach every replica")
         ids.add(file_id)
     need(len(ids) == len(rep["replicas"]), "two replicas answered with one ledger file")
@@ -375,7 +381,7 @@ def score_cell(cell_dir, name, where="kind", moved=None, seen=((), ())):
     # Those lines are of every cell of the tenant, and only the ones of this cell's rows are judged here.
     ours = set(lines) | {r["entry_id"] for r in last["copy"]} | {e for ledger in ledgers.values() for e in ledger}
     seen_lines = collections.Counter(ln["entry_id"] for ln in last["all-lines"])
-    held = {r.get("requestId") for ledger in ledgers.values() for r in ledger.values()}
+    held = {r.get("requestId") for r in recorded}
     # The invoices each request is on, because the prediction is about bills and not about how many rows or lines there are.
     # A ledger names a request's entries too, so a row the copy misses does not hide a bill.
     windows = collections.defaultdict(set)
@@ -383,7 +389,7 @@ def score_cell(cell_dir, name, where="kind", moved=None, seen=((), ())):
         windows[ln["entry_id"]].add((ln["window_from"], ln.get("window_to")))
     billed = {e: max(seen_lines[e], len(windows[e])) for e in ours if e in windows}
     invoices_of = collections.defaultdict(set)
-    for rid, entry in [(r["request_id"], r["entry_id"]) for r in [*last["copy"], *every_copy]] + [(r.get("requestId"), e) for ledger in ledgers.values() for e, r in ledger.items()]:
+    for rid, entry in [(r["request_id"], r["entry_id"]) for r in [*last["copy"], *every_copy]] + [(r.get("requestId"), r["entryId"]) for r in recorded]:
         invoices_of[rid] |= windows.get(entry, set())
     copied = {r["request_id"] for r in every_copy}
     lost, wrong, other_tokens = [], [], []
@@ -421,6 +427,9 @@ def score_cell(cell_dir, name, where="kind", moved=None, seen=((), ())):
     other = [ln["entry_id"] for ln in last["lines"] if ln["entry_id"] in copy and any(ln.get(k) != copy[ln["entry_id"]][k] for k in ("input_tokens", "output_tokens"))]
     check(not other, f"{len(other)} lines are billed for other tokens than their copied row: {'; '.join(other[:3])}")
     check(all(n == 1 for n in billed.values()), "a row is on two invoices")
+    # A later cell can show another row of a request of this one, which no count of this cell's own rows sees.
+    twice = [rid for rid in done if len(invoices_of[rid]) > 1]
+    check(not twice, f"{len(twice)} completed requests are on more than one invoice: {'; '.join(twice[:3])}")
     money = tuple(sum(r[k] for r in last["copy"]) for k in ("input_tokens", "output_tokens"))
     check((last["invoice"].get("requests"), last["invoice"].get("input_tokens"), last["invoice"].get("output_tokens")) == (len(copy), *money)
           or not last["invoice"].get("final"), "the invoice's totals are not those of its rows")

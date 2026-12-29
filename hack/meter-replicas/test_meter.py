@@ -184,10 +184,13 @@ class Score(unittest.TestCase):
                 self.fails(c, "not billed exactly once")
 
     def test_a_row_that_a_ledger_still_holds_is_not_excused_as_lost(self):
-        for name in ("volume-lost", "scale-down"):
-            with self.subTest(name):
+        # A time after the window does not hide the row either.
+        for name, late in (("volume-lost", False), ("volume-lost", True), ("scale-down", False)):
+            with self.subTest(name, late=late):
                 c = Cell(name)
                 row = next(r for r in c.ledgers["gateway-0"] if BEGIN <= score.when(r["endedAt"]) <= END)
+                if late:
+                    row["endedAt"] = iso(TO + 5)
                 c.copy = [r for r in c.copy if r["request_id"] != row["requestId"]]
                 for part in (c.first, c.last):
                     part["copy"] = [r for r in part["copy"] if r["request_id"] != row["requestId"]]
@@ -772,7 +775,30 @@ class Eks(unittest.TestCase):
                 c.copied_elsewhere = [{"entry_id": "e-again", "request_id": "p-steady-0-0"}]
                 c.last["all-lines"].append({"entry_id": "e-again", "window_from": iso(T0 + 900)})
 
-        self.assertEqual(judged(copied_and_billed_later)[0][2], "refuted")
+        # The cell of that request does not end as it did on kind either.
+        self.assertEqual(judged(copied_and_billed_later)[:2], (["holds", "holds", "refuted", "refuted"], "FAIL"))
+
+        def recorded_outside_the_window(c):
+            # The control API missed it, its replica's ledger holds it under a time after the window, and it is billed.
+            if c.name == "steady":
+                row = c.last["copy"].pop(0)
+                c.last["lines"].pop(0)
+                next(r for rows in c.ledgers.values() for r in rows if r["entryId"] == row["entry_id"])["endedAt"] = iso(TO + 5)
+
+        self.assertEqual(judged(recorded_outside_the_window)[0][2:], ["holds", "refuted"])
+
+        def without_the_copy(d):
+            os.remove(os.path.join(d, "last", "all-copy.json"))
+            seal(d)
+
+        # The last cell's copy could not be read, and its lines still show the second bill.
+        with tempfile.TemporaryDirectory() as root:
+            for name in score.CELLS:
+                c = on_eks(name)
+                billed_again_later(c)
+                save_on_eks(c, root)
+            without_the_copy(os.path.join(root, "cells", "after"))
+            self.assertEqual(score.score(root, "eks")["predictions"][2]["is"], "refuted")
 
         def lost_and_copied_later(c):
             if c.name == "volume-lost":

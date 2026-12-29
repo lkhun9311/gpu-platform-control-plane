@@ -132,7 +132,7 @@ Each joins only after its own kind run has a result on `dev`, with its own secti
 
 ## What changed before any run
 
-Three code reviews on 2026-12-28 found seven defects.
+Code reviews on 2026-12-28 and 2026-12-29 found the defects in this table.
 No cell had run on EKS, so no result was known when the rules changed.
 
 | Rule | Before | Now | Why |
@@ -148,4 +148,9 @@ No cell had run on EKS, so no result was known when the rules changed.
 | Prediction 2 | another replica that stayed away until the deadline took the moved one's time with it | the moved one is judged by itself | the prediction is about the replaced replica |
 | Prediction 2 | any end of the watch before the new Pod was ready took the time away | only one after the old Pod was last seen does | the new Pod cannot exist while the old one does |
 | Prediction 3 | a request's entries were taken from its own cell's record | they are taken from the record of every cell whose files are as they were sealed | a request can be copied and billed again after its cell has ended |
+| Prediction 1 | a new Pod that had been given a node counted as held back by its volume alone | it counts only while the volume is not attached to that node | a Pod whose image or probe fails has its volume and is no evidence against the claim |
+| Prediction 3 | the lines and the copy of a cell counted only together | each counts when it can be read | a second bill was lost with a copy that could not be read |
+| Prediction 3 | a ledger's rows counted only when their time lay in the cell's window | every row of the ledger names its request | a row with another time was billed and still counted as no bill |
+| The cells of the kind run | a cell looked for a second bill only among its own rows | a second bill that a later cell shows fails it too | the prediction about the bills was refuted and the cell passed |
+| The cost cap | the cost was rounded to a millionth of a dollar, sometimes down | it is rounded up | a session could cost a fraction of a cent more than the cap |
 | Volumes that outlive the cluster | deleted by the names of their namespaces and their time | deleted only on proof that this session owns them | another cluster of the account may use the same names |

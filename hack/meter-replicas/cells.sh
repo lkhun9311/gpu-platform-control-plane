@@ -162,20 +162,24 @@ other_node_ready() {
   jq -r --arg n "$1" 'any(.items[]; .metadata.name != $n and (.spec.unschedulable | not) and
     any(.status.conditions[]; .type == "Ready" and .status == "True"))' <<<"$nodes" 2>>"$LOG"
 }
-# only_the_volume_held POD UID: prints whether nothing but its volume kept the new POD from the other node.
-# That is so when the scheduler placed it, or when every node it names was closed or refused for the volume and at least one for the volume.
+# only_the_volume_held POD UID VOLUME: prints whether nothing but its VOLUME kept the new POD from the other node.
+# That is so when the scheduler placed it and the volume is not attached to its node, because no container starts before that.
+# With the volume attached something else kept it, such as its image or its probe.
+# It is so too when every node the scheduler names was closed or refused for the volume and at least one for the volume.
 # Any other reason, such as a full node, a taint or a spread rule, is not the move failing.
 # It fails when nothing says so: the Pod could not be read, it is not there, it is still the one with UID, or the scheduler has not decided on it.
 only_the_volume_held() {
-  local pod
+  local pod held
   pod=$(k -n "$NS" get pod "$1" --ignore-not-found -o json 2>>"$LOG") || return 1
-  [ -n "$pod" ] || return 1
-  jq -er --arg u "$2" '
+  held=$(k get volumeattachments -o json 2>>"$LOG") || return 1
+  [ -n "$pod" ] && [ -n "$held" ] && [ -n "$3" ] || return 1
+  jq -er --arg u "$2" --arg v "$3" --argjson held "$held" '
     def reasons: (.message // "") | (capture("nodes are available: (?<r>[^.]*)").r // "") | split(", ");
-    if .metadata.uid == $u then error("still the old Pod") else [.status.conditions[]? | select(.type == "PodScheduled")] end |
+    .spec.nodeName as $on | if .metadata.uid == $u then error("still the old Pod") else [.status.conditions[]? | select(.type == "PodScheduled")] end |
     if length == 0 then error("not decided on") else .[0] end |
-    (.status == "True" or (reasons | any(.[]; test("volume"; "i")) and
-      all(.[]; test("^[0-9]+ node\\(s\\) (were unschedulable|had volume node affinity conflict|didn.t match PersistentVolume.s node affinity)$")))) |
+    (if .status == "True" then $on | . != null and (. as $n | any($held.items[]; .spec.source.persistentVolumeName == $v and .spec.nodeName == $n and .status.attached == true) | not)
+      else reasons | any(.[]; test("volume"; "i")) and
+      all(.[]; test("^[0-9]+ node\\(s\\) (were unschedulable|had volume node affinity conflict|didn.t match PersistentVolume.s node affinity)$")) end) |
     tostring' <<<"$pod" 2>>"$LOG"
 }
 # up_cs: hundredths of a second since the machine started, which no clock change moves.
@@ -191,7 +195,7 @@ reopen_node() {
 }
 # fault_move is `replace` with the replica's own node closed, so the new Pod and its volume have to go to the other one.
 fault_move() {
-  local node uid look other held asked waited
+  local node uid volume look other held asked waited
   fact target '"gateway-1"'
   node=$(node_of gateway-1) && [ -n "$node" ] || return 1
   printf '%s\n' "$node" >"$OUT/closed-node"
@@ -201,6 +205,7 @@ fault_move() {
   # Without the old Pod's own UID any gateway-1 would look like the new one, so nothing is deleted.
   uid=$(jq -er '.before[] | select(.name == "gateway-1") | .uid' "$CD/fault.json" 2>>"$LOG") && [ -n "$uid" ] ||
     { log "gateway-1 could not be read before its deletion"; return 1; }
+  volume=$(jq -r '.before[] | select(.name == "gateway-1") | .volume // ""' "$CD/fault.json" 2>>"$LOG")
   # Not waited for here, because a Pod that does not go is one of the ways in which a replica does not come back.
   run k -n "$NS" delete pod gateway-1 --grace-period=1 --wait=false || return 1
   fact deletion_asked "$(clock)"
@@ -225,7 +230,7 @@ fault_move() {
     if [ "$look" = no ]; then
       fact waited_s "$((waited / 100)).$(printf %02d $((waited % 100)))"
       other=$(other_node_ready "$node") && fact other_ready "$other"
-      held=$(only_the_volume_held gateway-1 "$uid") && fact only_volume_held "$held"
+      held=$(only_the_volume_held gateway-1 "$uid" "$volume") && fact only_volume_held "$held"
       fact returned false
     elif [ "$look" = others ]; then
       fault_end

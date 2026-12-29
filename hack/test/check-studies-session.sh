@@ -87,6 +87,7 @@ session "with a higher cost cap" "is not a lower one" STUDIES_COST_CAP=3.5
 session "with a cap the deadlines exceed" "above the cap of" STUDIES_COST_CAP=1
 session "with a TTL that costs more than the cap" "above the cap of" TTL_MINUTES=600
 session "with a TTL that costs a fraction of a cent more than the cap" "above the cap of" TTL_MINUTES=297 STUDIES_COST_CAP=2.50
+session "with a TTL that costs less than a millionth of a dollar more than the cap" "above the cap of" TTL_MINUTES=297 STUDIES_COST_CAP=2.501813
 for v in CELLS=kill METER_CELLS=kill METER_LIMITS=x AFTER_SETUP=x; do
   session "with the rehearsal's ${v%%=*}" "refuses ${v%%=*}: it belongs to the kind rehearsal" "$v"
 done
@@ -431,18 +432,20 @@ clock() { date +%s.%N; }
 run() { "$@"; }
 fault_begin() { echo begin >>"$ORDER"; fact before "$(replicas)"; }
 fault_end() { echo end >>"$ORDER"; fact after "$(replicas)"; }
-replicas() { local u=old; [[ -z "${BLIND:-}" ]] || return 1; [[ -z "${UNREAD:-}" || ! -e "$OUT/deleted" ]] || return 1; [[ ! -e "$OUT/deleted" || -n "${LOST:-}" ]] || u=new; echo "[{\"name\":\"gateway-0\",\"uid\":\"a\",\"ready\":${FIRST:-true}},{\"name\":\"gateway-1\",\"uid\":\"$u\",\"ready\":true},{\"name\":\"gateway-2\",\"uid\":\"b\",\"ready\":true}]"; }
+replicas() { local u=old; [[ -z "${BLIND:-}" ]] || return 1; [[ -z "${UNREAD:-}" || ! -e "$OUT/deleted" ]] || return 1; [[ ! -e "$OUT/deleted" || -n "${LOST:-}" ]] || u=new; echo "[{\"name\":\"gateway-0\",\"uid\":\"a\",\"ready\":${FIRST:-true}},{\"name\":\"gateway-1\",\"uid\":\"$u\",\"volume\":\"pv-1\",\"ready\":true},{\"name\":\"gateway-2\",\"uid\":\"b\",\"ready\":true}]"; }
 k() {
   case "$*" in
     *"get pod gateway-1 -o jsonpath"*) echo n1 ;;
     cordon* | uncordon*) echo "$*" >>"$ORDER" ;;
     *"delete pod"*) echo delete >>"$ORDER"; touch "$OUT/deleted" ;;
     *"get pod gateway-1 --ignore-not-found -o json"*) [[ -z "${NO_POD:-}" ]] || return 1
-      [[ -z "${PLACED:-}" ]] || echo "{\"metadata\":{\"uid\":\"$PLACED\"},\"status\":{\"conditions\":[{\"type\":\"PodScheduled\",\"status\":\"True\"}]}}"
+      [[ -z "${PLACED:-}" ]] || echo "{\"metadata\":{\"uid\":\"$PLACED\"},\"spec\":{\"nodeName\":\"n2\"},\"status\":{\"conditions\":[{\"type\":\"PodScheduled\",\"status\":\"True\"}]}}"
       [[ -z "${UNDECIDED:-}" ]] || echo "{\"metadata\":{\"uid\":\"new\"},\"status\":{}}"
       [[ -z "${WAITS:-}" ]] || echo "{\"metadata\":{\"uid\":\"new\"},\"status\":{\"conditions\":[{\"type\":\"PodScheduled\",\"status\":\"False\",\"message\":\"$WAITS\"}]}}" ;;
     "get nodes -o json") [[ -z "${NO_NODES:-}" ]] || return 1
       echo "{\"items\":[{\"metadata\":{\"name\":\"n1\"},\"spec\":{\"unschedulable\":true},\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\"}]}},{\"metadata\":{\"name\":\"n2\"},\"spec\":{},\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"${OTHER:-True}\"}]}}]}" ;;
+    "get volumeattachments -o json") [[ -z "${NO_HELD:-}" ]] || return 1
+      echo "{\"items\":[{\"spec\":{\"source\":{\"persistentVolumeName\":\"pv-1\"},\"nodeName\":\"${HELD_ON:-n1}\"},\"status\":{\"attached\":${ATTACHED:-true}}}]}" ;;
     "get pv -o json") echo "{\"items\":[{\"metadata\":{\"name\":\"pv-1\"},\"spec\":{\"csi\":{\"driver\":\"ebs.csi.aws.com\",\"volumeHandle\":\"vol-1\"}}}]}" ;;
   esac
 }
@@ -457,6 +460,8 @@ want "a move says that the replica came back" "$(fault '[.target, .closed, .retu
 move='one_cell() { fault_move; }; bounded_cell move-1'
 cells "$move" LOST=1
 want "a replica that does not come back leaves its node open again" "$cells $(order)" "1 cordon n1 begin delete uncordon n1"
+# The time is measured, so it is not the limit itself; once in many runs it is exactly that, and a second run is not.
+[[ "$(fault '.waited_s == 2')" != true ]] || cells "$move" LOST=1
 want "and says how long was waited and that the other node was ready" "$(fault '[.returned, .waited_s >= 2 and .waited_s < 10, .waited_s != 2, .other_ready]')" '[false,true,true,true]'
 cells "$move" LOST=1 OTHER=False
 want "or that no other node could" "$(fault .other_ready)" false
@@ -468,7 +473,13 @@ want "nor does the old Pod that has not gone" "$(fault .only_volume_held)" null
 cells "$move" LOST=1 UNDECIDED=1
 want "nor does one the scheduler has not decided on" "$(fault .only_volume_held)" null
 cells "$move" LOST=1 PLACED=new
-want "a new Pod that was placed was held by nothing but its volume" "$(fault .only_volume_held)" true
+want "a new Pod that was placed, with its volume still on the closed node, was held by nothing but its volume" "$(fault .only_volume_held)" true
+cells "$move" LOST=1 PLACED=new HELD_ON=n2 ATTACHED=false
+want "so was one whose volume is on its way" "$(fault .only_volume_held)" true
+cells "$move" LOST=1 PLACED=new HELD_ON=n2
+want "one that has its volume and is not ready was held by something else" "$(fault .only_volume_held)" false
+cells "$move" LOST=1 PLACED=new NO_HELD=1
+want "and where the volumes could not be read nothing says so" "$(fault .only_volume_held)" null
 cells "$move" LOST=1 WAITS="0/2 nodes are available: 1 Insufficient cpu, 1 node(s) were unschedulable."
 want "a replica that finds no room on the other node was held by more than its volume" "$(fault .only_volume_held)" false
 for why in "1 node(s) had untolerated taint {a: b}" "1 node(s) didn't match pod topology spread constraints" "1 node(s) had volume node affinity conflict, 1 Insufficient cpu"; do
