@@ -48,11 +48,11 @@ const (
 
 const (
 	podSpec = `{"nodeName":"n1","containers":[{"name":"c","image":"` + hidden + `","command":["` + hidden + `"],"env":[{"name":"K","value":"` + hidden + `"}],"resources":{"requests":{"nvidia.com/gpu":"2"},"limits":{"nvidia.com/gpu":"2"}}}]}`
-	owned   = `"ownerReferences":[{"apiVersion":"platform.lkhun9311.github.io/v1","kind":"GPUQuotaPolicy","name":"POLICY","uid":"u","controller":true}]`
+	owned   = `"ownerReferences":[{"apiVersion":"platform.lkhun9311.github.io/v1","kind":"GPUQuotaPolicy","name":"POLICY","uid":"uid-POLICY","controller":true}]`
 	odd     = `"annotations":{"note":"` + hidden + `"}`
 )
 
-func ownedByPolicy(name string) string { return strings.Replace(owned, "POLICY", name, 1) }
+func ownedByPolicy(name string) string { return strings.ReplaceAll(owned, "POLICY", name) }
 
 // clusterItems is a small cluster, by the path of each list.
 func clusterItems() map[string][]string {
@@ -71,9 +71,9 @@ func clusterItems() map[string][]string {
 			`{"metadata":{"name":"cpu","namespace":"serve-a"},"spec":{"nodeName":"n1","containers":[{"name":"c"}]}}`,
 		},
 		policyKind.path: {
-			`{"metadata":{"name":"serve-a"},"spec":{"tenant":"team-a","targetNamespace":"serve-a","limits":{"gpuCount":4},"rateLimit":{"requestsPerMinute":60,"burst":10}},"status":{"phase":"Synced","conditions":[{"type":"Synced","status":"True","reason":"Synced","message":"","lastTransitionTime":"2026-12-28T00:00:00Z"}]}}`,
-			`{"metadata":{"name":"train-b"},"spec":{"tenant":"team-b","targetNamespace":"train-b","trainingQuota":true,"limits":{"gpuCount":8}},"status":{"phase":"Synced"}}`,
-			`{"metadata":{"name":"new-c"},"spec":{"tenant":"team-c","targetNamespace":"c","limits":{"gpuCount":1}},"status":{"phase":"Degraded","conditions":[{"type":"Synced","status":"False","reason":"QuotaConflict","message":"it exists already","lastTransitionTime":"2026-12-28T00:00:00Z"}]}}`,
+			`{"metadata":{"name":"serve-a","uid":"uid-serve-a"},"spec":{"tenant":"team-a","targetNamespace":"serve-a","limits":{"gpuCount":4},"rateLimit":{"requestsPerMinute":60,"burst":10}},"status":{"phase":"Synced","conditions":[{"type":"Synced","status":"True","reason":"Synced","message":"","lastTransitionTime":"2026-12-28T00:00:00Z"}]}}`,
+			`{"metadata":{"name":"train-b","uid":"uid-train-b"},"spec":{"tenant":"team-b","targetNamespace":"train-b","trainingQuota":true,"limits":{"gpuCount":8}},"status":{"phase":"Synced"}}`,
+			`{"metadata":{"name":"new-c","uid":"uid-new-c"},"spec":{"tenant":"team-c","targetNamespace":"c","limits":{"gpuCount":1}},"status":{"phase":"Degraded","conditions":[{"type":"Synced","status":"False","reason":"QuotaConflict","message":"it exists already","lastTransitionTime":"2026-12-28T00:00:00Z"}]}}`,
 		},
 		namespaceQuota.path: {
 			`{"metadata":{"name":"gpuquota-serve-a","namespace":"serve-a",` + ownedByPolicy("serve-a") + `},"status":{"used":{"requests.nvidia.com/gpu":"2"}}}`,
@@ -418,6 +418,24 @@ func TestQueuesAndWhatWaitsInThem(t *testing.T) {
 	}
 	if w[2].Stage != stageChecks {
 		t.Errorf("one that has its quota is told as %s", w[2].Stage)
+	}
+}
+
+// TestAnObjectOfARecreatedPolicyIsNotTheNewOnes shows a queue and a count that name a policy of the same name but another UID.
+//
+// Mutation that turns it red: join the owner by its name and not by its UID.
+func TestAnObjectOfARecreatedPolicyIsNotTheNewOnes(t *testing.T) {
+	r, a := clusterRig(t)
+	stale := strings.ReplaceAll(ownedByPolicy("train-b"), "uid-train-b", "uid-before")
+	a.items[clusterQueueKind.path] = []string{`{"metadata":{"name":"gpu-team-b",` + stale + `},"status":{"flavorsUsage":[{"name":"gpu","resources":[{"name":"nvidia.com/gpu","total":"9"}]}]}}`}
+	a.items[namespaceQuota.path] = []string{`{"metadata":{"name":"gpuquota-serve-a","namespace":"serve-a",` + strings.ReplaceAll(ownedByPolicy("serve-a"), "uid-serve-a", "uid-before") + `},"status":{"used":{"requests.nvidia.com/gpu":"2"}}}`}
+	if q := get[queueAnswer](r, opsQueues).ClusterQueues[0]; q.Tenant != nil {
+		t.Errorf("the queue of a policy that was made again is told as team %s's", *q.Tenant)
+	}
+	for _, q := range get[quotaAnswer](r, opsQuotas).Quotas {
+		if q.GPUsUsed != nil {
+			t.Errorf("%s counts %d GPUs from an object of another owner", q.Name, *q.GPUsUsed)
+		}
 	}
 }
 

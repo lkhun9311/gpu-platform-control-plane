@@ -27,6 +27,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	kueuev1beta1 "sigs.k8s.io/kueue/apis/kueue/v1beta1"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
@@ -178,9 +179,12 @@ func (s *Server) queues(ctx context.Context, _ *http.Request) (any, *fault) {
 	figures(c, policyKind, &policies)
 	c.wait.Wait()
 
-	policyTenant := map[string]string{}
+	policyTenant := map[types.UID]string{}
 	for _, p := range policies {
-		policyTenant[p.Name] = p.Spec.Tenant
+		// A policy without a UID would be the owner of every object that has none.
+		if p.UID != "" {
+			policyTenant[p.UID] = p.Spec.Tenant
+		}
 	}
 	whose := tenantsOf(policies)
 	big := make([]clusterQueue, 0, len(shared))
@@ -448,7 +452,7 @@ func (s *Server) quotas(ctx context.Context, _ *http.Request) (any, *fault) {
 	c.wait.Wait()
 
 	// An object of the expected name that somebody else made counts something else, so only the owner joins them.
-	inQueue, inNamespace := map[string]*int64{}, map[string]*int64{}
+	inQueue, inNamespace := map[types.UID]*int64{}, map[types.UID]*int64{}
 	for _, q := range shared {
 		if p := ownedBy(q.ObjectMeta); p != "" {
 			inQueue[p] = flavorGPUs(q.Status.FlavorsUsage, usedGPUs)
@@ -464,10 +468,10 @@ func (s *Server) quotas(ctx context.Context, _ *http.Request) (any, *fault) {
 		row := quotaRow{
 			Name: p.Name, Tenant: p.Spec.Tenant, Namespace: p.Spec.TargetNamespace, GPUClass: p.Spec.GPUClass,
 			GPULimit: p.Spec.Limits.GPUCount, Phase: p.Status.Phase, PhaseSince: p.Status.LastTransitionTime,
-			UsedFrom: usedInNamespace, GPUsUsed: inNamespace[p.Name],
+			UsedFrom: usedInNamespace, GPUsUsed: inNamespace[p.UID],
 		}
 		if p.Spec.TrainingQuota {
-			row.UsedFrom, row.GPUsUsed = usedInQueue, inQueue[p.Name]
+			row.UsedFrom, row.GPUsUsed = usedInQueue, inQueue[p.UID]
 		}
 		if r := p.Spec.RateLimit; r != nil {
 			row.RequestsPerMinute, row.Burst = &r.RequestsPerMinute, &r.Burst

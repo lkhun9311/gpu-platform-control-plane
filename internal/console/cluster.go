@@ -32,6 +32,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	resourcehelper "k8s.io/component-helpers/resource"
 	kueuev1beta1 "sigs.k8s.io/kueue/apis/kueue/v1beta1"
 
@@ -319,10 +320,11 @@ func flavorGPUs(usage []kueuev1beta1.FlavorUsage, pick func(kueuev1beta1.Resourc
 func usedGPUs(r kueuev1beta1.ResourceUsage) int64     { return r.Total.Value() }
 func borrowedGPUs(r kueuev1beta1.ResourceUsage) int64 { return r.Borrowed.Value() }
 
-// ownedBy is the name of the policy an object was made for, or "" for one that somebody made by hand.
-func ownedBy(o metav1.ObjectMeta) string {
+// ownedBy is the UID of the policy an object was made for, or "" for one that somebody made by hand.
+// A name is not enough, because a policy that was deleted and made again under the same name is another owner.
+func ownedBy(o metav1.ObjectMeta) types.UID {
 	if ref := metav1.GetControllerOf(&o); ref != nil && ref.Kind == "GPUQuotaPolicy" && strings.HasPrefix(ref.APIVersion, platformv1.GroupVersion.Group+"/") {
-		return ref.Name
+		return ref.UID
 	}
 	return ""
 }
