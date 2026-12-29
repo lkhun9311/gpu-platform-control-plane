@@ -57,7 +57,7 @@ var _ = Describe("the request record's stream fields", func() {
 		return arrive, done
 	}
 
-	// Mutation that turns this red: drop tr.streamed(so) from the handler, or the maxGap update from streamTiming.flushed.
+	// Mutation that turns this red: drop tr.streamed from the handler, the maxGap update from streamTiming.flushed, or read the handler's end as the stream's.
 	It("names the outcome, the model, the longest gap and the last content of a complete stream", func() {
 		url, path := serve(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -67,6 +67,9 @@ var _ = Describe("the request record's stream fields", func() {
 			_, _ = w.Write([]byte(frame))
 			w.(http.Flusher).Flush()
 			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+			w.(http.Flusher).Flush()
+			// An engine that keeps the connection open after [DONE] makes nobody wait for content.
+			time.Sleep(2 * pause)
 		})
 		send(url, true)
 		arrive, done := lines(path)
@@ -76,7 +79,11 @@ var _ = Describe("the request record's stream fields", func() {
 		Expect(done["maxContentGapNanos"]).To(BeNumerically(">=", float64(pause/2)))
 		Expect(done["maxContentGapNanos"]).To(BeNumerically("<", float64(10*time.Second)))
 		Expect(done["lastContentUnixNanos"]).To(BeNumerically(">=", done["firstContentUnixNanos"].(float64)+float64(pause/2)))
-		Expect(done["lastContentUnixNanos"]).To(BeNumerically("<=", done["endedUnixNanos"]))
+		Expect(done["streamEndedUnixNanos"]).To(BeNumerically(">=", done["lastContentUnixNanos"]))
+		Expect(done["streamEndedUnixNanos"]).To(BeNumerically("<=", done["endedUnixNanos"].(float64)-float64(pause)))
+		// The wait the histogram observed starts at the handler's entry, which is before the record's own first stamp.
+		Expect(done["firstContentWaitNanos"]).To(BeNumerically(">", done["firstContentUnixNanos"].(float64)-done["enteredUnixNanos"].(float64)))
+		Expect(done["firstContentWaitNanos"]).To(BeNumerically("<", float64(10*time.Second)))
 	})
 
 	// The case a status cannot show: a 200 whose body ended without [DONE].

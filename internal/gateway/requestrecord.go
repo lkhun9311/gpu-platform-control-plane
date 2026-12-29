@@ -136,6 +136,12 @@ type doneLine struct {
 	MaxContentGapNanos int64 `json:"maxContentGapNanos,omitempty"`
 	// LastContentUnixNanos is when the last content event reached the client, so the wait from it to the end can be read too.
 	LastContentUnixNanos int64 `json:"lastContentUnixNanos,omitempty"`
+	// StreamEndedUnixNanos is when the stream ended for the client, which is the end the outcome was decided by.
+	// EndedUnixNanos is the handler's return, and an engine that holds its connection open after [DONE] puts that much later.
+	StreamEndedUnixNanos int64 `json:"streamEndedUnixNanos,omitempty"`
+	// FirstContentWaitNanos is the wait the first-content histogram observed, from the handler's entry.
+	// EnteredUnixNanos is stamped a little later, so the difference of the two stamps is not that wait.
+	FirstContentWaitNanos int64 `json:"firstContentWaitNanos,omitempty"`
 }
 
 // nanos keeps an unreached stage at zero rather than at the zero Time's large negative Unix value.
@@ -376,9 +382,13 @@ func (tr *requestTrace) finish() {
 	l.EndedUnixNanos = nanos(tr.t.ended)
 	if tr.counted != nil {
 		l.StreamOutcome, l.Model = tr.counted.outcome, tr.counted.model
+		l.StreamEndedUnixNanos = nanos(tr.counted.endedWhen())
 	}
 	if tr.stream != nil {
 		l.MaxContentGapNanos, l.LastContentUnixNanos = tr.stream.maxGap.Nanoseconds(), nanos(tr.stream.last)
+		if !tr.t.firstContent.IsZero() {
+			l.FirstContentWaitNanos = tr.t.firstContent.Sub(tr.stream.entry).Nanoseconds()
+		}
 	}
 	h := tr.status.Header()
 	l.EndpointPicked, l.EndpointServed, l.EndpointPickID = h.Get(HeaderEndpointPicked), h.Get(HeaderEndpointServed), h.Get(HeaderEndpointPickID)
