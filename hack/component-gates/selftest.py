@@ -108,17 +108,29 @@ class Rules(unittest.TestCase):
         self.expect("inputs:", "triton-pod-template.golden.json")
 
     def test_a_file_tree_that_excludes_a_file_a_test_reads(self):
-        self.edit("services/control-api/build.gradle", "{ include '*.go' }", "{ include '*.go'; exclude 'inference_engine*' }")
+        self.edit("services/control-api/build.gradle", "{ include '*.go' }", "{ exclude 'inference_engine*' }")
         self.expect("inputs:", "inference_engine.go")
 
-    def test_a_file_tree_whose_filters_are_on_other_lines(self):
-        self.edit("services/control-api/build.gradle", "{ include '*.go' }", "{\n        include '*.go'\n    }")
-        self.expect("inputs:", "over several lines")
+    def test_an_input_in_a_form_the_check_does_not_read(self):
+        tree = "inputs.files(fileTree('../../internal/controller/testdata'))"
+        for written in (
+            """inputs.files(fileTree("../../internal/controller/testdata") { include "inference-*.golden.json" })""",
+            "inputs.files(fileTree('../../internal/controller/testdata') { include ['inference-*.golden.json'] })",
+            "inputs.files(fileTree('../../internal/controller/testdata') { include '*.json'; exclude 'triton*' })",
+            "inputs.files(fileTree('../../internal/controller/testdata') {\n        exclude 'triton*'\n    })",
+            "inputs.dir('../../internal/controller/testdata')",
+        ):
+            with self.subTest(written):
+                self.changed = {}
+                self.edit("services/control-api/build.gradle", tree, written)
+                self.expect("inputs:", "in a form this check does not read")
 
-    def test_a_file_tree_filter_in_double_quotes(self):
-        self.edit("services/control-api/build.gradle", "inputs.files(fileTree('../../internal/controller/testdata'))",
-                  "inputs.files(fileTree(\"../../internal/controller/testdata\") { include \"inference-*.golden.json\" })")
-        self.expect("inputs:", "triton-pod-template.golden.json")
+    def test_an_input_of_another_task(self):
+        line = "    inputs.file('../../config/incident-logs/collector-config.yaml')\n"
+        self.edit("services/control-api/build.gradle", line, "")
+        self.edit("services/control-api/build.gradle", "tasks.named('bootJar') {\n", "tasks.named('bootJar') {\n" + line)
+        self.expect("inputs:", "outside the test task", "collector-config.yaml")
+        self.expect("inputs:", "does not declare", "collector-config.yaml")
 
     def test_a_gradle_input_taken_out_by_a_comment(self):
         line = "inputs.file('../../hack/eks-gitops-session.sh')"
@@ -165,6 +177,17 @@ class Rules(unittest.TestCase):
     def test_new_outside_read_in_a_console_test(self):
         self.changed["web/console/src/new.test.ts"] = 'const p = process.cwd() + "/../../go.mod";\n'
         self.expect("paths:", "new.test.ts", "OUTSIDE_READS")
+
+    def test_a_console_test_that_opens_a_file_by_a_relative_path(self):
+        for source in ('import { readFileSync } from "node:fs";', "import fs from 'fs';", 'import text from "../../../go.mod?raw";'):
+            with self.subTest(source):
+                self.changed = {"web/console/src/new.test.ts": source + "\n"}
+                self.expect("paths:", "new.test.ts", "OUTSIDE_READS")
+
+    def test_a_listed_test_joins_the_path_of_a_file_with_a_listed_name(self):
+        self.edit("web/console/src/api/metric-names.test.ts", '"internal", "gateway", "metrics.go");',
+                  '"internal", "gateway", "metrics.go");\nconst OTHER = join(process.cwd(), "..", "..", "internal", "controller", "metrics.go");')
+        self.expect("paths:", "metric-names.test.ts", "internal/controller/metrics.go")
 
     def test_service_change_must_run_the_lint(self):
         self.edit(".github/workflows/jvm-gates.yml", "      - services/billing/**\n", "", 2)

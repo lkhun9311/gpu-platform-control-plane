@@ -54,7 +54,8 @@ TEST_WORKFLOWS = {"control-api.yml", "billing.yml", "console.yml"}
 LEAVES_THE_PROJECT = {
     "control-api": re.compile(r'"\.\./'),
     "billing": re.compile(r'"\.\./'),
-    "console": re.compile(r"process\.cwd\(\)"),
+    # A console test opens a file only through these; its other relative strings are imports, which the bundler keeps inside.
+    "console": re.compile(r"""process\.cwd\(\)|["'`](?:node:)?fs(?:/promises)?["'`]|\?raw["'`]"""),
 }
 # Each such test, with the repository files it reads as path filters would name them.
 # An empty list is a test whose dotted string is a name it sends, not a file it opens.
@@ -282,27 +283,35 @@ def gradle_inputs(tree, directory):
     findings about lines this cannot read.
     """
     files, trees, sources, found = set(), [], set(), []
-    # A line taken out by a comment declares nothing, and a string may be in either kind of quotes.
-    script = re.sub(r"/\*.*?\*/", "", tree.text(f"{directory}/build.gradle"), flags=re.S)
-    script = re.sub(r"(?<!:)//.*", "", script).replace('"', "'")
+    script = tree.text(f"{directory}/build.gradle")
+    # A comment declares nothing, and its line breaks stay so that a block still ends where it did.
+    script = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group().count("\n"), script, flags=re.S)
+    block = None
     for line in script.splitlines():
-        if not re.search(r"inputs\.files?|srcDir|fileTree", line):
+        line = re.sub(r"(?<!:)//.*", "", line).rstrip()
+        if re.match(r"\S.*\{$", line):
+            block = line
+        elif line.startswith("}"):
+            block = None
+        if not re.search(r"\binputs\b|srcDir|fileTree", line):
             continue
-        if line.count("{") != line.count("}") and "fileTree" in line:
-            found.append(f"inputs: {directory}/build.gradle has a fileTree over several lines, whose filters are not read: {line.strip()}")
-        in_tree = set(re.findall(r"fileTree\('(\.\./[^']*)'", line))
-        in_source = set(re.findall(r"srcDir\s*\(?\s*'(\.\./[^']*)'", line))
-        filters = {"include": [], "exclude": []}
-        for word, patterns in re.findall(r"\b(include|exclude)\b\s*\(?\s*((?:'[^']*'\s*,?\s*)+)", line):
-            filters[word] += [tree_filter(p) for p in re.findall(r"'([^']*)'", patterns)]
-        for quoted in re.findall(r"'(\.\./[^']*)'", line):
-            path = resolve(directory, quoted)
-            if quoted in in_source:
-                sources.add(path)
-            elif quoted in in_tree:
-                trees.append((path + "/", filters["include"], filters["exclude"]))
-            else:
-                files.add(path)
+        # Only these forms are read, and every other way to write one is refused rather than guessed at.
+        one = re.fullmatch(r"\s+inputs\.file\('([^']+)'\)", line)
+        many = re.fullmatch(r"\s+inputs\.files\(fileTree\('([^']+)'\)(?: \{ (include|exclude) '([^']+)' \})?\)", line)
+        source = re.fullmatch(r"\s+srcDir '([^']+)'", line)
+        if source:
+            sources.add(resolve(directory, source[1]))
+        elif not (one or many):
+            found.append(f"inputs: {directory}/build.gradle declares an input in a form this check does not read: {line.strip()}")
+        elif block != "tasks.named('test') {":
+            found.append(f"inputs: {directory}/build.gradle declares an input outside the test task, whose results it does not guard: {line.strip()}")
+        elif one:
+            files.add(resolve(directory, one[1]))
+        else:
+            filters = {"include": [], "exclude": []}
+            if many[2]:
+                filters[many[2]].append(tree_filter(many[3]))
+            trees.append((resolve(directory, many[1]) + "/", filters["include"], filters["exclude"]))
 
     def declares(path):
         if path in files or any(path.startswith(d + "/") for d in sources):
@@ -325,6 +334,9 @@ def unlisted_names(tree, directory, test, reads):
     text = tree.text(test)
     # Whatever stands between two quotes of one kind is looked at, so an apostrophe before a string hides nothing.
     names = {m.group(2) for m in re.finditer(r"""(?=(["'`])([^"'`\n]+)\1)""", text)}
+    # Strings in a row may be the parts of one path, as join takes them, and together they say which directory is meant.
+    for run in re.findall(r"""(?:(?:"[^"\n]+"|'[^'\n]+'|`[^`\n]+`)\s*,\s*)+(?:"[^"\n]+"|'[^'\n]+'|`[^`\n]+`)""", text):
+        names.add("/".join(part[1:-1] for part in re.findall(r""""[^"\n]+"|'[^'\n]+'|`[^`\n]+`""", run)))
     for name in sorted(names - NOT_READ.get(test, set())):
         named = []
         if name.startswith("../"):
