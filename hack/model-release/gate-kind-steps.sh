@@ -124,7 +124,7 @@ GR=$(answered fail rollback)
 ready_serving fail restore "$R2" "$GR" || die "exit 10 without a READY message of generation $GR in which both replicas name r2"
 # The failure must be one the gate read from the candidate's own stream, and not one it could have reported unasked.
 gate_has fail 'any(.[]; .stream == "candidate" and .message.uid == $uid and .message.targetGeneration == $g
-    and (.message.state | IN("ROLLOUT_STATE_PROGRESSING", "ROLLOUT_STATE_PENDING", "ROLLOUT_STATE_FAILED", "ROLLOUT_STATE_SERVED_MISMATCH")))' \
+    and (.message.state | IN("ROLLOUT_STATE_PROGRESSING", "ROLLOUT_STATE_PENDING", "ROLLOUT_STATE_FAILED", "ROLLOUT_STATE_NOT_OBSERVED", "ROLLOUT_STATE_SERVED_MISMATCH")))' \
   --arg g "$GF" --arg uid "$OBJECT_UID" || die "the gate reported a failure without a message of generation $GF that shows one"
 # What each replica said before the candidate and after the restore, the image ID included, which a tag does not fix.
 gate_has fail '

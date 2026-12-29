@@ -442,7 +442,12 @@ done
   echo "target=$TARGET"
   echo "steps=$STEPS"
   echo "commit=$(git rev-parse HEAD)"
-  echo "go_and_config_diff_from_origin_dev=$(git diff --name-only origin/dev -- cmd internal api config | wc -l) files"
+  # A shallow clone has no origin/dev, and a failed comparison must not read as no difference.
+  if changed=$(git diff --name-only origin/dev -- cmd internal api config 2>/dev/null); then
+    echo "go_and_config_diff_from_origin_dev=$(grep -c . <<<"$changed") files"
+  else
+    echo "go_and_config_diff_from_origin_dev=not known, this clone has no origin/dev"
+  fi
   echo "release_namespace=$RNS"
   echo "r1=$R1"
   echo "r2=$R2"
