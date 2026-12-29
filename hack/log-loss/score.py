@@ -31,6 +31,8 @@ READ_S = 5
 WATCH_GAP_S = 15
 # Prometheus scrapes every 15 s, so one scrape may fail; a new Pod is found within the first minute.
 SCRAPE_GAP_S, FOUND_S = 31, 60
+# An evaluation shows with the scrape after it, so one that is missed leaves up to 45 s between two that are seen.
+EVAL_GAP_S = 46
 # How long every cell is under load.
 LOAD_S = BEFORE_S + FAULT_S + AFTER_S
 
@@ -213,6 +215,14 @@ def told(d, meta, cell):
             seen = [until - SCRAPE_GAP_S, *seen[1:]]
         if at[0] > max(seen[0] + SCRAPE_GAP_S, meta["begin"]) or any(b - a > SCRAPE_GAP_S for a, b in zip(seen, seen[1:])):
             raise NoResult(f"Prometheus did not read {name!r} of this gateway for the whole cell, so its silence says nothing")
+    # The value is the time of the evaluation itself, so a scrape that repeats an old one adds nothing.
+    ran = sorted({float(v[1]) for s in series["evaluated"] for v in s["values"]})
+    seen = [meta["begin"], *(t for t in ran if meta["begin"] < t <= meta["end"]), meta["end"]]
+    if any(b - a > EVAL_GAP_S for a, b in zip(seen, seen[1:])):
+        raise NoResult("Prometheus did not evaluate the log alerts for the whole cell, so their silence says nothing")
+    failed = [float(v[1]) for s in series["failed"] for v in s["values"]]
+    if not failed or max(failed) > 0:
+        raise NoResult("an evaluation of the log alerts failed or was not recorded")
     alerts = sorted({s["metric"]["alertname"] for s in series["alerts"]
                      if s["metric"]["alertname"].startswith("GatewayLog") and (s["metric"].get("pod") == pod or s["metric"]["alertname"] == "GatewayLogNotChecked")})
     r = whole(os.path.join(d, "report.json"))

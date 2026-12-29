@@ -172,6 +172,7 @@ def pick(a):
 
     A cell with a fault says that time itself.
     Where nothing was broken it is the first loss, because a report on a request from before it has no reason to name one.
+    A loss of the first request of all is asked about by that request itself.
     """
     ended, sent, have = {}, {}, {}
     with open(a.load, encoding="utf-8") as f:
@@ -189,7 +190,9 @@ def pick(a):
         lost = [i for i in ended if len(have.get(i, ())) < 3]
         if lost:
             before = min(sent[i] for i in lost)
-    return max((t, i) for i, t in ended.items() if t < before)[1]
+    earlier = [(t, i) for i, t in ended.items() if t < before]
+    # The first request of all can be the one that lost a line, and then no other one was answered before it.
+    return max(earlier)[1] if earlier else min((sent[i], i) for i in ended)[1]
 
 
 def report(a):

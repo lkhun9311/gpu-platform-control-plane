@@ -78,10 +78,16 @@ type span struct {
 // spans asks the store to count, so no line travels.
 // A line stored twice counts once, because a collector that restarted reads its files again.
 // It also returns the time by the store's clock, and zero when there is no span.
-func (s Sources) spans(ctx context.Context, filter string, step time.Duration) ([]span, time.Time, error) {
-	q := fmt.Sprintf("%s _time:>%s service:=%q namespace:=%q %s:* | stats by (_time:%s, pod, %s) min(%s) first, max(%s) last, "+
+// One of the steps begins at edge, and so does every step before and after it; the zero time leaves them where the store puts them.
+func (s Sources) spans(ctx context.Context, filter string, step time.Duration, edge time.Time) ([]span, time.Time, error) {
+	// The store moves its steps back by the offset.
+	var offset int64
+	if !edge.IsZero() {
+		offset = (int64(step) - edge.UnixNano()%int64(step)) % int64(step)
+	}
+	q := fmt.Sprintf("%s _time:>%s service:=%q namespace:=%q %s:* | stats by (_time:%dns offset %dns, pod, %s) min(%s) first, max(%s) last, "+
 		"count_uniq(%s) held, min(_time) since, max(_time) until, count() if (_msg:=%q) closed | math now() as asked",
-		filter, settle, "gateway", s.GatewayNamespace, gateway.LogWriter, step, gateway.LogWriter, gateway.LogLineNo, gateway.LogLineNo,
+		filter, settle, "gateway", s.GatewayNamespace, gateway.LogWriter, int64(step), offset, gateway.LogWriter, gateway.LogLineNo, gateway.LogLineNo,
 		gateway.LogLineNo, gateway.LogClosed)
 	rows, err := s.rows(ctx, q, mostSpans)
 	if err != nil {
@@ -168,7 +174,7 @@ type PodLines struct {
 // RecentLines says, for each gateway Pod with a stored line in the last window, what is missing of it.
 // A Pod whose lines never arrived is not in the answer, and only a source beside the store can name it.
 func (s Sources) RecentLines(ctx context.Context, window time.Duration) (map[string]PodLines, error) {
-	spans, asked, err := s.spans(ctx, "_time:"+window.String(), gateway.LogMarkEvery)
+	spans, asked, err := s.spans(ctx, "_time:"+window.String(), gateway.LogMarkEvery, time.Time{})
 	if err != nil {
 		return nil, err
 	}
@@ -196,11 +202,15 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 	unread := func(err error) {
 		r.LeftOut = append(r.LeftOut, "whether lines of a gateway were lost could not be read: "+err.Error())
 	}
-	filter, step := "_time:7d", 10*time.Minute
+	filter, step, edge := "_time:7d", 10*time.Minute, time.Time{}
 	if !from.IsZero() {
-		filter, step = window(from.Add(-quiet), to.Add(quiet)), max(gateway.LogMarkEvery, to.Sub(from)/100).Round(time.Second)
+		// The time that is asked about is a whole number of steps, so no step holds lines from both sides of an end of it.
+		// A hole in such a step could not be placed, and one from before the time would count as a loss within it.
+		edge = from.Add(-around)
+		length := to.Add(around).Sub(edge)
+		filter, step = window(from.Add(-quiet), to.Add(quiet)), length/max(1, min(100, length/gateway.LogMarkEvery))
 	}
-	spans, asked, err := s.spans(ctx, filter, step)
+	spans, asked, err := s.spans(ctx, filter, step, edge)
 	if err != nil {
 		unread(err)
 		return
@@ -212,7 +222,7 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 		start, end := from.Add(-around), to.Add(around)
 		about := func(g LineGap) bool { return !g.From.After(end) && !g.To.Before(start) }
 		// A process with no line in all that time shows only in what it wrote before and after.
-		lives, again, err := s.spans(ctx, fmt.Sprintf("_time:7d _msg:in(%q, %q, %q)", gateway.LogOpened, gateway.LogMark, gateway.LogClosed), 8*24*time.Hour)
+		lives, again, err := s.spans(ctx, fmt.Sprintf("_time:7d _msg:in(%q, %q, %q)", gateway.LogOpened, gateway.LogMark, gateway.LogClosed), 8*24*time.Hour, time.Time{})
 		if err != nil {
 			unread(err)
 			return

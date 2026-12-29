@@ -234,6 +234,9 @@ scrape_configs:
     honor_labels: true
     kubernetes_sd_configs: [{role: pod, namespaces: {names: [$LOGS]}}]
     relabel_configs: *pod
+  # Its own metrics say whether it went on evaluating the rules.
+  - job_name: prometheus
+    static_configs: [{targets: ["localhost:9090"]}]
 EOF
 run k -n "$CNS" create configmap prometheus --from-file="$SECRET/prometheus.yml" --from-file="$SECRET/rules.yaml" || die "Prometheus config"
 run k -n "$CNS" create configmap client --from-file=hack/log-loss/client.py --from-file=hack/log-loss/cells.py || die "client script"
@@ -432,7 +435,8 @@ one_cell() {
   # A range query repeats the last sample for five minutes, so a scrape that stopped would not show.
   # A range selector gives the samples themselves, each with the time it was taken.
   local q
-  for q in 'alerts=ALERTS{alertstate="firing"}' 'written=gpuaas_gateway_request_log_lines_total' 'newest=gpuaas_log_check_newest_line_timestamp_seconds' 'missing=gpuaas_log_check_lines_missing'; do
+  for q in 'alerts=ALERTS{alertstate="firing"}' 'written=gpuaas_gateway_request_log_lines_total' 'newest=gpuaas_log_check_newest_line_timestamp_seconds' 'missing=gpuaas_log_check_lines_missing' \
+    'evaluated=prometheus_rule_group_last_evaluation_timestamp_seconds{rule_group=~".*;gateway[.]logs"}' 'failed=prometheus_rule_evaluation_failures_total{rule_group=~".*;gateway[.]logs"}'; do
     k -n "$CNS" exec -i client -- python3 -c '
 import json, sys, urllib.parse, urllib.request
 name, _, q = sys.argv[1].partition("=")

@@ -18,10 +18,13 @@ package incident
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway"
 )
 
 // TestGapsIn holds which counts show a loss.
@@ -146,6 +149,36 @@ func TestInvestigateNamesLostLines(t *testing.T) {
 	}
 	if r := ask(f.serve(t), Ask{}); len(r.LeftOut) != mostNamed+1 || !strings.Contains(r.LeftOut[mostNamed], "more spans of lost gateway lines are not listed") {
 		t.Errorf("many gaps: %d left out, the last %q", len(r.LeftOut), r.LeftOut[len(r.LeftOut)-1])
+	}
+}
+
+// A step that held lines from both sides of an end of the time would give a loss from outside it to the request.
+//
+// Mutations that turn this red: leave the steps where the store puts them; move them the other way; make them whole seconds.
+func TestLostSplitsTheStepsAtTheTimeAskedAbout(t *testing.T) {
+	for _, length := range []time.Duration{0, 7 * time.Second, 13*time.Second + 251*time.Millisecond, 47 * time.Minute} {
+		from := time.Date(2026, 12, 27, 0, 0, 3, 123456789, time.UTC)
+		to := from.Add(length)
+		var step, offset int64
+		s := stores(t)
+		s.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			if _, by, ok := strings.Cut(r.URL.Query().Get("query"), "stats by (_time:"); ok && step == 0 {
+				if _, err := fmt.Sscanf(by, "%dns offset %dns", &step, &offset); err != nil {
+					t.Errorf("the steps of %q: %v", by, err)
+				}
+			}
+			return http.DefaultTransport.RoundTrip(r)
+		})}
+		s.lost(context.Background(), from, to, &Report{})
+		if step < int64(gateway.LogMarkEvery) {
+			t.Fatalf("%s: a step of %d ns", length, step)
+		}
+		// The store begins its steps at the multiples of the step less the offset, which was read from one.
+		for _, edge := range []time.Time{from.Add(-around), to.Add(around)} {
+			if off := (edge.UnixNano() + offset) % step; min(off, step-off) > 100 {
+				t.Errorf("%s: a step ends %d ns from %s", length, min(off, step-off), edge)
+			}
+		}
 	}
 }
 

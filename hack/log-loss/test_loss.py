@@ -62,6 +62,7 @@ class Cell:
             self.lose(lambda t: FAULT - 2 < t < FAULT + 20)
         self.edit = {}
         self.unscraped = lambda series, t: False
+        self.failures = "0"
 
     def lose(self, when, tenant=None):
         """Takes the lines of a time away, and lets the numbers, an alert and the report say so."""
@@ -96,6 +97,8 @@ class Cell:
         gone = FAULT if self.name == "node" else T0 + 270 if self.name == "healthy" else END
         scraped = {k: [{"metric": {"pod": POD}, "values": [[t, str(self.missing)] for t in range(int(T0) + 15, int(to) + 1, 15) if not self.unscraped(k, t)]}]
                    for k, to in (("written", gone), ("newest", END), ("missing", END))}
+        ran = [[t, str(t - 2)] for t in range(int(T0) - 5, int(END) + 1, 15) if not self.unscraped("evaluated", t)]
+        scraped |= {"evaluated": [{"metric": {}, "values": ran}], "failed": [{"metric": {}, "values": [[END, self.failures]]}]}
         prom = {"alerts": {"status": "success", "data": {"result": alerts}}, **{k: {"status": "success", "data": {"result": r}} for k, r in scraped.items()}}
         files = {
             "meta.json": self.meta, "samples.json": prom, "report.json": {"id": "x", "exit": 0, "stderr": "", "report": {"leftOut": self.gaps}},
@@ -282,6 +285,7 @@ class Pick(unittest.TestCase):
     # Mutations that turn this red: ask about the time given although lines were lost later; ask about a request that lost one.
     def test_a_loss_where_nothing_was_broken_is_asked_about_at_its_own_time(self):
         self.assertEqual(self.pick(short=range(80, 90)), "r79")
+        self.assertEqual(self.pick(short=range(5)), "r0")
 
     def test_a_fault_or_a_whole_cell_is_asked_about_at_the_time_given(self):
         self.assertEqual(self.pick(), "r34")
@@ -385,6 +389,19 @@ class Refuses(unittest.TestCase):
                         c = Cell(name)
                         c.unscraped = lambda s_, t, series=series, lo=lo, hi=hi: s_ == series and lo <= t - T0 <= hi
                         self.no_result(c, f"did not read '{series}'")
+        # Rules that were not evaluated fire nothing, whatever was scraped.
+        for name in CELLS:
+            for lo, hi in ((0, 60), (100, 160), (END - T0 - 40, END - T0 + 1)):
+                with self.subTest(cell=name, hole=lo):
+                    c = Cell(name)
+                    c.unscraped = lambda s_, t, lo=lo, hi=hi: s_ == "evaluated" and lo <= t - T0 <= hi
+                    self.no_result(c, "did not evaluate")
+        c = Cell("healthy")
+        c.failures = "1"
+        self.no_result(c, "evaluation of the log alerts failed")
+        c = Cell("healthy")
+        c.edit["samples.json"] = lambda p: {**p, "failed": {"status": "success", "data": {"result": []}}}
+        self.no_result(c, "was not recorded")
         # One failed scrape is no hole.
         c = Cell("store")
         c.unscraped = lambda s_, t: t == T0 + 120

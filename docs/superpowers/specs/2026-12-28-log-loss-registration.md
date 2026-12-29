@@ -179,3 +179,14 @@ A pause over two rotations still loses a file.
 
 No prediction, bound or rule of refutation is changed.
 The whole study of 24 cells has to be run again for a verdict on the changed system.
+
+A review after that, on 2026-12-29 and before the second registered run, changed three more things.
+
+| First written | What it could hide | Now |
+|---|---|---|
+| Prometheus was asked whether it had read the gateway, and not whether it had evaluated the alerts | Alerts that nobody evaluated are as quiet as alerts with no reason to fire | The rules are evaluated for the whole cell with no more than 46 s between two evaluations that are seen, and none of them fails; anything else is no result |
+| A cell without a fault whose first request lost a line had no earlier request to ask the report about | The runner stopped there, so the loss gave no result where it refutes the prediction | The report is asked about that first request |
+| The report counted lines in steps that did not begin and end with the time it was asked about | A line that was lost just before that time counted as a loss within it | The steps are cut at both ends of that time |
+
+The last one is a change to the product.
+It was checked against the shipped store with one line that was lost 3 s before the time: the report named it with the steps cut elsewhere and names nothing now.
