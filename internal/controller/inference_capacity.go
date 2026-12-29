@@ -376,10 +376,9 @@ func (r *InferenceDeploymentReconciler) countSpareGPU(ctx context.Context, tmpl 
 		}
 		admitting = append(admitting, gpuNode{node.Name, gpus.Value()})
 	}
-	now := r.now()
 	// A node read within this poll costs nothing to ask again, so a spare GPU already seen ends the count without a read.
 	for _, n := range admitting {
-		if used, ok := r.gpuUse.known(n.name, now); ok && n.gpus-used >= need {
+		if used, ok := r.gpuUse.known(n.name, r.now); ok && n.gpus-used >= need {
 			return nil, nil
 		}
 	}
@@ -389,7 +388,7 @@ func (r *InferenceDeploymentReconciler) countSpareGPU(ctx context.Context, tmpl 
 	slices.SortFunc(admitting, func(a, b gpuNode) int { return strings.Compare(a.name, b.name) })
 	total, held := int64(0), int64(0)
 	for _, n := range admitting {
-		used, err := r.gpuUse.on(ctx, n.name, now, func(ctx context.Context) (int64, error) { return r.gpuRequestedOn(ctx, n.name) })
+		used, err := r.gpuUse.on(ctx, n.name, r.now, func(ctx context.Context) (int64, error) { return r.gpuRequestedOn(ctx, n.name) })
 		if err != nil {
 			return nil, err
 		}

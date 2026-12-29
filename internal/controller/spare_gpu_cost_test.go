@@ -543,3 +543,79 @@ func TestAPollThatFindsTheSameWritesNoStatus(t *testing.T) {
 		t.Errorf("three polls that found the same fleet wrote the objects again: %v then %v", before, after)
 	}
 }
+
+// slowReads is a reader whose every read of a node's Pods takes a fixed time on the test's clock.
+func slowReads(cl client.Reader, ahead *time.Duration, each time.Duration) *podListCounter {
+	return &podListCounter{Reader: cl, hold: func() { *ahead += each }}
+}
+
+// A read is stamped with the time it began, not the time the count that made it began.
+// A count over many nodes can take seconds, and an answer stamped at its start would be taken for older than it is
+// and thrown away by the next rollout though it was just read.
+// Mutation that turns this red: stamp every read of one count with the time the count began.
+func TestAReadIsStampedWhenItBegins(t *testing.T) {
+	cl := podFleetClient(t, gpuFleet(3, 3)...)
+	at, ahead := time.Now(), time.Duration(0)
+	r := &InferenceDeploymentReconciler{Client: cl, APIReader: slowReads(cl, &ahead, 4*time.Second), Now: func() time.Time { return at.Add(ahead) }}
+	if b, err := r.countSpareGPU(t.Context(), engineTemplate(1)); err != nil || b == nil {
+		t.Fatalf("got %+v %v, want a block", b, err)
+	}
+	for i, name := range []string{"gpu-00", "gpu-01", "gpu-02"} {
+		if got, want := r.gpuUse.byNode[name].asked.Sub(at), time.Duration(i)*4*time.Second; got != want {
+			t.Errorf("the read of %s is stamped %v after the count began, want %v", name, got, want)
+		}
+	}
+}
+
+// Whether an answer is still of this poll is judged when it is used, not when the count that uses it began.
+// Here the count begins nine seconds after gpu-01 was read and spends two on gpu-00 first, so gpu-01's answer is
+// eleven seconds old by the time it is wanted and must be read again.
+// Mutation that turns this red: judge every answer by the time the count began.
+func TestAnAnswerIsJudgedWhenItIsUsed(t *testing.T) {
+	fleet := gpuFleet(2, 2)
+	first, second := fleet[:4], fleet[4:]
+	cl := podFleetClient(t, second...)
+	at, ahead := time.Now(), time.Duration(0)
+	counter := slowReads(cl, &ahead, 2*time.Second)
+	r := &InferenceDeploymentReconciler{Client: cl, APIReader: counter, Now: func() time.Time { return at.Add(ahead) }}
+	tmpl := engineTemplate(1)
+	if b, err := r.countSpareGPU(t.Context(), tmpl); err != nil || b == nil {
+		t.Fatalf("got %+v %v, want a block", b, err)
+	}
+	counter.take()
+	for _, o := range first {
+		if err := cl.Create(t.Context(), o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ahead = 9 * time.Second
+	if b, err := r.countSpareGPU(t.Context(), tmpl); err != nil || b == nil {
+		t.Fatalf("got %+v %v, want a block", b, err)
+	}
+	if want := []string{"gpu-00", "gpu-01"}; !slices.Equal(counter.order, want) {
+		t.Errorf("the second count read %v, want %v: gpu-01's answer was eleven seconds old when it was used", counter.order, want)
+	}
+}
+
+// Answers of an earlier poll are looked for once per poll, not at every node a count has to read.
+// A count that reads every node would otherwise go through everything remembered once per node.
+// Mutation that turns this red: sweep on every read.
+func TestOldAnswersAreSweptOncePerPoll(t *testing.T) {
+	cl := podFleetClient(t, gpuFleet(5, 5)...)
+	at, ahead := time.Now(), time.Duration(0)
+	r := &InferenceDeploymentReconciler{Client: cl, APIReader: slowReads(cl, &ahead, time.Second), Now: func() time.Time { return at.Add(ahead) }}
+	tmpl := engineTemplate(1)
+	if _, err := r.countSpareGPU(t.Context(), tmpl); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.gpuUse.swept.Sub(at); got != 0 {
+		t.Errorf("a count of five nodes last swept %v after it began, want only at its first read", got)
+	}
+	ahead = 5*time.Second + capacityPoll
+	if _, err := r.countSpareGPU(t.Context(), tmpl); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.gpuUse.swept.Sub(at); got != 5*time.Second+capacityPoll {
+		t.Errorf("the next poll's count last swept %v after the first began, want %v", got, 5*time.Second+capacityPoll)
+	}
+}
