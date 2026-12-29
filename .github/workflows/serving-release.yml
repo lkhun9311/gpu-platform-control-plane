@@ -24,6 +24,7 @@ on:
       - internal/usage/**
       - internal/gpumeter/**
       - internal/modelfetch/**
+      - internal/releasesteps/**
       - config/**
       - Makefile
       - .dockerignore
