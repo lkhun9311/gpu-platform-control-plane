@@ -102,6 +102,42 @@ class Rules(unittest.TestCase):
         self.changed["internal/gateway/metrics.go"] = None
         self.expect("paths:", "metric-names.test.ts", "matches no file")
 
+    def test_a_file_tree_narrowed_past_a_file_a_test_reads(self):
+        self.edit("services/control-api/build.gradle", "inputs.files(fileTree('../../internal/controller/testdata'))",
+                  "inputs.files(fileTree('../../internal/controller/testdata') { include 'inference-*.golden.json' })")
+        self.expect("inputs:", "triton-pod-template.golden.json")
+
+    def test_a_file_tree_that_excludes_a_file_a_test_reads(self):
+        self.edit("services/control-api/build.gradle", "{ include '*.go' }", "{ include '*.go'; exclude 'inference_engine*' }")
+        self.expect("inputs:", "inference_engine.go")
+
+    def test_a_file_tree_whose_filters_are_on_other_lines(self):
+        self.edit("services/control-api/build.gradle", "{ include '*.go' }", "{\n        include '*.go'\n    }")
+        self.expect("inputs:", "over several lines")
+
+    def test_a_listed_test_names_one_more_file(self):
+        self.edit("web/console/src/report-words.test.ts", '"investigate.go"]', '"investigate.go", "../gateway/kvguard.go"]')
+        self.expect("paths:", "report-words.test.ts", "kvguard.go")
+
+    def test_a_listed_test_names_a_file_of_another_directory(self):
+        self.edit("web/console/src/report-words.test.ts", '"investigate.go"]', '"investigate.go", "kvguard.go"]')
+        self.expect("paths:", "report-words.test.ts", "internal/gateway/kvguard.go")
+
+    def test_compiled_protos_must_run_the_library_scan(self):
+        self.edit(".github/workflows/jvm-gates.yml", "      - services/control-api/**\n",
+                  "      - services/control-api/**\n      - '!services/control-api/src/main/proto/**'\n", 2)
+        self.expect("paths:", "jvm-gates.yml", ".proto", "billing reads it")
+
+    def test_a_push_only_exclusion(self):
+        path = ".github/workflows/console.yml"
+        doc = gates.Tree(ROOT).workflow("console.yml")
+        doc["on"]["push"].pop("paths")
+        doc["on"]["pull_request"].pop("paths")
+        doc["on"]["push"]["paths-ignore"] = ["web/console/src/**"]
+        self.changed[path] = gates.yaml.safe_dump(doc)
+        self.expect("paths:", "console.yml", "different lists")
+        self.expect("paths:", "console.yml", "web/console/src/")
+
     def test_metric_names_dropped_from_console(self):
         self.edit(".github/workflows/console.yml", "      - internal/gateway/metrics.go\n", "", 2)
         self.expect("paths:", "console.yml", "internal/gateway/metrics.go")

@@ -7,7 +7,8 @@
 Rules:
   paths    every file a component's tests read from outside its own directory, and every file of its own, passes the path
            filter of each of its workflows, and a workflow's push and pull request filters are the same list;
-           a test that holds a path leaving its project must be listed in OUTSIDE_READS with what it reads
+           a test that holds a path leaving its project must be listed in OUTSIDE_READS with what it reads,
+           and a listed test may name no other outside file
   inputs   every outside file a JVM service's tests read is an input of its Gradle test task, so a change reruns the tests
   readme   every command a gate job runs is in the component's README, so the README names what CI runs
   shape    each gate workflow runs on pull requests and on pushes to dev and main only, grants no more than contents: read,
@@ -47,7 +48,7 @@ COMPONENTS = {
         "workflows": {"console.yml": []},
     },
 }
-# The workflows whose jobs read the tests' outside files; the lint and the library scan read the service's directory only.
+# The workflows whose jobs read the tests' outside files; the lint and the library scan read what the service is built from.
 TEST_WORKFLOWS = {"control-api.yml", "billing.yml", "console.yml"}
 # A test source that holds one of these may read a file outside its project.
 LEAVES_THE_PROJECT = {
@@ -99,6 +100,13 @@ OUTSIDE_READS = {
     ],
     "web/console/src/api/metric-names.test.ts": ["internal/gateway/metrics.go"],
     "web/console/src/report-words.test.ts": ["internal/incident/decide.go", "internal/incident/investigate.go"],
+}
+# File names a listed test holds that are also the names of files elsewhere in the repository, and that it does not read.
+NOT_READ = {
+    # A file of the model repository the test makes up, as Triton names it.
+    "services/control-api/src/test/java/io/github/lkhun9311/gpuaas/controlapi/release/TritonRepositoryTest.java": {"config.pbtxt"},
+    # The test writes this script into its own temporary directory.
+    "services/billing/src/test/kotlin/io/github/lkhun9311/gpuaas/billing/infracost/SessionRecordingTest.kt": {"run.sh"},
 }
 # The jobs whose commands the README must name, with the README and what the job's variables stand for.
 README_JOBS = [
@@ -255,27 +263,80 @@ def runs_for(doc, event, path):
     return "paths" not in settings or matches(settings["paths"], path)
 
 
+def resolve(directory, relative):
+    """The repository path that a path relative to a directory leads to."""
+    parts = []
+    for part in (directory + "/" + relative).split("/"):
+        if part == ".." and parts:
+            parts.pop()
+        elif part not in ("", ".", ".."):
+            parts.append(part)
+    return "/".join(parts)
+
+
+def tree_filter(pattern):
+    """A Gradle include or exclude; a pattern that ends in a slash means everything under it."""
+    return glob_regex(pattern + "**" if pattern.endswith("/") else pattern)
+
+
 def gradle_inputs(tree, directory):
     """What a service's build.gradle reads from outside its directory.
 
-    Returns the single files, the directories a file tree is taken from, and the directories compiled as source.
-    A file tree's include and exclude lines are not read: a file under its directory counts as declared.
+    Returns a function that says whether the test task declares a file, the directories compiled as source, and the
+    findings about lines this cannot read.
     """
-    files, trees, sources = set(), set(), set()
+    files, trees, sources, found = set(), [], set(), []
     for line in tree.text(f"{directory}/build.gradle").splitlines():
         if not re.search(r"inputs\.files?|srcDir|fileTree", line):
             continue
+        if line.count("{") != line.count("}") and "fileTree" in line:
+            found.append(f"inputs: {directory}/build.gradle has a fileTree over several lines, whose filters are not read: {line.strip()}")
         in_tree = set(re.findall(r"fileTree\('(\.\./[^']*)'", line))
         in_source = set(re.findall(r"srcDir\s*\(?\s*'(\.\./[^']*)'", line))
+        filters = {"include": [], "exclude": []}
+        for word, patterns in re.findall(r"\b(include|exclude)\b\s*\(?\s*((?:'[^']*'\s*,?\s*)+)", line):
+            filters[word] += [tree_filter(p) for p in re.findall(r"'([^']*)'", patterns)]
         for quoted in re.findall(r"'(\.\./[^']*)'", line):
-            parts = []
-            for part in (directory + "/" + quoted).split("/"):
-                if part == "..":
-                    parts.pop()
-                else:
-                    parts.append(part)
-            (sources if quoted in in_source else trees if quoted in in_tree else files).add("/".join(parts))
-    return files, trees, sources
+            path = resolve(directory, quoted)
+            if quoted in in_source:
+                sources.add(path)
+            elif quoted in in_tree:
+                trees.append((path + "/", filters["include"], filters["exclude"]))
+            else:
+                files.add(path)
+
+    def declares(path):
+        if path in files or any(path.startswith(d + "/") for d in sources):
+            return True
+        for top, include, exclude in trees:
+            inside = path[len(top):] if path.startswith(top) else None
+            if inside and (not include or any(p.match(inside) for p in include)) and not any(p.match(inside) for p in exclude):
+                return True
+        return False
+
+    return declares, sources, found
+
+
+def unlisted_names(tree, directory, test, reads):
+    """The outside files a listed test names that its list does not hold.
+
+    A name is matched by its end, so a file of the same name in a second directory is not told from the listed one.
+    """
+    found = []
+    text = tree.text(test)
+    for name in sorted(set(re.findall(r'"([^"\n]+)"', text)) - NOT_READ.get(test, set())):
+        named = []
+        if name.startswith("../"):
+            path = resolve(directory, name)
+            named = [f for f in tree.files() if f == path or f.startswith(path + "/")]
+        # A dotted name can also be taken from another directory than the component's, so then its end is looked for.
+        end = re.sub(r"^(\.\./)+", "", name)
+        if not named and re.search(r"\w\.\w+$", end) and not end.startswith("/"):
+            named = [f for f in tree.files() if f == end or f.endswith("/" + end)]
+        # A name one of the component's own files has is that file's.
+        if named and not any(f in reads or f.startswith(directory + "/") for f in named):
+            found.append(f"paths: {test} names {name}, which is {named[0]}, and OUTSIDE_READS does not list it")
+    return found
 
 
 def reads_of(tree, component):
@@ -293,6 +354,8 @@ def reads_of(tree, component):
         found.append(f"paths: {test} is in OUTSIDE_READS and holds no path that leaves {spec['dir']}")
     for test in sorted(listed & leaving):
         text = tree.text(test)
+        mine = {f for pattern in OUTSIDE_READS[test] for f in tree.glob(pattern)}
+        found += unlisted_names(tree, spec["dir"], test, mine)
         for pattern in OUTSIDE_READS[test]:
             hits = tree.glob(pattern)
             if not hits:
@@ -316,8 +379,9 @@ def check_paths(tree):
             found.append(f"paths: {spec['dir']} holds no file")
         compiled = set()
         if tree.exists(f"{spec['dir']}/build.gradle"):
-            files, trees, sources = gradle_inputs(tree, spec["dir"])
-            undeclared = sorted(p for p in reads if p not in files and not any(p.startswith(d + "/") for d in trees | sources))
+            declares, sources, problems = gradle_inputs(tree, spec["dir"])
+            found += problems
+            undeclared = sorted(p for p in reads if not declares(p))
             for path in undeclared[:5]:
                 found.append(f"inputs: {spec['dir']}/build.gradle does not declare {path}, which {reads[path].rsplit('/', 1)[-1]} reads")
             if len(undeclared) > 5:
@@ -334,14 +398,15 @@ def check_paths(tree):
             if push is None or pull is None:
                 found.append(f"paths: {name} does not run on both push and pull_request")
                 continue
-            if push.get("paths") != pull.get("paths"):
+            if any(push.get(key) != pull.get(key) for key in ("paths", "paths-ignore")):
                 found.append(f"paths: {name} filters push and pull_request with different lists")
-            needed = set(own) | {f"{WORKFLOWS}/{name}"}
+            # The library scan reads the jar, so it needs what is compiled into it as much as the tests do.
+            needed = set(own) | compiled | {f"{WORKFLOWS}/{name}"}
             for pattern in also:
                 needed |= set(tree.glob(pattern))
             if name in TEST_WORKFLOWS:
-                needed |= set(reads) | compiled
-            missed = sorted(p for p in needed if not runs_for(doc, "pull_request", p))
+                needed |= set(reads)
+            missed = sorted(p for p in needed if not all(runs_for(doc, event, p) for event in ("push", "pull_request")))
             for path in missed[:5]:
                 found.append(f"paths: {name} does not run when {path} changes, and {component} reads it")
             if len(missed) > 5:
