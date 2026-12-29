@@ -466,11 +466,14 @@ k() {
       [[ -z "${PLACED:-}" ]] || echo "{\"metadata\":{\"uid\":\"$PLACED\"},\"spec\":{\"nodeName\":\"${ON:-n2}\"},\"status\":{\"conditions\":[{\"type\":\"PodScheduled\",\"status\":\"True\"}],\"containerStatuses\":[${RAN:-}]}}"
       [[ -z "${UNDECIDED:-}" ]] || echo "{\"metadata\":{\"uid\":\"new\"},\"status\":{}}"
       [[ -z "${WAITS:-}" ]] || echo "{\"metadata\":{\"uid\":\"new\"},\"status\":{\"conditions\":[{\"type\":\"PodScheduled\",\"status\":\"False\",\"message\":\"$WAITS\"}]}}" ;;
-    "get nodes -o json") [[ -z "${NO_NODES:-}" ]] || return 1
+    "get nodes -o json"*) [[ -z "${NO_NODES:-}" ]] || return 1
+      [[ -z "${BOUNDED:-}" || "$*" == *" --request-timeout=15s" ]] || return 1
+      sleep "${NODES_S:-0}"
       echo "{\"items\":[{\"metadata\":{\"name\":\"n1\"},\"spec\":{\"unschedulable\":true},\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\"}]}},{\"metadata\":{\"name\":\"n2\"},\"spec\":{},\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"${OTHER:-True}\"}]}}]}" ;;
     "get volumeattachments -o json") [[ -z "${NO_HELD:-}" ]] || return 1
       echo "{\"items\":[{\"spec\":{\"source\":{\"persistentVolumeName\":\"pv-1\"},\"nodeName\":\"${HELD_ON:-n1}\"},\"status\":{\"attached\":${ATTACHED:-true}}}]}" ;;
-    "get pv -o json") echo "{\"items\":[{\"metadata\":{\"name\":\"pv-1\"},\"spec\":{\"csi\":{\"driver\":\"ebs.csi.aws.com\",\"volumeHandle\":\"vol-1\"}}}]}" ;;
+    "get pv -o json"*) [[ -z "${BOUNDED:-}" || "$*" == *" --request-timeout=15s" ]] || return 1
+      echo "{\"items\":[{\"metadata\":{\"name\":\"pv-1\"},\"spec\":{\"csi\":{\"driver\":\"ebs.csi.aws.com\",\"volumeHandle\":\"vol-1\"}}}]}" ;;
   esac
 }
 eval "$BODY"' >"$work/out" 2>&1
@@ -559,10 +562,11 @@ if (cd "$work/m/cells/move-1" && sha256sum --quiet -c SHA256SUMS && grep -q ' ./
 else
   bad "a cell at its limit did not keep what it had: $(cat "$work/m/cells.tsv")"
 fi
-cells 'one_cell() { :; }; bounded_cell move-1'
+# Both looks are outside the cell's own time limit, so a read without one of its own could hold the session.
+cells 'one_cell() { :; }; bounded_cell move-1' BOUNDED=1
 want "a cell keeps the nodes as they were before it and after it" \
-  "$cells $(jq -c '[.[] | [.name, .open]]' "$work/m/cells/move-1/nodes-open.json" "$work/m/cells/move-1/nodes-close.json" | paste -sd' ') $(grep -c nodes- "$work/m/cells/move-1/SHA256SUMS")" \
-  '0 [["n1",false],["n2",true]] [["n1",false],["n2",true]] 2'
+  "$cells $(jq -c '[.[] | [.name, .open]]' "$work/m/cells/move-1/nodes-open.json" "$work/m/cells/move-1/nodes-close.json" | paste -sd' ') $(grep -c nodes- "$work/m/cells/move-1/SHA256SUMS") $(cut -f1 "$work/m/volumes.tsv")" \
+  '0 [["n1",false],["n2",true]] [["n1",false],["n2",true]] 2 vol-1'
 cells 'sort() { return 1; }; one_cell() { :; }; bounded_cell move-1'
 want "a cell whose files could not be sealed has not ended well" "$cells $(cut -f4 "$work/m/cells.tsv")" "1 unsealed"
 cells 'one_cell() { mkdir "$CD/SHA256SUMS"; }; bounded_cell move-1'
@@ -571,6 +575,9 @@ cells 'one_cell() { echo ran >>"$ORDER"; }; bounded_cell move-1' DEADLINE=$(($(d
 want "a cell that cannot end in time is not started" "$cells $(order)" "1 "
 cells 'one_cell() { echo ran >>"$ORDER"; }; bounded_cell move-1' DEADLINE=$(($(date +%s) + 60))
 want "and one that can is" "$cells $(order)" "0 ran"
+
+cells 'one_cell() { echo ran >>"$ORDER"; }; bounded_cell move-1' DEADLINE=$(($(date +%s) + 22)) NODES_S=4
+want "nor is one whose first look at the nodes took the time that was left" "$cells $(order)" "1 "
 
 # runner NAME WANT [VAR=VALUE...]: run-eks.sh refuses with WANT and exit 2 before it reaches a cluster.
 runner() {

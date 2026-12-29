@@ -390,7 +390,7 @@ cell_kill() {
 # The session deletes a volume that was left only when it is on such a record.
 note_volumes() {
   local pvs
-  if ! pvs=$(k get pv -o json 2>>"$LOG") ||
+  if ! pvs=$(k get pv -o json --request-timeout=15s 2>>"$LOG") ||
     ! jq -r '.items[] | select(.spec.csi.driver == "ebs.csi.aws.com") | [.spec.csi.volumeHandle, .metadata.name] | @tsv' <<<"$pvs" >>"$OUT/volumes.tsv" 2>>"$LOG"; then
     log "could not read the volumes"
   fi
@@ -398,13 +398,15 @@ note_volumes() {
 # note_nodes FILE: every node, whether it takes Pods, and since when it is Ready.
 # A Spot node can be taken away, and one that came or went while a cell ran is not what the cell asks about.
 note_nodes() {
-  k get nodes -o json 2>>"$LOG" | jq '[.items[] | {name: .metadata.name, uid: .metadata.uid, open: (.spec.unschedulable != true),
+  k get nodes -o json --request-timeout=15s 2>>"$LOG" | jq '[.items[] | {name: .metadata.name, uid: .metadata.uid, open: (.spec.unschedulable != true),
     ready_since: ([.status.conditions[] | select(.type == "Ready" and .status == "True") | .lastTransitionTime][0])}] | sort_by(.name)' >"$1" 2>>"$LOG" ||
     log "could not record the nodes in $1"
 }
 # bounded_cell NAME: the cell in a process group of its own, ended at its registered limit, and its files kept either way.
 bounded_cell() {
   local name=$1 rc=limit began sums
+  # Before the clock starts, so a slow answer takes nothing from the cell and the deadline is asked after it.
+  [ "$TARGET" = kind ] || note_nodes "$OUT/nodes-open.json"
   began=$(date +%s)
   CELL_LIMIT=$(awk -v c="$name" '$1 == c { print $2 }' <<<"$METER_LIMITS")
   [ -n "$CELL_LIMIT" ] || { log "$name has no registered limit"; return 1; }
@@ -412,7 +414,6 @@ bounded_cell() {
     log "$name is not started: it may take $CELL_LIMIT s and $((DEADLINE - began)) s are left"
     return 1
   fi
-  [ "$TARGET" = kind ] || note_nodes "$OUT/nodes-open.json"
   # Job control gives the cell its own group, so what it leaves running can be ended without knowing what that is.
   set -m
   (one_cell "$name") &
