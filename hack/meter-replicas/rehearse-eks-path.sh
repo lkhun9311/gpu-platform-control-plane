@@ -35,8 +35,7 @@
 # A pass leaves rehearsal.txt in the record, and hack/lib/studies-session.sh refuses a paid session unless a committed
 # record passed for the same source.
 #
-# The local refs of the remote are read as they are, so run `git fetch origin main deploy` first when they may be old.
-#   SEED_REMOTE=origin   the remote whose branches the Applications name
+# The branches that the Applications name are fetched from the remote first, as the session's gate fetches them.
 #   KEEP=1               leaves the cluster and the registry up
 #   ALLOW_OTHER_KIND=1   runs beside another kind cluster
 #
@@ -59,7 +58,7 @@ MIN_AVAIL_GIB=${MIN_AVAIL_GIB:-10}
 ALLOW_OTHER_KIND=${ALLOW_OTHER_KIND:-0}
 CPUSET=${CPUSET:-16-31}
 REG_PORT=${REG_PORT:-5078}
-SEED_REMOTE=${SEED_REMOTE:-origin}
+SEED_REMOTE=$STUDIES_SEED_REMOTE
 # The registry image hack/argo-revert-drill.sh pins.
 REG_IMAGE=registry:3@sha256:66d78699d82f4e3d727920a71d4eea2fca96629a9179a92e3e5374c93283fdf5
 NODE_IMAGE=${NODE_IMAGE:-$KO_EKS_NODE_IMAGE}
@@ -82,6 +81,8 @@ dirty=$(git status --porcelain -- "${STUDIES_SOURCE_PATHS[@]}") || abort "could 
 $dirty"
 SOURCE_ID=$(studies_source_id) || abort "$SOURCE_ID"
 HEAD_SHA=$(git rev-parse HEAD) || abort "could not read HEAD"
+# Fetched here, so the digest and everything seeded below are of what the remote holds now.
+SEED_ID=$(studies_seed_id fetch) || abort "$SEED_ID"
 SEED_ROOT=$(git rev-parse --verify -q "$SEED_REMOTE/main^{commit}") || abort "no $SEED_REMOTE/main to read the Applications from"
 mem_kb=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
 [ "${mem_kb:-0}" -ge $((MIN_AVAIL_GIB * 1024 * 1024)) ] || abort "MemAvailable is $((mem_kb / 1024 / 1024)) GiB, below MIN_AVAIL_GIB=$MIN_AVAIL_GIB"
@@ -97,9 +98,9 @@ session_function() {
 }
 functions=""
 for f in e2e_wait e2e_clear_diagnostics e2e_clear_gitops clear_kueue_and_operator; do
-  one=$(session_function "$f")
-  [ -n "$one" ] && [ "$(tail -n 1 <<<"$one")" = "}" ] || abort "could not take $f from hack/eks-gitops-session.sh"
-  functions+="$one"$'\n'
+  taken=$(session_function "$f")
+  [ -n "$taken" ] && [ "$(tail -n 1 <<<"$taken")" = "}" ] || abort "could not take $f from hack/eks-gitops-session.sh"
+  functions+="$taken"$'\n'
 done
 eval "$functions"
 
@@ -127,7 +128,8 @@ finish() {
   {
     echo "source=$SOURCE_ID"
     echo "commit=$HEAD_SHA"
-    echo "seed=$SEED_ROOT"
+    echo "seed=$SEED_ID"
+    echo "seed_main=$SEED_ROOT"
     echo "study_seconds=$STUDY_S"
     echo "failures=$failures"
     echo "result=$RESULT"
@@ -253,27 +255,7 @@ seed_tree() {
   [ -d "$WORK/seed/$1" ] && return 0
   mkdir -p "$WORK/seed/$1" && git archive "$1" config | tar -x -C "$WORK/seed/$1"
 }
-seed_tree "$SEED_ROOT" || die "read config of $SEED_ROOT"
-# One line for each Application: its name, file, whether Argo CD deletes what it deployed, whether it syncs by itself,
-# the branch and path it deploys, its namespace and whether it makes that.
-python3 -I - "$WORK/seed/$SEED_ROOT/config/argocd" >"$WORK/apps.tsv" 2>>"$LOG" <<'EOF' || die "read the Applications of $SEED_ROOT"
-import glob, sys, yaml
-for path in sorted(glob.glob(sys.argv[1] + "/*.yaml")):
-    for doc in yaml.safe_load_all(open(path)):
-        if not doc or doc.get("kind") != "Application":
-            continue
-        spec, meta = doc["spec"], doc["metadata"]
-        source = spec.get("source") or {}
-        own = "gpu-platform-control-plane" in source.get("repoURL", "") and source.get("path")
-        sync = spec.get("syncPolicy") or {}
-        print("\t".join([
-            meta["name"], path,
-            "cascade" if "resources-finalizer.argocd.argoproj.io" in (meta.get("finalizers") or []) else "orphan",
-            "automated" if "automated" in sync else "manual",
-            source.get("targetRevision", "-") if own else "-", source.get("path", "-") if own else "-",
-            (spec.get("destination") or {}).get("namespace", "-"),
-            "makes-namespace" if "CreateNamespace=true" in (sync.get("syncOptions") or []) else "-"]))
-EOF
+studies_seed_apps "$SEED_ROOT" "$WORK/seed-root" >"$WORK/apps.tsv" 2>>"$LOG" || die "read the Applications of $SEED_ROOT"
 grep -q $'^gpu-platform-root\t' "$WORK/apps.tsv" || die "$SEED_ROOT declares no gpu-platform-root"
 cat <<'EOF' | run k apply -f - || die "the stand-in for Argo CD's Application definition"
 apiVersion: apiextensions.k8s.io/v1
@@ -334,7 +316,7 @@ managed() {
   kinds=$(k api-resources --verbs=list -o name 2>>"$LOG" | grep -v -E '^events(\.|$)') && [ -n "$kinds" ] || return 1
   : >"$WORK/managed"
   for kind in $kinds; do
-    items=$(k get "$kind" -A -o json 2>>"$LOG") || { unread="$unread $kind"; continue; }
+    items=$(k get "$kind" -A -o json --show-managed-fields 2>>"$LOG") || { unread="$unread $kind"; continue; }
     jq -r --arg m "$ARGO_MANAGER" '.items[] | select(any(.metadata.managedFields[]?; .manager == $m)) |
       [.kind, .metadata.namespace // "-", .metadata.name] | @tsv' <<<"$items" >>"$WORK/managed" || return 1
   done
@@ -389,12 +371,13 @@ esac
 grep -h -B 14 'FAILED at:' "$STUDIES_DIR/1145/run/log.txt" 2>/dev/null | grep -E 'conflict|FAILED at:|error' | cut -c1-300 >>"$LOG"
 managed "$OUT/managed-after-study.tsv" || bad "could not list what $ARGO_MANAGER manages after the study"
 if ((rc == 0)); then
-  if grep -q "^CustomResourceDefinition.*platform\.lkhun9311\.github\.io" "$OUT/managed-after-study.tsv"; then
-    log "the definitions still name $ARGO_MANAGER for the fields this commit does not set, and this commit's fields are its own"
+  # A definition that is the same on both branches stays shared with $ARGO_MANAGER, so it is not asked who else owns one.
+  # An apply of this commit's definitions without a force succeeds only when no other owner holds another value.
+  if k apply --server-side --dry-run=server -f "$WORK/own-crd.yaml" >"$OUT/own-definitions-after-study.txt" 2>&1; then
+    ok "this commit's definitions are the cluster's, and applying them again without a force meets no other owner"
+  else
+    bad "this commit's definitions are not what the cluster holds after the study (own-definitions-after-study.txt)"
   fi
-  theirs=$(k get crd -o json 2>>"$LOG" | jq -r --arg m "$ARGO_MANAGER" '[.items[] | select(.spec.group == "platform.lkhun9311.github.io") |
-    select(any(.metadata.managedFields[]?; .manager == $m and (.fieldsV1["f:spec"] // {} | has("f:versions"))))] | length') || theirs=unread
-  [ "$theirs" = 0 ] && ok "no definition's versions are $ARGO_MANAGER's any more" || bad "$theirs definition(s) still have versions that $ARGO_MANAGER owns"
 fi
 
 log "== the session's clear after a study"

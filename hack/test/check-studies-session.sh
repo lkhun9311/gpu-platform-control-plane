@@ -31,6 +31,7 @@ case "$tool $*" in
   "gh api --paginate "*) echo 0 ;;
   "docker login"*) cat >/dev/null ;;
   "aws ecr get-login-password"*) echo stub ;;
+  "kubectl kustomize "*) cat "$2"/*.yaml ;;
   "aws ec2 describe-spot-price-history"*"--instance-types t3.large"*) [[ "${STUB_SPOT:-}" != none ]] || exit 1
     echo "[[\"z1\",\"0.0163\"],[\"z2\",\"${STUB_SPOT:-0.0400}\"]]" ;;
   *) echo "stub $tool refuses $*" >&2; exit 1 ;;
@@ -47,6 +48,33 @@ if ! { gt -C "$work/repo" init -q && gt -C "$work/repo" add -A && gt -C "$work/r
   exit 1
 fi
 
+# What the session's Argo CD would deploy: a remote whose main branch declares the root and one Application that leaves
+# what it deployed from the deploy branch.
+mkdir -p "$work/remote/config/argocd" "$work/remote/config/crd"
+cat >"$work/remote/config/argocd/applications.yaml" <<'EOF2'
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: gpu-platform-root, namespace: argocd, finalizers: [resources-finalizer.argocd.argoproj.io]}
+spec:
+  source: {repoURL: "https://example.invalid/gpu-platform-control-plane.git", targetRevision: main, path: config/argocd}
+  destination: {namespace: argocd}
+  syncPolicy: {automated: {}}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: gpu-platform-crds, namespace: argocd}
+spec:
+  source: {repoURL: "https://example.invalid/gpu-platform-control-plane.git", targetRevision: deploy, path: config/crd}
+  destination: {namespace: gpu-platform-control-plane-system}
+  syncPolicy: {automated: {}}
+EOF2
+echo "kind: CustomResourceDefinition" >"$work/remote/config/crd/definition.yaml"
+if ! { gt -C "$work/remote" init -q && gt -C "$work/remote" add -A && gt -C "$work/remote" commit -qm init && gt -C "$work/remote" branch deploy &&
+  gt -C "$work/repo" remote add origin "$work/remote"; }; then
+  echo "FAIL: could not make the remote that Argo CD deploys from"
+  exit 1
+fi
+
 # The least time is read from the library, so the two cannot come apart, and the figure the owner approves is pinned below.
 # shellcheck source=hack/lib/studies-session.sh
 . hack/lib/studies-session.sh
@@ -56,12 +84,14 @@ least=$STUDIES_MIN_TTL
 
 # rehearsal RESULT [SOURCE]: the session's repository holds one committed record of a rehearsal, sealed as
 # hack/meter-replicas/rehearse-eks-path.sh seals it, and nothing else under that directory.
+# The stub renders a directory as the session's own calls will see it, so the record and the gate agree on the digest.
 rehearsal() {
-  local id dir="$work/repo/$STUDIES_REHEARSALS/t"
+  local id seed dir="$work/repo/$STUDIES_REHEARSALS/t"
   id=${2:-$(cd "$work/repo" && studies_source_id)} || { echo "FAIL: studies_source_id: $id"; exit 1; }
+  seed=$(cd "$work/repo" && PATH="$work/bin:$PATH" STUB_CALLS=/dev/null studies_seed_id fetch) || { echo "FAIL: studies_seed_id: $seed"; exit 1; }
   rm -rf "$work/repo/results"
   mkdir -p "$dir"
-  printf 'source=%s\nresult=%s\n' "$id" "$1" >"$dir/rehearsal.txt"
+  printf 'source=%s\nseed=%s\nresult=%s\n' "$id" "$seed" "$1" >"$dir/rehearsal.txt"
   (cd "$dir" && sha256sum ./rehearsal.txt >SHA256SUMS)
   gt -C "$work/repo" add -A && gt -C "$work/repo" commit -qm rehearsal
 }
@@ -118,7 +148,7 @@ rm "$work/repo/dirty"
 # rehearsed NAME: studies_rehearsed refuses in the session's repository as it is now.
 rehearsed() {
   local why
-  if why=$(cd "$work/repo" && studies_rehearsed); then bad "$1: taken as rehearsed: $why"; else ok "$1: not taken as rehearsed"; fi
+  if why=$(cd "$work/repo" && PATH="$work/bin:$PATH" STUB_CALLS=/dev/null studies_rehearsed); then bad "$1: taken as rehearsed: $why"; else ok "$1: not taken as rehearsed"; fi
 }
 gt -C "$work/repo" rm -rq results && gt -C "$work/repo" commit -qm "no rehearsal"
 session "without a rehearsal" "no committed rehearsal passed for this source"
@@ -144,7 +174,20 @@ session "with a script changed since the rehearsal" "no committed rehearsal pass
 echo "the record says how" >"$work/repo/$STUDIES_REHEARSALS/README.md"
 rehearsal PASS
 gt -C "$work/repo" commit -q --allow-empty -m "a later commit that changes no rehearsed path"
-if why=$(cd "$work/repo" && studies_rehearsed); then ok "a rehearsal still counts after a commit that changes no rehearsed path"; else bad "a later commit undid the rehearsal: $why"; fi
+if why=$(cd "$work/repo" && PATH="$work/bin:$PATH" STUB_CALLS=/dev/null studies_rehearsed); then ok "a rehearsal still counts after a commit that changes no rehearsed path"; else bad "a later commit undid the rehearsal: $why"; fi
+# The images are built from the module files too, so a change of a dependency alone needs a new rehearsal.
+echo "module example.invalid/changed" >"$work/repo/go.mod"
+gt -C "$work/repo" add -A && gt -C "$work/repo" commit -qm "a dependency changed"
+session "with a dependency changed since the rehearsal" "no committed rehearsal passed for this source"
+rehearsal PASS
+# What Argo CD leaves comes from other branches, which can move after a rehearsal without this commit changing.
+echo "kind: CustomResourceDefinition # with a new field" >"$work/remote/config/crd/definition.yaml"
+gt -C "$work/remote" checkout -q deploy && gt -C "$work/remote" commit -qam "the deploy branch moved" && gt -C "$work/remote" checkout -q main
+session "with other definitions on the deploy branch since the rehearsal" "what Argo CD leaves has changed since"
+gt -C "$work/repo" remote set-url origin "$work/no-such-remote"
+session "with a remote that cannot be read" "what Argo CD would leave could not be read"
+gt -C "$work/repo" remote set-url origin "$work/remote"
+rehearsal PASS
 # The control: with every gate passed the session goes on to its images, whose script this copy does not hold.
 session "with everything in order, up to the images" "the images were not built or pushed"
 if grep -q '^docker login' "$work/calls" && grep -q 'cpu_node_count=2 -var=node_instance_type=t3.large -var=cpu_capacity_type=SPOT' "$work/ex/run/session.log"; then

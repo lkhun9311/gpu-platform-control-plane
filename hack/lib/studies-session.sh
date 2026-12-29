@@ -55,7 +55,10 @@ STUDY_1145_SETUP_S=2400
 STUDIES_SC=studies-gp3
 STUDIES_PROBE_NS=studies-probe
 # What a rehearsal vouches for: everything the images are built from, everything that is applied, and every script.
-STUDIES_SOURCE_PATHS=(cmd internal api config services Dockerfile Dockerfile.gateway Dockerfile.benchharness hack)
+# The module files, the ignore file and the Makefile are in it because the image builds read all four.
+STUDIES_SOURCE_PATHS=(cmd internal api config services Dockerfile Dockerfile.gateway Dockerfile.benchharness hack go.mod go.sum .dockerignore Makefile)
+# The remote whose branches the session's Argo CD deploys.
+STUDIES_SEED_REMOTE=origin
 # Where hack/meter-replicas/rehearse-eks-path.sh leaves its records, which are committed.
 STUDIES_REHEARSALS=results/kind-studies-eks-rehearsal
 
@@ -80,12 +83,81 @@ studies_source_id() {
   sha256sum <<<"$trees" | cut -d' ' -f1
 }
 
-# studies_rehearsed: the committed record of a rehearsal that passed for this source, or why there is none.
+# studies_seed_apps COMMIT DIR: one line for each Application that COMMIT's config/argocd declares, read from a copy in DIR.
+# The fields are its name, its file, cascade or orphan, automated or manual, the branch and the path it deploys from this
+# repository, its namespace, and whether Argo CD makes that namespace.
+# An orphan has no cascade finalizer, so what it deployed stays on the cluster when the Application is deleted.
+studies_seed_apps() {
+  mkdir -p "$2" && git archive -o "$2/argocd.tar" "$1" config/argocd && tar -x -f "$2/argocd.tar" -C "$2" || return 1
+  python3 -I - "$2/config/argocd" <<'EOF'
+import glob, sys, yaml
+for path in sorted(glob.glob(sys.argv[1] + "/*.yaml")):
+    for doc in yaml.safe_load_all(open(path)):
+        if not doc or doc.get("kind") != "Application":
+            continue
+        spec, meta = doc["spec"], doc["metadata"]
+        source = spec.get("source") or {}
+        own = "gpu-platform-control-plane" in source.get("repoURL", "") and source.get("path")
+        sync = spec.get("syncPolicy") or {}
+        print("\t".join([
+            meta["name"], path,
+            "cascade" if "resources-finalizer.argocd.argoproj.io" in (meta.get("finalizers") or []) else "orphan",
+            "automated" if "automated" in sync else "manual",
+            source.get("targetRevision", "-") if own else "-", source.get("path", "-") if own else "-",
+            (spec.get("destination") or {}).get("namespace", "-"),
+            "makes-namespace" if "CreateNamespace=true" in (sync.get("syncOptions") or []) else "-"]))
+EOF
+}
+
+# studies_seed_lines DIR [fetch]: what studies_seed_id digests, one line for each Application and one for what each
+# automated orphan deployed, or one line that says why it could not be read.
+studies_seed_lines() {
+  local tmp="$1" fetch="${2:-}" remote="$STUDIES_SEED_REMOTE" root apps name file cascade automated rev path ns makes sha render why
+  if [[ "$fetch" == fetch ]]; then
+    why="$(git fetch -q "$remote" main 2>&1)" || { echo "could not fetch main from $remote: ${why:0:200}"; return 1; }
+  fi
+  root="$(git rev-parse --verify -q "$remote/main^{commit}")" || { echo "there is no $remote/main to read the Applications from"; return 1; }
+  apps="$(studies_seed_apps "$root" "$tmp/root" 2>&1)" || { echo "could not read the Applications of $remote/main: ${apps:0:200}"; return 1; }
+  [[ -n "$apps" ]] || { echo "$remote/main declares no Application"; return 1; }
+  while IFS=$'\t' read -r name file cascade automated rev path ns makes; do
+    printf 'application\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$cascade" "$automated" "$rev" "$path" "$ns" "$makes"
+    [[ "$cascade" == orphan && "$automated" == automated && "$rev" != - ]] || continue
+    if [[ "$fetch" == fetch ]]; then
+      why="$(git fetch -q "$remote" "$rev" 2>&1)" || { echo "could not fetch $rev from $remote: ${why:0:200}"; return 1; }
+    fi
+    sha="$(git rev-parse --verify -q "$remote/$rev^{commit}")" || { echo "$name deploys $rev, and there is no $remote/$rev"; return 1; }
+    [[ "$path" == config/* ]] || { echo "$name deploys $path, which is not under config"; return 1; }
+    if [[ ! -d "$tmp/$sha" ]]; then
+      mkdir -p "$tmp/$sha" && git archive -o "$tmp/$sha.tar" "$sha" config && tar -x -f "$tmp/$sha.tar" -C "$tmp/$sha" ||
+        { echo "could not read config of $sha"; return 1; }
+    fi
+    render="$(kubectl kustomize "$tmp/$sha/$path" 2>&1)" || { echo "could not render $path of $rev: ${render:0:200}"; return 1; }
+    printf 'deployed\t%s\t%s\n' "$name" "$(sha256sum <<<"$render" | cut -d' ' -f1)"
+  done <<<"$apps"
+}
+
+# studies_seed_id [fetch]: one digest of what Argo CD leaves on the cluster when a study starts, or why there is none.
+# It covers the Applications that the main branch declares and the manifests of every automated orphan, rendered from the
+# branch that it names.
+# With fetch the branches are read from the remote first, because Argo CD deploys what the remote holds now and not what
+# this clone last saw.
+studies_seed_id() {
+  local tmp lines rc=0
+  tmp="$(mktemp -d)" || { echo "no temporary directory"; return 1; }
+  lines="$(studies_seed_lines "$tmp" "${1:-}")" || rc=1
+  rm -rf "$tmp"
+  ((rc == 0)) || { echo "$lines"; return 1; }
+  sha256sum <<<"$lines" | cut -d' ' -f1
+}
+
+# studies_rehearsed: the committed record of a rehearsal that passed for this source and from this handover, or why there is none.
 # The paid run of 2026-12-29 ended at an apply that no rehearsal had met, because none started from what Argo CD leaves.
+# What Argo CD leaves comes from other branches, so a record counts only while those still deploy what it started from.
 # A record counts only as it was sealed, so one that was edited to say PASS does not.
 studies_rehearsed() {
-  local id rec dir seen=""
+  local id seed rec dir seen="" stale=""
   id="$(studies_source_id)" || { echo "$id"; return 1; }
+  seed="$(studies_seed_id fetch)" || { echo "what Argo CD would leave could not be read: $seed"; return 1; }
   for rec in "$STUDIES_REHEARSALS"/*/rehearsal.txt; do
     [[ -e "$rec" ]] || continue
     grep -qxF -- "source=$id" "$rec" || continue
@@ -94,10 +166,15 @@ studies_rehearsed() {
     grep -qxF -- "result=PASS" "$rec" || continue
     git ls-files --error-unmatch -- "$rec" "$dir/SHA256SUMS" >/dev/null 2>&1 || continue
     grep -q ' \./rehearsal\.txt$' "$dir/SHA256SUMS" && (cd "$dir" && sha256sum --quiet -c SHA256SUMS) >/dev/null 2>&1 || continue
-    echo "the rehearsal in $dir passed for this source ($id)"
+    grep -qxF -- "seed=$seed" "$rec" || { stale="$dir"; continue; }
+    echo "the rehearsal in $dir passed for this source ($id) and from what Argo CD leaves now ($seed)"
     return 0
   done
-  echo "no committed rehearsal passed for this source ($id)${seen:+; $seen is of this source and did not pass, is not committed or is not as it was sealed}; run hack/meter-replicas/rehearse-eks-path.sh on this commit and commit its record"
+  if [[ -n "$stale" ]]; then
+    echo "$stale passed for this source, and what Argo CD leaves has changed since ($seed now); run hack/meter-replicas/rehearse-eks-path.sh again and commit its record"
+  else
+    echo "no committed rehearsal passed for this source ($id)${seen:+; $seen is of this source and did not pass, is not committed or is not as it was sealed}; run hack/meter-replicas/rehearse-eks-path.sh on this commit and commit its record"
+  fi
   return 1
 }
 
