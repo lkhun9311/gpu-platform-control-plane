@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -44,10 +45,11 @@ import (
 // The fixtures are built here and not taken from another test file, so this file changes only with what it tests.
 func weightedPair(annotation string) (stable, candidate *platformv1.InferenceDeployment) {
 	one := func(name, uid, image string, created int64) *platformv1.InferenceDeployment {
-		return &platformv1.InferenceDeployment{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "vision", Name: name, UID: types.UID(uid), CreationTimestamp: metav1.NewTime(time.Unix(created, 0))},
-			Spec:       platformv1.InferenceDeploymentSpec{Model: platformv1.InferenceModel{Name: "model-m"}, Image: image, Port: 8080},
+		d := &platformv1.InferenceDeployment{
+			Spec: platformv1.InferenceDeploymentSpec{Model: platformv1.InferenceModel{Name: "model-m"}, Image: image, Port: 8080},
 		}
+		d.Namespace, d.Name, d.UID, d.CreationTimestamp = "vision", name, types.UID(uid), metav1.NewTime(time.Unix(created, 0))
+		return d
 	}
 	stable, candidate = one("m", "uid-stable", "engine:1", 1000), one("m-canary", "uid-canary", "engine:2", 2000)
 	if annotation != "" {
@@ -356,12 +358,7 @@ func TestAScrapeLeavesTheEpochBeforeItReportsItsCounts(t *testing.T) {
 	dec.step.finish(here, nil, http.StatusOK, true, "", false)
 	dec.done()
 	has := func(lines []string, want string) bool {
-		for _, l := range lines {
-			if l == want {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(lines, want)
 	}
 	lines := collected(t, c)
 	for _, want := range []string{
@@ -475,9 +472,10 @@ func TestTheRequestPathReportsEachPickOnce(t *testing.T) {
 	stable.Namespace, candidate.Namespace = testTenantNS, testTenantNS
 	stable.Spec.Model.Name, candidate.Spec.Model.Name = testModel, testModel
 	candidate.Annotations = map[string]string{releasesteps.WeightAnnotation: shareOf(candidate, 100, "r1.1")}
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: testSecret, Namespace: testGatewayNS}, Data: map[string][]byte{testKey: []byte(testTenant)}}
-	policy := &platformv1.GPUQuotaPolicy{ObjectMeta: metav1.ObjectMeta{Name: "vision-policy"},
-		Spec: platformv1.GPUQuotaPolicySpec{Tenant: testTenant, TargetNamespace: testTenantNS}}
+	secret := &corev1.Secret{Data: map[string][]byte{testKey: []byte(testTenant)}}
+	secret.Name, secret.Namespace = testSecret, testGatewayNS
+	policy := &platformv1.GPUQuotaPolicy{Spec: platformv1.GPUQuotaPolicySpec{Tenant: testTenant, TargetNamespace: testTenantNS}}
+	policy.Name = "vision-policy"
 	s := &Server{Client: weightedClient(t, secret, policy, stable, candidate), Namespace: testGatewayNS, APIKeySecret: testSecret, buckets: newBucketRegistry()}
 	at := func(d *platformv1.InferenceDeployment, srv *httptest.Server) *BackendRef {
 		ref := backendRefOf(d)
@@ -487,11 +485,11 @@ func TestTheRequestPathReportsEachPickOnce(t *testing.T) {
 	// Only the addresses are swapped, for ones this process can reach; the weights are read as in production.
 	s.refsOverride = func(string) []*BackendRef { return []*BackendRef{at(stable, old), at(candidate, canary)} }
 	s.markReady()
-	client := context.Background()
+	caller := context.Background()
 	send := func() int {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"`+testModel+`","messages":[{"role":"user","content":"hello"}]}`))
-		r = r.WithContext(client)
+		r = r.WithContext(caller)
 		r.Header.Set("Authorization", "Bearer "+testKey)
 		rr := httptest.NewRecorder()
 		s.Handler().ServeHTTP(rr, r)
@@ -511,10 +509,10 @@ func TestTheRequestPathReportsEachPickOnce(t *testing.T) {
 	// The client gives up while the candidate has not answered: the attempt fails, and that is no finding about the candidate.
 	answer = 0
 	var leave context.CancelFunc
-	client, leave = context.WithTimeout(context.Background(), 100*time.Millisecond)
+	caller, leave = context.WithTimeout(context.Background(), 100*time.Millisecond)
 	send()
 	leave()
-	client = context.Background()
+	caller = context.Background()
 	if got := counts(candidate, "r1.1"); got != (stepCounts{started: 3, ok: 1, failed: 1, unjudged: 1}) {
 		t.Fatalf("a client that left: counts %+v", got)
 	}

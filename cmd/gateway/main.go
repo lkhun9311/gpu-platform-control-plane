@@ -548,12 +548,9 @@ func main() {
 		os.Exit(1)
 	}
 	// A backend can choose its own admission, so the process-wide mode above no longer says what every request gets.
-	if err := s.RegisterBackendAdmissionMetric(); err != nil {
-		log.Error(err, "register the backend admission gauge")
-		os.Exit(1)
-	}
-	if err := s.RegisterReleaseStepMetric(); err != nil {
-		log.Error(err, "register the release step counts")
+	// A release reads its evidence from the step counts, so a gateway that cannot report them does not start either.
+	if err := errors.Join(s.RegisterBackendAdmissionMetric(), s.RegisterReleaseStepMetric()); err != nil {
+		log.Error(err, "register the backend admission gauge and the release step counts")
 		os.Exit(1)
 	}
 	s.ReportBackendState(admissionReportBackendState)

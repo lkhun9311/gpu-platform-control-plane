@@ -25,7 +25,6 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -119,9 +118,10 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 	defer cancel()
 
 	deployment := func(name, uri string) *platformv1.InferenceDeployment {
-		return &platformv1.InferenceDeployment{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: name},
-			Spec: platformv1.InferenceDeploymentSpec{Model: platformv1.InferenceModel{Name: "m", StorageURI: uri},
-				Image: "registry.example/engine:1", GPUCount: 1, Replicas: 2}}
+		d := &platformv1.InferenceDeployment{Spec: platformv1.InferenceDeploymentSpec{Model: platformv1.InferenceModel{Name: "m", StorageURI: uri},
+			Image: "registry.example/engine:1", GPUCount: 1, Replicas: 2}}
+		d.Namespace, d.Name = "default", name
+		return d
 	}
 	for _, d := range []*platformv1.InferenceDeployment{deployment("m", "s3://models/m/1"), deployment("m-canary", "s3://models/m/2")} {
 		if err := cl.Create(ctx, d); err != nil {

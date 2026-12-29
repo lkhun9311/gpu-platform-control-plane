@@ -21,8 +21,6 @@ import (
 	"testing"
 	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
 
@@ -309,8 +307,9 @@ func TestBeginNeedsAProvenCandidateAndAPlan(t *testing.T) {
 // A record is acted on only when it could have been written here for this object.
 func TestReadStateRefusesARecordItCouldNotHaveWritten(t *testing.T) {
 	object := func(record string) *platformv1.InferenceDeployment {
-		return &platformv1.InferenceDeployment{ObjectMeta: metav1.ObjectMeta{Name: cand.Name, UID: "uid-c",
-			Annotations: map[string]string{RecordAnnotation: record}}}
+		d := &platformv1.InferenceDeployment{}
+		d.Name, d.UID, d.Annotations = cand.Name, "uid-c", map[string]string{RecordAnnotation: record}
+		return d
 	}
 	encode := func(s State) string {
 		raw, err := json.Marshal(s)

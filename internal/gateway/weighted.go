@@ -314,8 +314,8 @@ func (t *stepTally) judge(how func(*stepCounts)) {
 }
 
 // endedHere reports whether the client or the gateway's own lease ended the request, whatever the attempt then reported.
-func endedHere(client context.Context, leaseLost *atomic.Bool) bool {
-	return client.Err() != nil || (leaseLost != nil && leaseLost.Load())
+func endedHere(caller context.Context, leaseLost *atomic.Bool) bool {
+	return caller.Err() != nil || (leaseLost != nil && leaseLost.Load())
 }
 
 // failed is a failed attempt.
@@ -323,8 +323,8 @@ func endedHere(client context.Context, leaseLost *atomic.Bool) bool {
 // The picked backend is always attempted first, so the first failure is its own, also when a fallback then rescues the request.
 // A later one is the fallback's, and finds the pick judged already.
 // An attempt the client or the gateway's own lease ended is reported as a failure too, and is no finding about the backend.
-func (t *stepTally) failed(client context.Context, leaseLost *atomic.Bool) {
-	if endedHere(client, leaseLost) {
+func (t *stepTally) failed(caller context.Context, leaseLost *atomic.Bool) {
+	if endedHere(caller, leaseLost) {
 		return
 	}
 	t.judge(func(c *stepCounts) { c.failed++ })
@@ -336,11 +336,11 @@ func (t *stepTally) failed(client context.Context, leaseLost *atomic.Bool) {
 // A reply the client left or the gateway's own lease cut is none either.
 // A 5xx counts although no failure was reported for it, because an engine's own 503 is passed on as an answer.
 // After a failure was counted this changes nothing, so a fallback's answer is never taken for the pick's.
-func (t *stepTally) finish(client context.Context, leaseLost *atomic.Bool, code int, answered bool, cut string, refused bool) {
+func (t *stepTally) finish(caller context.Context, leaseLost *atomic.Bool, code int, answered bool, cut string, refused bool) {
 	switch {
 	// With no cause named, a client that is gone or a lease that was lost is the cause.
 	// The gateway answers 502 itself for an attempt it cancelled before the headers, and that is not the engine's answer.
-	case refused, cut == cutShortClient, cut == cutShortLease, cut == "" && endedHere(client, leaseLost):
+	case refused, cut == cutShortClient, cut == cutShortLease, cut == "" && endedHere(caller, leaseLost):
 		t.judge(func(c *stepCounts) { c.unjudged++ })
 	case cut != "":
 		t.judge(func(c *stepCounts) { c.failed++ })
