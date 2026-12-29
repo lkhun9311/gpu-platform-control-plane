@@ -319,6 +319,12 @@ describe("Home", () => {
     expect(screen.getByRole("link", { name: "1 more in alarm" })).toBeInTheDocument();
   });
 
+  it("gives the count of the other alarms as a lower bound when the list was cut", async () => {
+    open("#/home", draw, { listAlarms: () => live({ ...sampleAlarms(NOW), alarms: sampleAlarms(NOW).alarms.map((a) => ({ ...a, state: "firing" as const })), truncated: true }) });
+    expect(await screen.findByRole("link", { name: /^at least \d+ more in alarm$/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^\d+ more in alarm$/ })).toBeNull();
+  });
+
   it("shows a dash and the reason for a figure whose source failed, and never a zero", async () => {
     open("#/home", draw, { getUsage: () => Promise.reject(new ApiError(503, "down")), listDeployments: () => never() });
     const tiles = await screen.findByRole("list", { name: "Key figures" });

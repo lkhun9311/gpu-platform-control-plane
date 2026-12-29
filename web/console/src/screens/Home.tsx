@@ -59,7 +59,7 @@ function TopAlarm({ api, alarms }: { api: ConsoleApi; alarms: Alarms }) {
     <>
       {alarms.error && <ErrorState error={alarms.error} staleSince={alarms.updatedAt} onRetry={alarms.refresh} />}
       {top ? (
-        <AlarmCard key={top.name} api={api} name={top.name} summary={top.summary || top.name} description={top.description} more={urgent.length - 1} alarms={urgent.filter((a) => a.name === top.name)} />
+        <AlarmCard key={top.name} api={api} name={top.name} summary={top.summary || top.name} description={top.description} more={urgent.length - 1} cut={list.truncated && urgent.length === list.alarms.length} alarms={urgent.filter((a) => a.name === top.name)} />
       ) : (
         <section className="panel calm" aria-label="Alarms">
           <StatusPill tone={pending + unknown > 0 ? "warn" : list.alarms.length > 0 ? "ok" : "neutral"}>{list.alarms.length === 0 ? "No alarm is set up" : "No alarm is firing"}</StatusPill>
@@ -70,7 +70,7 @@ function TopAlarm({ api, alarms }: { api: ConsoleApi; alarms: Alarms }) {
   );
 }
 
-function AlarmCard({ api, name, summary, description, more, alarms }: { api: ConsoleApi; name: string; summary: string; description: string; more: number; alarms: Parameters<typeof startMarks>[0] }) {
+function AlarmCard({ api, name, summary, description, more, cut, alarms }: { api: ConsoleApi; name: string; summary: string; description: string; more: number; cut: boolean; alarms: Parameters<typeof startMarks>[0] }) {
   const top = alarms[0];
   return (
     // An alarm the server has no graph for is not asked for one, and its text has the whole width.
@@ -83,7 +83,8 @@ function AlarmCard({ api, name, summary, description, more, alarms }: { api: Con
           <Button variant="primary" href={link("alarms", name)}>
             Investigate
           </Button>
-          {more > 0 && <Button href={link("alarms")}>{`${more} more in alarm`}</Button>}
+          {/* The firing ones come first, so a list cut within them has only some of them and the count is a lower bound. */}
+          {(more > 0 || cut) && <Button href={link("alarms")}>{cut ? (more > 0 ? `at least ${more} more in alarm` : "more may be in alarm") : `${more} more in alarm`}</Button>}
         </div>
       </div>
       {top?.graph && <AlarmCardFigure api={api} name={name} alarms={alarms} />}
