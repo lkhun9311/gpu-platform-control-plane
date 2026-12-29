@@ -232,7 +232,7 @@ func (t *streamTrace) resolved(model string) {
 	}
 	// The rules add clients that gave up to the streams this histogram timed, and a sum over an absent series is empty.
 	// A model whose clients all leave during an admission hold has timed none, and its lateness would then be reported nowhere.
-	timeToFirstContent.WithLabelValues(t.tenant, model)
+	timeToFirstContent.WithLabelValues(model)
 }
 
 // left is the outcome of a client that went away, by whether it had already waited past the objective for nothing.

@@ -168,7 +168,7 @@ func streamingUpstream() *httptest.Server {
 // Issue #709: the latency series must cover the interval their names claim, from the handler's entry to the first byte the client could receive.
 // Each fixture delays exactly one step and checks the delay lands in the histogram that owns it and nowhere it does not belong, against what a real client observed.
 var _ = Describe("gateway latency intervals", func() {
-	labels := map[string]string{"tenant": testTenant, "model": testModel}
+	labels := map[string]string{"model": testModel}
 
 	It("counts a slow policy lookup in first-byte, duration and the policy stage", func() {
 		upstream := streamingUpstream()
