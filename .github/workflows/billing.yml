@@ -4,6 +4,8 @@ name: Billing
 # ProtoContractTest is the check that a field billing reads was not removed or renumbered.
 on:
   push:
+    # dev and main only: a feature branch is checked through its pull request, once for each commit.
+    branches: [dev, main]
     paths:
       - .github/workflows/billing.yml
       - services/billing/**

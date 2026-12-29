@@ -771,6 +771,10 @@ workflow-checks: actionlint ## Lint the workflows, and run the checks that read 
 	@# The CI job runs this validation as parallel shards, and a check that no shard runs is a check that was dropped.
 	@# This compares what the shards would run with what infra-validate would run, command by command and harness by harness.
 	bash hack/test/check-infra-shards.sh
+	@# A push starts a workflow on dev and main only, and the two checks main requires must report on every pull request.
+	bash hack/test/check-ci-triggers.sh
+	@# The secret scan reads a pull request's own commits, and this runs that choice and the scan on scratch repositories.
+	bash hack/test/check-secret-scan-range.sh
 
 # The recipe is one line and its comments are up here, so that a dry run prints one line the shard check can tell from a check's commands.
 # The lookup refuses an unknown name, and make is never started without targets, where it would build the default goal.

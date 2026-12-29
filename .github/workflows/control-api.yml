@@ -4,6 +4,8 @@ name: Control API
 # there runs this suite too.
 on:
   push:
+    # dev and main only: a feature branch is checked through its pull request, once for each commit.
+    branches: [dev, main]
     paths:
       - .github/workflows/control-api.yml
       - services/control-api/**
