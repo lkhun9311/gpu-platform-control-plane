@@ -25,10 +25,12 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	dto "github.com/prometheus/client_model/go"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/incident"
 )
@@ -44,25 +46,17 @@ const logCheckHelp = `platformctl log-check says whether lines that a gateway wr
 
 // logCheck keeps the metrics of the last answer.
 type logCheck struct {
-	namespace               string
-	missing, silent, newest *prometheus.GaugeVec
-	answered                prometheus.Gauge
+	namespace string
+	last      atomic.Pointer[prometheus.Registry]
 }
 
-func newLogCheck(reg prometheus.Registerer, namespace string) *logCheck {
-	vec := func(name, help string) *prometheus.GaugeVec {
-		g := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "gpuaas_log_check_" + name, Help: help}, []string{"namespace", "pod"})
-		reg.MustRegister(g)
-		return g
-	}
-	c := &logCheck{
-		namespace: namespace,
-		missing:   vec("lines_missing", "Gateway request lines whose numbers show that they were written and that the log store does not hold, in the window that is looked at."),
-		silent:    vec("silent", "1 when a process of this gateway Pod stopped appearing in the log store without saying that it ended."),
-		newest:    vec("newest_line_timestamp_seconds", "Time of the newest numbered line the log store holds of this gateway Pod."),
-		answered:  prometheus.NewGauge(prometheus.GaugeOpts{Name: "gpuaas_log_check_last_success_timestamp_seconds", Help: "When the last question was asked that the log store answered, and 0 if it never did."}),
-	}
-	reg.MustRegister(c.answered)
+// Gather gives the metrics of one answer.
+// Each answer has a registry of its own, so a scrape never sees the numbers of one beside the time of another.
+func (c *logCheck) Gather() ([]*dto.MetricFamily, error) { return c.last.Load().Gather() }
+
+func newLogCheck(namespace string) *logCheck {
+	c := &logCheck{namespace: namespace}
+	c.take(nil, time.Unix(0, 0))
 	return c
 }
 
@@ -70,9 +64,17 @@ func newLogCheck(reg prometheus.Registerer, namespace string) *logCheck {
 // A failed question is not passed here, so the last answer stays and only its age grows.
 // asked is when the question began: a slow answer says nothing about the lines that came while it was on its way.
 func (c *logCheck) take(pods map[string]incident.PodLines, asked time.Time) {
-	for _, g := range []*prometheus.GaugeVec{c.missing, c.silent, c.newest} {
-		g.Reset()
+	reg := prometheus.NewRegistry()
+	vec := func(name, help string) *prometheus.GaugeVec {
+		g := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "gpuaas_log_check_" + name, Help: help}, []string{"namespace", "pod"})
+		reg.MustRegister(g)
+		return g
 	}
+	missingLines := vec("lines_missing", "Gateway request lines whose numbers show that they were written and that the log store does not hold, in the window that is looked at.")
+	silentPods := vec("silent", "1 when a process of this gateway Pod stopped appearing in the log store without saying that it ended.")
+	newest := vec("newest_line_timestamp_seconds", "Time of the newest numbered line the log store holds of this gateway Pod.")
+	answered := prometheus.NewGauge(prometheus.GaugeOpts{Name: "gpuaas_log_check_last_success_timestamp_seconds", Help: "When the last question was asked that the log store answered, and 0 if it never did."})
+	reg.MustRegister(answered)
 	for pod, p := range pods {
 		missing, silent := 0.0, 0.0
 		for _, g := range p.Gaps {
@@ -84,11 +86,12 @@ func (c *logCheck) take(pods map[string]incident.PodLines, asked time.Time) {
 				missing += float64(max(g.Lines, 1))
 			}
 		}
-		c.missing.WithLabelValues(c.namespace, pod).Set(missing)
-		c.silent.WithLabelValues(c.namespace, pod).Set(silent)
-		c.newest.WithLabelValues(c.namespace, pod).Set(float64(p.Newest.UnixMilli()) / 1000)
+		missingLines.WithLabelValues(c.namespace, pod).Set(missing)
+		silentPods.WithLabelValues(c.namespace, pod).Set(silent)
+		newest.WithLabelValues(c.namespace, pod).Set(float64(p.Newest.UnixMilli()) / 1000)
 	}
-	c.answered.Set(float64(asked.UnixMilli()) / 1000)
+	answered.Set(float64(asked.UnixMilli()) / 1000)
+	c.last.Store(reg)
 }
 
 func checkLogs(ctx context.Context, out io.Writer, args []string) error {
@@ -126,11 +129,10 @@ func checkLogs(ctx context.Context, out io.Writer, args []string) error {
 		return printGaps(out, pods)
 	}
 
-	reg := prometheus.NewRegistry()
-	c := newLogCheck(reg, s.GatewayNamespace)
+	c := newLogCheck(s.GatewayNamespace)
 	failed := make(chan error, 1)
 	mux := http.NewServeMux()
-	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+	mux.Handle("/metrics", promhttp.HandlerFor(c, promhttp.HandlerOpts{}))
 	srv := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() { failed <- srv.ListenAndServe() }()
 	defer func() { _ = srv.Close() }()

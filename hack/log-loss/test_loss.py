@@ -187,6 +187,12 @@ class Holds(unittest.TestCase):
                 with self.assertRaisesRegex(s.NoResult, "started again"):
                     c.score()
 
+    def test_a_store_that_started_in_the_second_of_an_answer_may_have_started_after_it(self):
+        c = Cell("collector")
+        c.meta["store_started"] = next(w["t"] for w in c.watch() if w["t"] >= RESTORED and "held" in w)
+        with self.assertRaisesRegex(s.NoResult, "started again"):
+            c.score()
+
     def test_an_answer_that_was_long_on_its_way_counts_from_its_end(self):
         """What it holds can have come until the answer was complete."""
         c = Cell("store")
@@ -432,7 +438,7 @@ class Refuses(unittest.TestCase):
     def test_a_gateway_that_was_not_scraped_all_the_time_is_not_taken_for_a_quiet_one(self):
         for name in ("store", "healthy", "node", "rotate", "flood"):
             for series in ("written", "newest", "missing", "silent"):
-                for lo, hi in ((0, 70), (100, 140), (END - T0 - 40, END - T0 + 1), (16, END - T0 + 1)):
+                for lo, hi in ((0, 95), (100, 140), (END - T0 - 40, END - T0 + 1), (16, END - T0 + 1)):
                     if series == "written" and (name == "node" or name == "healthy" and lo > 270):
                         continue
                     with self.subTest(cell=name, series=series, hole=lo):
@@ -456,10 +462,17 @@ class Refuses(unittest.TestCase):
             c = Cell(name)
             c.checked = END - 61
             self.no_result(c, "no answer near the end")
-        # One failed scrape is no hole.
+        # One failed scrape is no hole, and neither is the first one after the minute in which the Pod is found.
+        for missed in ([120], [15, 45, 60], [15, 30, 45, 60]):
+            with self.subTest(missed=missed):
+                c = Cell("store")
+                c.unscraped = lambda s_, t, missed=missed: t - T0 in missed
+                self.assertEqual(c.score()["refuted"], [])
+
+    def test_the_check_must_cover_the_last_line_that_is_wanted(self):
         c = Cell("store")
-        c.unscraped = lambda s_, t: t == T0 + 120
-        self.assertEqual(c.score()["refuted"], [])
+        c.load["p-team-a-3"]["ended"] = END - 60
+        self.no_result(c, "after the last lines had settled")
 
     def test_every_request_after_the_kill_is_counted_as_unsettled(self):
         c = Cell("node")

@@ -180,7 +180,7 @@ A pause over two rotations still loses a file.
 No prediction, bound or rule of refutation is changed.
 The whole study of 24 cells has to be run again for a verdict on the changed system.
 
-Three reviews after that, on 2026-12-29 and before the second registered run, changed twelve more things.
+Four reviews after that, on 2026-12-29 and 30 and before the second registered run, changed sixteen more things.
 
 | First written | What it could hide | Now |
 |---|---|---|
@@ -196,6 +196,10 @@ Three reviews after that, on 2026-12-29 and before the second registered run, ch
 | The catch-up was the start of the first question whose answer held all old lines | The answer can hold what came while it was on its way, and lines can still come after it | It is the end of the first answer after which no later one lacks an old line |
 | The log check showed when its answer had come | A slow answer looked as if it covered the lines that came meanwhile | It shows when the question was asked |
 | Nothing said whether the gauge behind GatewayLogSilent had been read | An alert without its series is as quiet as one with no reason to fire | It is read for the whole cell, as the others are |
+| The check had to cover the recovery and the end of the cell | A recovery that is seen at once says nothing of the lines that came later | It must also cover the end of the last proven request, 60 s after it |
+| The start of the store was compared as it is given, in whole seconds | An answer in the second of the start could be from before it | The start counts as one second later |
+| The number of missing lines and the time of the check were set one after the other | A scrape in between showed an old number beside a new time | A scrape shows one answer whole |
+| A series had to be there from half a minute after the start | A Pod is found within the first minute, so a whole cell could be thrown away | One scrape may fail from the first minute on |
 
-The third one and the one before the last are changes to the product.
+The third one, the one about when the check shows its answer and the one about a scrape between two numbers are changes to the product.
 The third was checked against the shipped store with one line that was lost 3 s before the time: the report named it with the steps cut elsewhere and names nothing now.

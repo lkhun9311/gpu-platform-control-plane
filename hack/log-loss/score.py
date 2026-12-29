@@ -185,7 +185,8 @@ def catch_up(meta, lines, watch):
         times.setdefault((r["log_writer"], r["line_no"]), seconds(r["_time"]))
     asked = [w for w in watch if w["t"] >= meta["restored"]]
     # A store that starts again can drop a line it held while another arrives, and the counts would not show it.
-    if any("held" in w and w["t"] < meta["store_started"] for w in asked):
+    # Kubernetes gives the start in whole seconds, so it can have been up to one second later than it says.
+    if any("held" in w and w["t"] < meta["store_started"] + 1 for w in asked):
         raise NoResult("the store started again after it had answered")
     last, caught = meta["restored"], None
     for w in asked:
@@ -219,18 +220,17 @@ def told(d, meta, cell):
         if answer.get("status") != "success":
             raise NoResult(f"Prometheus did not answer about {name}")
         series[name] = answer["data"]["result"]
-    # An alert that nobody could evaluate is not one that stayed quiet.
+    # An alert that nobody could evaluate is not one that stayed quiet, so each of these must have been read.
     mine = {name: [s for s in series[name] if s["metric"].get("pod") == pod] for name in ("written", "newest", "missing", "silent")}
-    if not all(mine.values()):
-        raise NoResult("Prometheus has no series of this gateway, so its silence says nothing")
     # Its own series end with the gateway: with its node, or when the healthy cell stops it in good order after the load.
     gone = meta["fault"] if cell["fault"] == "node" else meta["begin"] + LOAD_S if meta["cell"] == "healthy" else meta["end"]
     for name, until in (("written", gone), ("newest", meta["end"]), ("missing", meta["end"]), ("silent", meta["end"])):
         at = sorted(v[0] for s in mine[name] for v in s["values"])
-        seen = [meta["begin"] + FOUND_S - SCRAPE_GAP_S, *(t for t in at if t <= until), until]
-        if name == "written" and until < meta["begin"] + FOUND_S:
-            seen = [until - SCRAPE_GAP_S, *seen[1:]]
-        if at[0] > max(seen[0] + SCRAPE_GAP_S, meta["begin"]) or any(b - a > SCRAPE_GAP_S for a, b in zip(seen, seen[1:])):
+        # The first minute is for finding the Pod, and one scrape may fail from then on.
+        since = min(meta["begin"] + FOUND_S, until - SCRAPE_GAP_S)
+        inside = [t for t in at if since <= t <= until]
+        seen = [since, *inside, until]
+        if not inside or any(b - a > SCRAPE_GAP_S for a, b in zip(seen, seen[1:])):
             raise NoResult(f"Prometheus did not read {name!r} of this gateway for the whole cell, so its silence says nothing")
     # The value is the time of the evaluation itself, so a scrape that repeats an old one adds nothing.
     ran = sorted({float(v[1]) for s in series["evaluated"] for v in s["values"]})
@@ -315,6 +315,9 @@ def score(d, name):
     catch = None if cell["fault"] in (None, "node") else catch_up(meta, lines, watch)
     if catch is not None and checked < meta["restored"] + catch + SETTLE_S:
         raise NoResult("the log check had no answer after the store caught up, so its numbers are old")
+    # A match can come at once and hold while requests go on, so the check must also cover the last line that is wanted.
+    if checked < max(sent[i]["ended"] for i in sure) + SETTLE_S:
+        raise NoResult("the log check had no answer after the last lines had settled, so its numbers are old")
     refuted = judge(cell, tenants, alerts, missing, named, len(unsettled), meta["end"] - meta["begin"])
     return {"tenants": tenants, "unsettled_requests": len(unsettled), "catch_up_s": catch, "alerts": alerts,
             "missing_by_number": missing, "report": named, "rotations": len(rotations(meta, cell)), "refuted": refuted}

@@ -27,11 +27,11 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/incident"
@@ -85,8 +85,7 @@ func TestLogCheckOnce(t *testing.T) {
 //
 // Mutations that turn this red: keep a Pod that is gone; count a gap without a number as none; let silence count as lines.
 func TestLogCheckMetrics(t *testing.T) {
-	reg := prometheus.NewRegistry()
-	c := newLogCheck(reg, "gw")
+	c := newLogCheck("gw")
 	at := time.Unix(1000, 0)
 	c.take(map[string]incident.PodLines{"old": {Newest: at}}, at)
 	c.take(map[string]incident.PodLines{
@@ -110,9 +109,45 @@ gpuaas_log_check_newest_line_timestamp_seconds{namespace="gw",pod="b"} 1000
 # TYPE gpuaas_log_check_last_success_timestamp_seconds gauge
 gpuaas_log_check_last_success_timestamp_seconds 1000
 `
-	if err := testutil.GatherAndCompare(reg, strings.NewReader(want)); err != nil {
+	if err := testutil.GatherAndCompare(c, strings.NewReader(want)); err != nil {
 		t.Error(err)
 	}
+}
+
+// Every scrape shows the number and the time of one answer, whatever is taken meanwhile.
+//
+// Mutation that turns this red: store the registry before the gauges are set.
+func TestLogCheckIsScrapedAsOneAnswer(t *testing.T) {
+	c := newLogCheck("gw")
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for i := 1; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+				c.take(map[string]incident.PodLines{"a": {Gaps: []incident.LineGap{{To: time.Unix(1, 0), Lines: int64(i)}}}}, time.Unix(int64(i), 0))
+			}
+		}
+	})
+	for range 20000 {
+		families, err := c.Gather()
+		if err != nil {
+			t.Error(err)
+			break
+		}
+		got := map[string]float64{}
+		for _, f := range families {
+			got[f.GetName()] = f.GetMetric()[0].GetGauge().GetValue()
+		}
+		if missing, at := got["gpuaas_log_check_lines_missing"], got["gpuaas_log_check_last_success_timestamp_seconds"]; missing != at {
+			t.Errorf("one scrape shows the number of answer %v and the time of answer %v", missing, at)
+			break
+		}
+	}
+	close(stop)
+	wg.Wait()
 }
 
 // Mutation that turns this red: take the time after the answer.
