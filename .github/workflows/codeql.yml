@@ -70,8 +70,10 @@ jobs:
       - name: Build the JVM services
         if: matrix.language == 'java-kotlin'
         run: |
+          # CodeQL's extractor works inside the Kotlin compiler, which ran out of the 512 MB that Gradle gives a build by default.
           for service in control-api billing; do
-            (cd "services/$service" && ./gradlew --no-daemon --no-build-cache clean classes --console=plain)
+            (cd "services/$service" && ./gradlew --no-daemon --no-build-cache clean classes --console=plain \
+              -Dorg.gradle.jvmargs=-Xmx4g -Dkotlin.daemon.jvmargs=-Xmx4g)
           done
 
       - name: Analyze
