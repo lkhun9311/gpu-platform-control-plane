@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
@@ -48,7 +49,14 @@ private const val RESTORED = 3L
 class ReleaseGateTest {
 
     /** One status of [generation], with two replicas that say they serve [uri]. */
-    private fun status(generation: Long, state: RolloutState, uri: String, uid: String = UID, now: Long = generation) =
+    private fun status(
+        generation: Long,
+        state: RolloutState,
+        uri: String,
+        uid: String = UID,
+        now: Long = generation,
+        engine: String = "engine:v1",
+    ) =
         rolloutStatus {
             targetGeneration = generation
             this.generation = now
@@ -60,7 +68,7 @@ class ReleaseGateTest {
                         this.pod = pod
                         matches = state == RolloutState.ROLLOUT_STATE_READY
                         storageUri = uri
-                        image = "engine:v1"
+                        image = engine
                     }
                 }
             }
@@ -129,6 +137,9 @@ class ReleaseGateTest {
     private val server = Scripted()
     private val cancel = CompletableDeferred<Unit>()
 
+    /** Given each line the gate prints, at the moment it prints it. */
+    private var onLine: (String) -> Unit = {}
+
     /** Short enough that a case which waits for a budget takes about a second. */
     private val budgets = GateBudgets(
         baseline = Duration.ofMillis(600),
@@ -150,7 +161,7 @@ class ReleaseGateTest {
                     runGate(
                         ModelReleaseServiceCoroutineStub(channel), Metadata(),
                         GateRequest("serving-a", "chat", "r2", R2, run = "run-7"), "tenant-key", budgets, cancel,
-                    )
+                    ) { onLine(it) }
                 }
             }
         } finally {
@@ -361,6 +372,7 @@ class ReleaseGateTest {
                 generation = CANDIDATE
                 uid = UID
                 current = releaseSpec { storageUri = "stub://chat/pinned" }
+                previous = releaseSpec { storageUri = R1 }
             }
         }
         // The stream would say READY, for whatever the object now holds.
@@ -420,6 +432,115 @@ class ReleaseGateTest {
         }
         assertExit(gate(), EXIT_CANCELLED)
         assertThat(server.rollbacks).hasSize(1)
+    }
+
+    /** The end of the budget is judged by a read made then, and that read can also find the candidate served. */
+    @Test
+    fun aCandidateServedAtTheLastReadPasses() {
+        server.candidate = { n ->
+            if (n == 0) open(status(CANDIDATE, RolloutState.ROLLOUT_STATE_PROGRESSING, R2)) else ended(ready(CANDIDATE, R2))
+        }
+        assertExit(gate(), EXIT_SERVED)
+        assertThat(server.rollbacks).isEmpty()
+    }
+
+    /** The mismatch was seen on a stream that stayed open, and the read at the end of the budget could not confirm it. */
+    @Test
+    fun aMismatchTheLastReadCannotConfirmIsUnknown() {
+        server.candidate = { n ->
+            if (n == 0) open(status(CANDIDATE, RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, R1)) else flow { refuse(Status.Code.UNAVAILABLE) }
+        }
+        assertExit(gate(), EXIT_UNKNOWN_RESTORED)
+    }
+
+    @Test
+    fun anObjectThatIsGoneIsSuperseded() {
+        server.candidate = { flow { refuse(Status.Code.NOT_FOUND) } }
+        assertExit(gate(), EXIT_SUPERSEDED)
+        assertThat(server.rollbacks).isEmpty()
+    }
+
+    /**
+     * Admission rewrote the kept release before the create answered, so the create and the rollback agree with each
+     * other and only the baseline's own replicas say what was served before.
+     */
+    @Test
+    fun aRestoreToAKeptReleaseThatWasRewrittenIsNotARestore() {
+        val other = "stub://chat/r9"
+        server.candidate = { ended(status(CANDIDATE, RolloutState.ROLLOUT_STATE_FAILED, R2)) }
+        server.onCreate = {
+            release {
+                generation = CANDIDATE
+                uid = UID
+                current = releaseSpec { storageUri = R2 }
+                previous = releaseSpec { storageUri = other }
+            }
+        }
+        server.onRollback = {
+            release {
+                generation = RESTORED
+                uid = UID
+                current = releaseSpec { storageUri = other }
+            }
+        }
+        server.restored = { ended(ready(RESTORED, other)) }
+        assertExit(gate(), EXIT_NOT_RESTORED)
+    }
+
+    /** An engine that does not say its address gives the same evidence for two releases, so the answers are compared too. */
+    @Test
+    fun aRollbackThatWroteAnotherReleaseThanTheCreateKeptIsNotARestore() {
+        server.candidate = { ended(status(CANDIDATE, RolloutState.ROLLOUT_STATE_FAILED, R2)) }
+        server.onRollback = {
+            release {
+                generation = RESTORED
+                uid = UID
+                current = releaseSpec { storageUri = "stub://chat/r9" }
+            }
+        }
+        assertExit(gate(), EXIT_NOT_RESTORED)
+    }
+
+    @Test
+    fun aRestoreOnAnotherImageIsNotARestore() {
+        server.candidate = { ended(status(CANDIDATE, RolloutState.ROLLOUT_STATE_FAILED, R2)) }
+        server.restored = { ended(status(RESTORED, RolloutState.ROLLOUT_STATE_READY, R1, engine = "engine:v2")) }
+        assertExit(gate(), EXIT_NOT_RESTORED)
+    }
+
+    /** The cancellation arrives while the gate is saying that the object was superseded, after which nothing may be sent. */
+    @Test
+    fun cancelledAsTheObjectIsSupersededSendsNoRollback() {
+        server.candidate = { flow { refuse(Status.Code.ABORTED) } }
+        onLine = { if (it.contains("SUPERSEDED")) cancel.complete(Unit) }
+        gate()
+        assertThat(cancel.isCompleted).isTrue()
+        assertThat(server.rollbacks).isEmpty()
+    }
+
+    /** UNAVAILABLE does not say the rollback was not written. */
+    @Test
+    fun aCancellationRollbackThatIsNotAnsweredIsNotCalledRefused() {
+        server.candidate = {
+            flow {
+                cancel.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        server.onRollback = { refuse(Status.Code.UNAVAILABLE) }
+        val outcome = gate()
+        assertExit(outcome, EXIT_CANCELLED)
+        assertThat(outcome.summary).contains("was not answered").doesNotContain("refused")
+    }
+
+    /** The rollback's operation ID is the longer of the two, and the service refuses one above 128 characters. */
+    @Test
+    fun aRunNameWhoseRollbackWouldBeRefusedIsRefusedBeforeAnythingIsSent() {
+        GateRequest("serving-a", "chat", "r2", R2, run = "r".repeat(119))
+        for (bad in listOf("r".repeat(120), "", "run 7", "run/7")) {
+            assertThatThrownBy { GateRequest("serving-a", "chat", "r2", R2, run = bad) }
+                .describedAs(bad).isInstanceOf(IllegalArgumentException::class.java)
+        }
     }
 
     /**

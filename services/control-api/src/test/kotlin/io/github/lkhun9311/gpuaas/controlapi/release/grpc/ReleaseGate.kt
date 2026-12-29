@@ -12,10 +12,12 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.deploymentRef
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rollbackReleaseRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.streamRolloutRequest
+import io.grpc.ManagedChannel
 import io.grpc.Metadata
 import io.grpc.Status
 import io.grpc.StatusException
 import java.io.File
+import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -40,7 +42,17 @@ internal class GateRequest(
     val run: String,
     val image: String = "",
     val revision: String = "",
-)
+) {
+    init {
+        // The service takes operation IDs of up to 128 characters, and the longer of the two suffixes has nine.
+        // A run name that fitted the create and not the rollback would write a candidate that cannot be restored.
+        require(RUN_NAME.matches(run)) { "the run name must be 1 to 119 letters, digits, dots, underscores, colons or hyphens" }
+    }
+
+    private companion object {
+        val RUN_NAME = Regex("[A-Za-z0-9._:-]{1,119}")
+    }
+}
 
 /** How long each step may take; the gate ends every wait itself and never relies on the server to do so. */
 internal class GateBudgets(
@@ -119,6 +131,11 @@ internal suspend fun runGate(
         return@coroutineScope run.await()
     }
     run.cancelAndJoin()
+    // A run that reached its end while the cancellation arrived keeps its own outcome.
+    // Its verdict may be that the object was superseded, after which no rollback may be sent.
+    if (!run.isCancelled) {
+        return@coroutineScope run.await()
+    }
     gate.cancelled()
 }
 
@@ -245,7 +262,14 @@ private class Gate(
         }
         phase = Phase.ROLLBACK_ANSWERED
         val restored = follow("restore", back.uid, back.generation, budgets.restore)
+        val kept = candidate.previous
         return when {
+            // An engine that does not say its address leaves the comparison with the baseline without one, so the
+            // release the rollback wrote must also be the one the create said it kept.
+            back.current.storageUri != kept.storageUri || back.current.modelRevision != kept.modelRevision ||
+                back.current.image != kept.image -> GateOutcome(
+                EXIT_NOT_RESTORED, "$said; the rollback wrote ${back.current.storageUri}, and the create had kept ${kept.storageUri}",
+            )
             restored.verdict == Verdict.SUPERSEDED -> GateOutcome(
                 EXIT_SUPERSEDED, "$said; the rollback was written and the object then left its generation (${restored.why})",
             )
@@ -285,7 +309,8 @@ private class Gate(
                         )
                         "was written"
                     } catch (e: StatusException) {
-                        "was refused (${e.status.code})"
+                        // After one of these codes the write may have landed all the same.
+                        if (e.status.code in TRANSIENT) "was not answered (${e.status.code})" else "was refused (${e.status.code})"
                     }
                 } ?: "was not answered"
                 "the candidate was written at generation ${candidate.generation}; one rollback was sent and $answer; it is not verified"
@@ -415,10 +440,13 @@ private class Gate(
         ready.served.replicasList.map { listOf(it.storageUri, it.modelRevision, it.image) }.toSet()
 }
 
+private const val MAX_BUDGET_SECONDS = 86_400L
+
 private fun seconds(name: String, default: Long): Duration {
     val text = System.getenv(name) ?: return Duration.ofSeconds(default)
     val value = text.toLongOrNull()
-    require(value != null && value > 0) { "$name is not a positive number of seconds" }
+    // The upper bound keeps the arithmetic on the budget from overflowing after the candidate is written.
+    require(value != null && value in 1..MAX_BUDGET_SECONDS) { "$name is not a number of seconds from 1 to $MAX_BUDGET_SECONDS" }
     return Duration.ofSeconds(value)
 }
 
@@ -439,6 +467,7 @@ fun main(args: Array<String>) {
     val env = System.getenv()
     val request: GateRequest
     val budgets: GateBudgets
+    val channel: ManagedChannel
     try {
         require(args.size == 5) { "usage: <host:port> <namespace> <name> <release id> <storage uri>" }
         for (name in listOf("RELEASE_CLI_TOKEN", "RELEASE_CLI_TENANT_KEY", "RELEASE_GATE_RUN")) {
@@ -455,12 +484,16 @@ fun main(args: Array<String>) {
             call = CALL_DEADLINE,
             backoff = Duration.ofSeconds(2),
         )
+        // A CA file that cannot be read fails here, before anything is sent.
+        channel = releaseChannel(args[0], env["RELEASE_CLI_CA_FILE"]?.let(::File), env["RELEASE_CLI_SERVER_NAME"])
     } catch (e: IllegalArgumentException) {
         System.err.println(e.message)
         exitProcess(2)
+    } catch (e: IOException) {
+        System.err.println("the channel could not be made: ${e.message}")
+        exitProcess(2)
     }
     val headers = Metadata().apply { put(AUTHORIZATION, "Bearer ${env.getValue("RELEASE_CLI_TOKEN")}") }
-    val channel = releaseChannel(args[0], env["RELEASE_CLI_CA_FILE"]?.let(::File), env["RELEASE_CLI_SERVER_NAME"])
     val cancel = CompletableDeferred<Unit>()
     val done = CountDownLatch(1)
     val exit = AtomicInteger(EXIT_CANCELLED)
