@@ -347,14 +347,15 @@ func sameParts(a, b []string) bool {
 // another one.
 // So the acknowledged parts of the cards that were read must be the reading's fingerprint, and every part held for
 // a card that was not read must be acknowledged by name.
-// A held part whose card is in the scrape without that part's field is not judged at all, acknowledged or not: the next
+// A held or acknowledged part whose card is in the scrape without that part's field is not judged at all: the next
 // whole reading decides, as it does when the reading carries no fault.
+// The acknowledged parts count after the latch is released too, when nothing is held and they alone name the fault.
 // When every acknowledged card is in the scrape this is the plain comparison of the two strings that it always was.
 func acknowledges(acknowledged, held, fp string, a gpufault.Assessment) bool {
 	if acknowledged == "" {
 		return false
 	}
-	for part := range strings.SplitSeq(held, ",") {
+	for part := range strings.SplitSeq(held+","+acknowledged, ",") {
 		if cardField, _, _ := strings.Cut(part, "="); slices.Contains(a.Missing, cardField) {
 			return false
 		}

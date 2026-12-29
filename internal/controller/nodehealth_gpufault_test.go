@@ -112,6 +112,9 @@ func TestDecideGPUFault(t *testing.T) {
 		{"stale, latched and acknowledged: no action", obs(clean, 6*time.Second), true, fp, fp, metav1.ConditionFalse, metav1.ConditionFalse, gpuHealthyReasonLatched, fp, false, +1},
 		// The acknowledged state names both faults of the card, and this reading says nothing about one of them.
 		{"one fault read and the other's field missing, both acknowledged: the fault stays", obs(half, 0), true, both, both, metav1.ConditionTrue, metav1.ConditionFalse, gpufault.ReasonXid, both, false, +1},
+		// The latch is already released, so only the acknowledgement still names the fault this reading does not carry.
+		{"nothing latched, one acknowledged fault read and the other's field missing: the fault read latches", obs(half, 0), true, "", both, metav1.ConditionTrue, metav1.ConditionFalse, gpufault.ReasonXid, fp, true, +1},
+		{"one fault latched, both acknowledged and read: clears", obs(faultAssessment(79, 1), 0), true, fp, both, metav1.ConditionTrue, metav1.ConditionTrue, gpuHealthyReasonAcknowledged, "", false, -1},
 		{"missing field, latched and acknowledged: the fault stays", obs(missing, 0), true, fp, fp, metav1.ConditionTrue, metav1.ConditionFalse, gpuHealthyReasonLatched, fp, false, +1},
 	}
 	for _, c := range cases {
