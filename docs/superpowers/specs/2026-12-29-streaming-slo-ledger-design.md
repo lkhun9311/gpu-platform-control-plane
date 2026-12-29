@@ -66,6 +66,7 @@ A client row alone proves neither: the client stamps a content line when it read
 **Duplicates and retries.** Identical lines are one line, so a file given twice changes nothing.
 Two different client rows for one schedule slot, one ID on two client rows, or a client row whose ID the gateway handled more than once make those requests unknown.
 Without client rows each handling under a repeated ID is counted as the gateway counted it, because a caller may send one ID with every request.
+Lines of an older gateway under that ID, which carry no stream field and no outcome, are unknown by themselves and take nothing from the handlings a later gateway recorded.
 A client row without an ID cannot be paired.
 While such rows exist, or client rows are missing, or a row's transport sent its request twice, every unpaired gateway handling is unknown too: the row that would have confirmed or contradicted it is not there.
 One request can then be counted as two unknowns, which only widens the answer.
@@ -82,6 +83,9 @@ Refused and excluded requests are printed beside every objective.
 
 **Replay.** The same done lines become the counter series the gateway would have exported, one series per gateway process, sampled on a fixed step.
 The step is a whole number of milliseconds, as Prometheus times its evaluations, and any other is refused.
+Firing and recovery times are printed with their milliseconds.
+The replay holds exactly the series the gateway creates: every series of a tenant and model from zero once that pair is routed, and for a request it never routed only the one outcome series its count created, which begins already raised.
+A test drives the gateway and compares the two sets.
 The rules' arithmetic, `rate` and `increase` with Prometheus' extrapolation and counter resets, the ratio, the bar and the count of five, is evaluated at each step, and the first firing and the recovery of each of the four burn alerts are printed.
 The three alerts on missing series are not replayed, because a record says nothing about a scrape.
 It replays one clock only.

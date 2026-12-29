@@ -158,8 +158,8 @@ func TestScoreAndReplayFromARecordFile(t *testing.T) {
 	}
 	// Minutes 418, 444, 409 and 798 after the first sample, which are the times promtool agrees to in internal/sloledger for the same outage.
 	want := "12 series, 2 firings\n" +
-		"GatewayStreamLossBurnFast namespace=gw model=m fired=2027-01-15T14:58:00Z recovered=2027-01-15T15:24:00Z\n" +
-		"GatewayStreamLossBurnSlow namespace=gw model=m fired=2027-01-15T14:49:00Z recovered=2027-01-15T21:18:00Z\n"
+		"GatewayStreamLossBurnFast namespace=gw model=m fired=2027-01-15T14:58:00.000Z recovered=2027-01-15T15:24:00.000Z\n" +
+		"GatewayStreamLossBurnSlow namespace=gw model=m fired=2027-01-15T14:49:00.000Z recovered=2027-01-15T21:18:00.000Z\n"
 	if out.String() != want {
 		t.Fatalf("the replay printed\n%s\nwant\n%s", out.String(), want)
 	}
@@ -193,5 +193,14 @@ func TestExitCodesAndRefusals(t *testing.T) {
 				t.Fatalf("exit %d, want %d and %q:\n%s%s", code, c.want, c.says, out.String(), errs.String())
 			}
 		})
+	}
+}
+
+// A step shorter than a second puts firings between seconds, and a time cut to the second would name an evaluation that never ran.
+func TestAFiringTimeKeepsItsMilliseconds(t *testing.T) {
+	for ms, want := range map[int64]string{1500: "1970-01-01T00:00:01.500Z", 2000: "1970-01-01T00:00:02.000Z", 61_007: "1970-01-01T00:01:01.007Z"} {
+		if got := stamp(ms); got != want {
+			t.Errorf("stamp(%d) is %s, want %s", ms, got, want)
+		}
 	}
 }

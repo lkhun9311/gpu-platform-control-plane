@@ -4,12 +4,16 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
+
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/sloledger"
 )
 
 // The offline calculator of internal/sloledger reads these fields and nothing else says them:
@@ -97,6 +101,86 @@ var _ = Describe("the request record's stream fields", func() {
 		Expect(done).To(HaveKeyWithValue("status", float64(http.StatusOK)))
 		Expect(done).To(HaveKeyWithValue("streamOutcome", streamCutAfterContent))
 		Expect(done).NotTo(HaveKey("maxContentGapNanos"))
+	})
+
+	// The replay rebuilds the counters from the record, so it must hold the series this process exported and no other.
+	// A series the gateway creates only as it counts has no zero sample, and one the replay invents would give its first increment to a rate.
+	It("is replayed into the series the gateway itself exported", func() {
+		exported := func() map[string]bool {
+			out := map[string]bool{}
+			families, err := metrics.Registry.Gather()
+			Expect(err).NotTo(HaveOccurred())
+			for _, f := range families {
+				name := f.GetName()
+				if name != metricPrefix+"stream_outcomes_total" && name != metricPrefix+"time_to_first_content_seconds" {
+					continue
+				}
+				for _, m := range f.GetMetric() {
+					labels := map[string]string{}
+					for _, l := range m.GetLabel() {
+						labels[l.GetName()] = l.GetValue()
+					}
+					if labels["tenant"] == testTenant {
+						out[name+"|"+labels["model"]+"|"+labels["outcome"]] = true
+					}
+				}
+			}
+			return out
+		}
+		before := exported()
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(frame + "data: [DONE]\n\n"))
+		}))
+		DeferCleanup(up.Close)
+		path := filepath.Join(GinkgoT().TempDir(), "record.jsonl")
+		rec, err := OpenRequestRecorder(path)
+		Expect(err).NotTo(HaveOccurred())
+		// The second gateway looks its backend up, so a model no deployment serves is refused before routing, under the unresolved label.
+		// Both write one record, as two requests of one process would.
+		for _, upstream := range []string{up.URL, ""} {
+			s := newAdmissionServer(upstream, tierStandard, AdmissionOff, nil)
+			s.recorder = rec
+			gw := httptest.NewServer(s.Handler())
+			DeferCleanup(gw.Close)
+			model := testModel
+			if upstream == "" {
+				model = "no-such-model"
+			}
+			body := `{"model":"` + model + `","messages":[{"role":"user","content":"hi"}],"stream":true}`
+			req, _ := http.NewRequest(http.MethodPost, gw.URL+"/v1/chat/completions", strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+testKey)
+			resp, err := http.DefaultClient.Do(req)
+			Expect(err).NotTo(HaveOccurred())
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+		}
+		DeferCleanup(func() { _ = rec.Close() })
+		Eventually(func() int { return len(readRecord(path)) }).Should(Equal(4))
+
+		f, err := os.Open(path)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = f.Close() }()
+		records := &sloledger.GatewayRecords{}
+		Expect(records.Add(path, f)).To(Succeed())
+		series, err := sloledger.BuildSeries([]sloledger.Process{{Pod: "g0", Records: records}}, sloledger.ReplayConfig{Namespace: "gw", Step: time.Minute})
+		Expect(err).NotTo(HaveOccurred())
+		replayed := map[string]bool{}
+		for _, s := range series {
+			name := strings.TrimSuffix(strings.TrimSuffix(s.Name, "_count"), "_bucket")
+			replayed[name+"|"+s.Labels["model"]+"|"+s.Labels["outcome"]] = true
+		}
+		after := exported()
+		Expect(replayed).To(HaveKey(ContainSubstring("|"+unresolvedModelLabel+"|")), "the unresolved request is in no replayed series")
+		for key := range replayed {
+			Expect(after).To(HaveKey(key), "the replay holds a series the gateway never exported")
+		}
+		// Other specs of this process export series too, so only what these two requests added must be in the replay.
+		for key := range after {
+			if !before[key] {
+				Expect(replayed).To(HaveKey(key), "the gateway exported a series the replay does not hold")
+			}
+		}
 	})
 
 	// A request that asked for no stream is in no objective, and its lines say so instead of leaving it to a default.

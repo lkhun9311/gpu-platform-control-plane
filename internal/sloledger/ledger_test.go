@@ -493,6 +493,27 @@ func TestRecordsThatCannotBeRead(t *testing.T) {
 		}
 	}
 
+	// One caller id used before and after the gateway learned to write the outcome.
+	// The lines of the two gateways are told apart by their fields, so the old pair is one unknown and the later streams keep what was recorded.
+	later := &set{}
+	for range 3 {
+		later.add(stories[0])
+	}
+	later.add(story{gw: "inflight"})
+	same := old + text(later.gateway)
+	for n := 1; n <= 4; n++ {
+		same = strings.ReplaceAll(same, fmt.Sprintf(`"req-%04d"`, n), `"a"`)
+	}
+	res = scoreText(t, same, "", -1, true, false)
+	if c := res.Counts[Completion]; len(res.Requests) != 5 || c.Good != 3 || c.Unknown != 2 || res.Why[WhyOldRecord] != 1 || res.Why[WhyInFlight] != 1 {
+		t.Fatalf("got %+v because %v, want three good, the old pair unknown and the stream in flight unknown", c, res.Why)
+	}
+	// An old arrive line whose end was never written is one more unknown, and takes nothing from the later streams either.
+	res = scoreText(t, `{"ev":"arrive","requestId":"a","tenant":"t","arrivedUnixNanos":6}`+"\n"+same, "", -1, true, false)
+	if c := res.Counts[Completion]; len(res.Requests) != 6 || c.Good != 3 || res.Why[WhyOldRecord] != 2 {
+		t.Fatalf("got %+v because %v, want three good and two old unknowns", c, res.Why)
+	}
+
 	// The same gateway killed with the request in flight: only the arrive line, and it does not say whether a stream was asked for.
 	res = scoreText(t, strings.SplitAfter(old, "\n")[0], "", -1, true, false)
 	if len(res.Requests) != 1 || res.Requests[0].Why != WhyOldRecord {

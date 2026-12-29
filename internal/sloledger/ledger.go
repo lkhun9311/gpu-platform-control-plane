@@ -481,14 +481,9 @@ func handlingsByID(gw *GatewayRecords, res *Result) (map[string][]handling, []st
 	models := map[string]bool{}
 	for _, id := range order {
 		t := tallies[id]
-		if t.old > 0 {
-			// Nothing says whether these asked for a stream, so each is kept as a request the objectives may have held.
-			for range max(t.old+t.stream+t.other, len(t.dones)) {
-				byID[id] = append(byID[id], handling{old: true})
-			}
-			continue
-		}
-		ended := 0
+		// A gateway that writes the stream field on arrival writes the outcome at the end, so each line says which gateway wrote it.
+		// The older one's lines are counted by themselves, and take nothing from the handlings a later gateway recorded under the same id.
+		ended, silent := 0, 0
 		for _, d := range t.dones {
 			if d.StreamOutcome == outcomeNone {
 				// Refused before the body was read, or a request that asked for no stream.
@@ -496,9 +491,7 @@ func handlingsByID(gw *GatewayRecords, res *Result) (map[string][]handling, []st
 				continue
 			}
 			if d.StreamOutcome == "" {
-				// A gateway that wrote no outcome could not say whether this was a stream, with or without its arrive line.
-				ended++
-				byID[id] = append(byID[id], handling{old: true})
+				silent++
 				continue
 			}
 			ended++
@@ -508,7 +501,12 @@ func handlingsByID(gw *GatewayRecords, res *Result) (map[string][]handling, []st
 				res.Models = append(res.Models, d.Model)
 			}
 		}
-		for range t.stream - ended {
+		// Nothing says whether an older gateway's request asked for a stream, so each is kept as one the objectives may have held.
+		for range max(t.old, silent) {
+			byID[id] = append(byID[id], handling{old: true})
+		}
+		// A done line without an outcome and without an old arrival of its own may be the end of a stream that arrived, and is not counted twice.
+		for range t.stream - ended - max(0, silent-t.old) {
 			byID[id] = append(byID[id], handling{})
 		}
 	}

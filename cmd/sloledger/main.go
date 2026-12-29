@@ -226,7 +226,6 @@ func replay(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	firings := sloledger.Replay(series, cfg)
-	stamp := func(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.RFC3339) }
 	_, _ = fmt.Fprintf(stdout, "%d series, %d firings\n", len(series), len(firings))
 	for _, f := range firings {
 		recovered := "still firing at the last evaluation"
@@ -236,4 +235,10 @@ func replay(args []string, stdout, stderr io.Writer) error {
 		_, _ = fmt.Fprintf(stdout, "%s namespace=%s model=%s fired=%s recovered=%s\n", f.Alert, f.Namespace, f.Model, stamp(f.Fired), recovered)
 	}
 	return nil
+}
+
+// stamp writes an evaluation time with its milliseconds.
+// A step may be any whole number of them, and a time cut to the second would name an evaluation that never ran.
+func stamp(ms int64) string {
+	return time.UnixMilli(ms).UTC().Format("2006-01-02T15:04:05.000Z07:00")
 }

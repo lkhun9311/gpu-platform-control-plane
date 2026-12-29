@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -70,16 +71,25 @@ type increment struct {
 	key string
 }
 
+// unresolvedModel is the model label of a request the gateway never routed.
+const unresolvedModel = "_unresolved"
+
 // group is the tenant and model whose series the gateway creates together.
 type group struct{ tenant, model string }
 
-// increments reads from one process's records when each of its counters went up, when each group's first stream entered, and its last stamp.
-func increments(p Process) (incs []increment, begins map[group]int64, last int64, err error) {
-	begins = map[group]int64{}
+// increments reads from one process's records when each of its counters went up, when each of its series was created, and its last stamp.
+//
+// The gateway creates every series of a tenant and model when it routes that pair's first stream, which begins maps by group.
+// A request it never routed is counted under the unresolved model in a series created only by that count, which created maps by series.
+func increments(p Process) (incs []increment, begins map[group]int64, created map[string]int64, last int64, err error) {
+	begins, created = map[group]int64{}, map[string]int64{}
+	fail := func(format string, args ...any) ([]increment, map[group]int64, map[string]int64, int64, error) {
+		return nil, nil, nil, 0, fmt.Errorf(format, args...)
+	}
 	for i := range p.Records.Arrives {
 		last = max(last, p.Records.Arrives[i].ArrivedUnixNanos)
 		if p.Records.Arrives[i].Stream == nil {
-			return nil, nil, 0, fmt.Errorf("replay: request %s of %s has no stream field, so its gateway is older than the outcome in the record", p.Records.Arrives[i].RequestID, p.Pod)
+			return fail("replay: request %s of %s has no stream field, so its gateway is older than the outcome in the record", p.Records.Arrives[i].RequestID, p.Pod)
 		}
 	}
 	for i := range p.Records.Dones {
@@ -90,20 +100,30 @@ func increments(p Process) (incs []increment, begins map[group]int64, last int64
 		}
 		// A line the ledger believes in nothing is not replayed either, or the two would answer from different records.
 		if class, known := gatewayOutcomeClass[d.StreamOutcome]; !known || d.Model == "" || d.EnteredUnixNanos <= 0 || contradictsItself(d, class) {
-			return nil, nil, 0, fmt.Errorf("replay: the done line of request %s of %s cannot be placed in a series", d.RequestID, p.Pod)
+			return fail("replay: the done line of request %s of %s cannot be placed in a series", d.RequestID, p.Pod)
+		}
+		id := p.Pod + "\x00" + d.Tenant + "\x00" + d.Model + "\x00"
+		counted := seriesOutcomes + "\x00" + id + d.StreamOutcome
+		incs = append(incs, increment{d.EndedUnixNanos, counted})
+		if d.Model == unresolvedModel {
+			if d.FirstContentUnixNanos != 0 {
+				return fail("replay: request %s of %s had content under a model that never resolved", d.RequestID, p.Pod)
+			}
+			if at, seen := created[counted]; !seen || d.EndedUnixNanos < at {
+				created[counted] = d.EndedUnixNanos
+			}
+			continue
 		}
 		g := group{d.Tenant, d.Model}
 		if at, seen := begins[g]; !seen || d.EnteredUnixNanos < at {
 			begins[g] = d.EnteredUnixNanos
 		}
-		id := p.Pod + "\x00" + d.Tenant + "\x00" + d.Model + "\x00"
-		incs = append(incs, increment{d.EndedUnixNanos, seriesOutcomes + "\x00" + id + d.StreamOutcome})
 		if d.FirstContentUnixNanos == 0 {
 			continue
 		}
 		if d.FirstContentWaitNanos <= 0 || d.FirstContentAtEnd {
 			// Content that left only as the handler returned was observed by the histogram later than the record timed it.
-			return nil, nil, 0, fmt.Errorf("replay: request %s of %s had content and no first content wait the histogram observed", d.RequestID, p.Pod)
+			return fail("replay: request %s of %s had content and no first content wait the histogram observed", d.RequestID, p.Pod)
 		}
 		incs = append(incs, increment{d.FirstContentUnixNanos, seriesCount + "\x00" + id})
 		if time.Duration(d.FirstContentWaitNanos) <= firstContentBar {
@@ -111,13 +131,39 @@ func increments(p Process) (incs []increment, begins map[group]int64, last int64
 		}
 	}
 	sort.Slice(incs, func(i, j int) bool { return incs[i].at < incs[j].at })
-	return incs, begins, last, nil
+	return incs, begins, created, last, nil
+}
+
+// planned is one series of one process: its name, its key among the increments, its labels and when the gateway created it.
+type planned struct {
+	name, key, tenant, model, label, value string
+	began                                  int64
+}
+
+// plan lists the series a process exported, which are exactly those the gateway created.
+func plan(pod string, begins map[group]int64, created map[string]int64) []planned {
+	var out []planned
+	for g, began := range begins {
+		id := pod + "\x00" + g.tenant + "\x00" + g.model + "\x00"
+		out = append(out,
+			planned{seriesCount, seriesCount + "\x00" + id, g.tenant, g.model, "", "", began},
+			planned{seriesBucket, seriesBucket + "\x00" + id, g.tenant, g.model, "le", "1.5", began})
+		for o := range gatewayOutcomeClass {
+			out = append(out, planned{seriesOutcomes, seriesOutcomes + "\x00" + id + o, g.tenant, g.model, "outcome", o, began})
+		}
+	}
+	for key, began := range created {
+		part := strings.Split(key, "\x00")
+		out = append(out, planned{seriesOutcomes, key, part[2], part[3], "outcome", part[4], began})
+	}
+	return out
 }
 
 // BuildSeries turns done lines into the counters the gateway exported while it wrote them.
 //
 // A stream outcome is counted when the handler returns, and a first content when it is flushed, so those are the stamps used.
 // Every series of a tenant and model begins at zero on the first step after that pair's first stream entered, because the gateway creates them all then.
+// A series of the unresolved model begins already raised on the first step after its first count, because that count created it.
 // Each process is sampled once more after its last record; a process that was killed may not have been.
 func BuildSeries(procs []Process, cfg ReplayConfig) ([]*Series, error) {
 	// Prometheus times evaluations in whole milliseconds, and a part of one would be kept by the samples and lost by the evaluations.
@@ -131,42 +177,33 @@ func BuildSeries(procs []Process, cfg ReplayConfig) ([]*Series, error) {
 	// A restarted Pod's earlier process comes first, so its samples are appended in the order of time.
 	sort.SliceStable(ordered, func(i, j int) bool { return firstStamp(ordered[i].Records) < firstStamp(ordered[j].Records) })
 	for _, p := range ordered {
-		incs, begins, last, err := increments(p)
+		incs, begins, created, last, err := increments(p)
 		if err != nil {
 			return nil, err
 		}
 		end := ceilTo(last, step)
-		for g, began := range begins {
-			id := p.Pod + "\x00" + g.tenant + "\x00" + g.model + "\x00"
-			names := []struct{ name, key, label, value string }{
-				{seriesCount, seriesCount + "\x00" + id, "", ""},
-				{seriesBucket, seriesBucket + "\x00" + id, "le", "1.5"},
+		for _, n := range plan(p.Pod, begins, created) {
+			began := n.began
+			s := byKey[n.key]
+			if s == nil {
+				s = &Series{Name: n.name, Labels: map[string]string{"namespace": cfg.Namespace, "pod": p.Pod, "tenant": n.tenant, "model": n.model}}
+				if n.label != "" {
+					s.Labels[n.label] = n.value
+				}
+				byKey[n.key] = s
+				keys = append(keys, n.key)
 			}
-			for o := range gatewayOutcomeClass {
-				names = append(names, struct{ name, key, label, value string }{seriesOutcomes, seriesOutcomes + "\x00" + id + o, "outcome", o})
+			at, count, next := ceilTo(began, step), 0.0, 0
+			if len(s.T) > 0 && at/1e6 <= s.T[len(s.T)-1] {
+				return nil, fmt.Errorf("replay: two processes of Pod %s wrote at the same time, so they are not one Pod restarting", p.Pod)
 			}
-			for _, n := range names {
-				s := byKey[n.key]
-				if s == nil {
-					s = &Series{Name: n.name, Labels: map[string]string{"namespace": cfg.Namespace, "pod": p.Pod, "tenant": g.tenant, "model": g.model}}
-					if n.label != "" {
-						s.Labels[n.label] = n.value
+			for ; at <= end; at += step {
+				for ; next < len(incs) && incs[next].at <= at; next++ {
+					if incs[next].key == n.key {
+						count++
 					}
-					byKey[n.key] = s
-					keys = append(keys, n.key)
 				}
-				at, count, next := ceilTo(began, step), 0.0, 0
-				if len(s.T) > 0 && at/1e6 <= s.T[len(s.T)-1] {
-					return nil, fmt.Errorf("replay: two processes of Pod %s wrote at the same time, so they are not one Pod restarting", p.Pod)
-				}
-				for ; at <= end; at += step {
-					for ; next < len(incs) && incs[next].at <= at; next++ {
-						if incs[next].key == n.key {
-							count++
-						}
-					}
-					s.T, s.V = append(s.T, at/1e6), append(s.V, count)
-				}
+				s.T, s.V = append(s.T, at/1e6), append(s.V, count)
 			}
 		}
 	}

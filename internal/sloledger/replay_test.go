@@ -287,6 +287,24 @@ func randomTraffic(seed int64) []Process {
 			}
 		}
 	}
+	// Requests the gateway never routed: their series begin already raised, where a zero the replay invented would add a first increment promtool does not see.
+	// A second source keeps the traffic above as it was.
+	u := rand.New(rand.NewSource(seed + 1000))
+	begin := 30 + u.Int63n(300)
+	for m := begin; m < begin+60; m++ {
+		for i, p := range pods {
+			if ![...]bool{m < restart, m >= restart+2, m < kill}[i] {
+				continue
+			}
+			for range 3 {
+				o := "failed"
+				if u.Intn(4) == 0 {
+					o = "caller_error"
+				}
+				p.stream("a", unresolvedModel, o, origin+m*minute+1+u.Int63n(minute-1), 0)
+			}
+		}
+	}
 	var out []Process
 	for _, p := range pods {
 		if p.n > 0 {
@@ -548,5 +566,41 @@ func TestTheSeriesAreTheCountersTheGatewayExported(t *testing.T) {
 	count, bucket := find(t, series, seriesCount, "tenant", "a"), find(t, series, seriesBucket, "tenant", "a")
 	if got := fmt.Sprintf("%v %v %s", count.V, bucket.V, bucket.Labels["le"]); got != "[1 2 2 2 1] [1 1 1 1 1] 1.5" {
 		t.Fatalf("the first content count and bucket are %s", got)
+	}
+}
+
+// A request whose model never resolved is counted under a series the gateway creates only as it counts.
+// Prometheus then sees no zero before the first increment, so the replay must not give it one.
+func TestAnUnresolvedModelHasOnlyTheSeriesTheGatewayCreated(t *testing.T) {
+	p := &process{pod: "g0"}
+	p.stream("a", "m", "complete", origin+minute, time.Second)
+	p.stream("a", unresolvedModel, "caller_error", origin+2*minute, 0)
+	p.stream("a", unresolvedModel, "caller_error", origin+4*minute, 0)
+	p.stream("a", unresolvedModel, "refused", origin+6*minute, 0)
+	p.stream("a", "m", "complete", origin+9*minute, time.Second)
+	firstAt := map[string]int64{"caller_error": origin + 2*minute, "refused": origin + 6*minute}
+	seen := 0
+	for _, s := range mustSeries(t, p.process()) {
+		if s.Labels["model"] != unresolvedModel {
+			continue
+		}
+		seen++
+		began, counted := firstAt[s.Labels["outcome"]]
+		if s.Name != seriesOutcomes || !counted {
+			t.Errorf("the replay made %s%v, which the gateway never creates", s.Name, s.Labels)
+			continue
+		}
+		if s.T[0] != began/1e6 || s.V[0] != 1 {
+			t.Errorf("%v begins at %d with %v, want its first sample already raised at %d", s.Labels, s.T[0], s.V[0], began/1e6)
+		}
+	}
+	if seen != 2 {
+		t.Errorf("%d series of the unresolved model, want the two outcomes that were counted", seen)
+	}
+
+	// Content under a model that never resolved is a line no gateway writes.
+	p.stream("a", unresolvedModel, "complete", origin+7*minute, time.Second)
+	if _, err := BuildSeries([]Process{p.process()}, replayConfig); err == nil {
+		t.Error("first content under the unresolved model was replayed")
 	}
 }
