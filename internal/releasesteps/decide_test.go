@@ -17,8 +17,13 @@ limitations under the License.
 package releasesteps
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
 
 var (
@@ -283,6 +288,40 @@ func TestBeginNeedsAProvenCandidateAndAPlan(t *testing.T) {
 	for name, begin := range refused {
 		if s, err := begin(); err == nil {
 			t.Errorf("%s: Begin gave %+v", name, s)
+		}
+	}
+}
+
+// A record is acted on only when it could have been written here for this object.
+func TestReadStateRefusesARecordItCouldNotHaveWritten(t *testing.T) {
+	object := func(record string) *platformv1.InferenceDeployment {
+		return &platformv1.InferenceDeployment{ObjectMeta: metav1.ObjectMeta{Name: cand.Name, UID: "uid-c",
+			Annotations: map[string]string{RecordAnnotation: record}}}
+	}
+	encode := func(s State) string {
+		raw, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	if s, has, err := ReadState(object(encode(observing()))); err != nil || !has || s.Weight() != 10 {
+		t.Fatalf("ReadState of a good record = %+v, %v, %v", s, has, err)
+	}
+	if _, has, err := ReadState(&platformv1.InferenceDeployment{}); has || err != nil {
+		t.Fatalf("ReadState without a record = %v, %v", has, err)
+	}
+	refused := map[string]string{
+		"not JSON":                   "{",
+		"a step past the plan":       encode(with(observing(), func(s *State) { s.Step = 3 })),
+		"a step before the plan":     encode(with(observing(), func(s *State) { s.Step = -1 })),
+		"no plan":                    encode(with(observing(), func(s *State) { s.Plan = Plan{} })),
+		"no epoch":                   encode(with(observing(), func(s *State) { s.Seq = 0 })),
+		"copied from another object": encode(with(observing(), func(s *State) { s.Candidate.UID = "uid-elsewhere" })),
+	}
+	for name, record := range refused {
+		if s, _, err := ReadState(object(record)); err == nil {
+			t.Errorf("%s: ReadState gave %+v", name, s)
 		}
 	}
 }
