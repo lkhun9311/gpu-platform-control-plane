@@ -434,15 +434,19 @@ one_cell() {
   : >"$d/samples.parts"
   # A range query repeats the last sample for five minutes, so a scrape that stopped would not show.
   # A range selector gives the samples themselves, each with the time it was taken.
-  local q
+  # The failures are read once more after the end: a counter that is still zero then says that no evaluation before it failed.
+  while [ "$(date +%s)" -lt "$((${end%.*} + 20))" ]; do sleep 1; done
+  local q until
   for q in 'alerts=ALERTS{alertstate="firing"}' 'written=gpuaas_gateway_request_log_lines_total' 'newest=gpuaas_log_check_newest_line_timestamp_seconds' 'missing=gpuaas_log_check_lines_missing' \
-    'evaluated=prometheus_rule_group_last_evaluation_timestamp_seconds{rule_group=~".*;gateway[.]logs"}' 'failed=prometheus_rule_evaluation_failures_total{rule_group=~".*;gateway[.]logs"}'; do
+    'evaluated=prometheus_rule_group_last_evaluation_timestamp_seconds{rule_group=~".*;gateway[.]logs"}' 'failed=prometheus_rule_evaluation_failures_total{rule_group=~".*;gateway[.]logs"}' 'checked=gpuaas_log_check_last_success_timestamp_seconds'; do
+    until=$end
+    [ "${q%%=*}" != failed ] || until=$((${end%.*} + 20))
     k -n "$CNS" exec -i client -- python3 -c '
 import json, sys, urllib.parse, urllib.request
 name, _, q = sys.argv[1].partition("=")
 begin, end = float(sys.argv[3]), float(sys.argv[4])
 url = f"http://{sys.argv[2]}:9090/api/v1/query?" + urllib.parse.urlencode({"query": f"{q}[{int(end - begin) + 1}s]", "time": end})
-print(json.dumps({name: json.load(urllib.request.urlopen(url, timeout=20))}))' "$q" "$prom_ip" "$begin" "$end" >>"$d/samples.parts" 2>>"$LOG" || return 1
+print(json.dumps({name: json.load(urllib.request.urlopen(url, timeout=20))}))' "$q" "$prom_ip" "$begin" "$until" >>"$d/samples.parts" 2>>"$LOG" || return 1
   done
   jq -s add "$d/samples.parts" >"$d/samples.json" && rm "$d/samples.parts" || return 1
   jq -n --arg cell "$name" --argjson rep "$rep" --arg prefix "$prefix" --arg pod "$pod" --argjson begin "$begin" --argjson fault "$at" --argjson restored "$restored" --argjson end "$end" \

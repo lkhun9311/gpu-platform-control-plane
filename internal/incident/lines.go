@@ -202,15 +202,13 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 	unread := func(err error) {
 		r.LeftOut = append(r.LeftOut, "whether lines of a gateway were lost could not be read: "+err.Error())
 	}
-	filter, step, edge := "_time:7d", 10*time.Minute, time.Time{}
+	filter, step := "_time:7d", 10*time.Minute
+	var start, end time.Time
 	if !from.IsZero() {
-		// The time that is asked about is a whole number of steps, so no step holds lines from both sides of an end of it.
-		// A hole in such a step could not be placed, and one from before the time would count as a loss within it.
-		edge = from.Add(-around)
-		length := to.Add(around).Sub(edge)
-		filter, step = window(from.Add(-quiet), to.Add(quiet)), length/max(1, min(100, length/gateway.LogMarkEvery))
+		filter = window(from.Add(-quiet), to.Add(quiet))
+		step, start, end = stepsAround(from, to)
 	}
-	spans, asked, err := s.spans(ctx, filter, step, edge)
+	spans, asked, err := s.spans(ctx, filter, step, start)
 	if err != nil {
 		unread(err)
 		return
@@ -219,7 +217,6 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 	if from.IsZero() {
 		gaps = gapsIn(spans, asked.AddDate(0, 0, -7).Add(quiet), asked.Add(-settle-quiet))
 	} else {
-		start, end := from.Add(-around), to.Add(around)
 		about := func(g LineGap) bool { return !g.From.After(end) && !g.To.Before(start) }
 		// A process with no line in all that time shows only in what it wrote before and after.
 		lives, again, err := s.spans(ctx, fmt.Sprintf("_time:7d _msg:in(%q, %q, %q)", gateway.LogOpened, gateway.LogMark, gateway.LogClosed), 8*24*time.Hour, time.Time{})
@@ -274,6 +271,19 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 	if n := len(gaps) - mostNamed; n > 0 {
 		r.LeftOut = append(r.LeftOut, fmt.Sprintf("%d more spans of lost gateway lines are not listed", n))
 	}
+}
+
+// stepsAround divides the time around a request into at most 100 steps, none shorter than a mark is due.
+//
+// That time is a whole number of steps, so no step holds lines from both sides of an end of it.
+// A hole in such a step could not be placed, and one from outside the time would count as a loss within it.
+// A step is a whole number of nanoseconds, so the time ends up to 100 of them later than asked.
+func stepsAround(from, to time.Time) (step time.Duration, start, end time.Time) {
+	start = from.Add(-around)
+	length := to.Add(around).Sub(start)
+	n := max(1, min(100, length/gateway.LogMarkEvery))
+	step = (length + n - 1) / n
+	return step, start, start.Add(n * step)
 }
 
 // silentOver finds the processes that lived, or may have lived, between start and end and have no stored line from then.

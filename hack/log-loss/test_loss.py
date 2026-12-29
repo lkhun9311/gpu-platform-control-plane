@@ -62,7 +62,7 @@ class Cell:
             self.lose(lambda t: FAULT - 2 < t < FAULT + 20)
         self.edit = {}
         self.unscraped = lambda series, t: False
-        self.failures = "0"
+        self.failures, self.last, self.checked = "0", END + 5, END - 5
 
     def lose(self, when, tenant=None):
         """Takes the lines of a time away, and lets the numbers, an alert and the report say so."""
@@ -98,7 +98,8 @@ class Cell:
         scraped = {k: [{"metric": {"pod": POD}, "values": [[t, str(self.missing)] for t in range(int(T0) + 15, int(to) + 1, 15) if not self.unscraped(k, t)]}]
                    for k, to in (("written", gone), ("newest", END), ("missing", END))}
         ran = [[t, str(t - 2)] for t in range(int(T0) - 5, int(END) + 1, 15) if not self.unscraped("evaluated", t)]
-        scraped |= {"evaluated": [{"metric": {}, "values": ran}], "failed": [{"metric": {}, "values": [[END, self.failures]]}]}
+        scraped |= {"evaluated": [{"metric": {}, "values": ran}], "failed": [{"metric": {}, "values": [[self.last, self.failures]]}],
+                    "checked": [{"metric": {}, "values": [[END, str(self.checked)]]}]}
         prom = {"alerts": {"status": "success", "data": {"result": alerts}}, **{k: {"status": "success", "data": {"result": r}} for k, r in scraped.items()}}
         files = {
             "meta.json": self.meta, "samples.json": prom, "report.json": {"id": "x", "exit": 0, "stderr": "", "report": {"leftOut": self.gaps}},
@@ -160,6 +161,16 @@ class Holds(unittest.TestCase):
         c.edit["watch.jsonl"] = newest_first
         got = c.score()["catch_up_s"]
         self.assertTrue(14 <= got <= 16, got)
+        # The check's numbers count only when it had an answer after that.
+        c.checked = RESTORED + got - 1
+        with unittest.mock.patch.object(s, "CHECKED_S", END - RESTORED), self.assertRaisesRegex(s.NoResult, "after the store caught up"):
+            c.score()
+
+    def test_a_store_that_lost_what_it_held_has_not_caught_up(self):
+        c = Cell("store")
+        c.edit["watch.jsonl"] = lambda w: [{**x, "old": {"team-a": x["old"]["team-a"] + 1}} if "old" in x and x["t"] > RESTORED + 20 else x for x in w]
+        with self.assertRaisesRegex(s.NoResult, "no longer has"):
+            c.score()
 
     def test_an_unanswered_request_with_a_row_is_proven(self):
         c = Cell("healthy")
@@ -400,8 +411,12 @@ class Refuses(unittest.TestCase):
         c.failures = "1"
         self.no_result(c, "evaluation of the log alerts failed")
         c = Cell("healthy")
-        c.edit["samples.json"] = lambda p: {**p, "failed": {"status": "success", "data": {"result": []}}}
+        c.last = END - 1
         self.no_result(c, "was not recorded")
+        for name in CELLS:
+            c = Cell(name)
+            c.checked = END - 61
+            self.no_result(c, "no answer near the end")
         # One failed scrape is no hole.
         c = Cell("store")
         c.unscraped = lambda s_, t: t == T0 + 120

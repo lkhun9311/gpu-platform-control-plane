@@ -156,7 +156,7 @@ func TestInvestigateNamesLostLines(t *testing.T) {
 //
 // Mutations that turn this red: leave the steps where the store puts them; move them the other way; make them whole seconds.
 func TestLostSplitsTheStepsAtTheTimeAskedAbout(t *testing.T) {
-	for _, length := range []time.Duration{0, 7 * time.Second, 13*time.Second + 251*time.Millisecond, 47 * time.Minute} {
+	for _, length := range []time.Duration{0, 7 * time.Second, time.Millisecond, 13*time.Second + 251*time.Millisecond, 47 * time.Minute} {
 		from := time.Date(2026, 12, 27, 0, 0, 3, 123456789, time.UTC)
 		to := from.Add(length)
 		var step, offset int64
@@ -174,9 +174,13 @@ func TestLostSplitsTheStepsAtTheTimeAskedAbout(t *testing.T) {
 			t.Fatalf("%s: a step of %d ns", length, step)
 		}
 		// The store begins its steps at the multiples of the step less the offset, which was read from one.
-		for _, edge := range []time.Time{from.Add(-around), to.Add(around)} {
-			if off := (edge.UnixNano() + offset) % step; min(off, step-off) > 100 {
-				t.Errorf("%s: a step ends %d ns from %s", length, min(off, step-off), edge)
+		asked, start, end := stepsAround(from, to)
+		if asked != time.Duration(step) || !start.Equal(from.Add(-around)) || end.Before(to.Add(around)) || end.Sub(to.Add(around)) > 100 {
+			t.Errorf("%s: steps of %d ns, and %s from %s to %s", length, step, asked, start, end)
+		}
+		for _, edge := range []time.Time{start, end} {
+			if off := (edge.UnixNano() + offset) % step; off != 0 {
+				t.Errorf("%s: a step begins %d ns before %s", length, off, edge)
 			}
 		}
 	}
