@@ -33,23 +33,25 @@ The process holds a gRPC address, a token, a CA and the tenant's key, and nothin
 2. **Release.** `CreateRelease` with the baseline's UID and generation and the operation ID `<run>-create`.
 3. **Verdict.** Follow the answered UID and generation until the gate's own budget ends.
 4. **Restore.** Only on FAIL or UNKNOWN: `RollbackRelease` with the release's UID and generation and the operation ID `<run>-rollback`, then follow the answer until READY.
-   The restore is verified when that READY message's replicas say what the baseline's replicas said.
-   The comparison is with the baseline's own evidence and not with the `previous` a write answered, which an admission webhook can rewrite.
+   The restore is verified when that READY message's replicas say what the baseline's replicas said, and the release the rollback answered is the `previous` the create answered.
+   The first comparison is with the baseline's own evidence, because an admission webhook can rewrite the kept release.
+   The second covers an engine that does not report its address, for which the first compares only revision and image.
 
 A message counts only when its UID and target generation are the ones followed.
-The last state is forgotten whenever a stream breaks, so a state seen before an outage is never the verdict.
+The end of a budget is judged by one read made at that moment, bounded by the call deadline, and never by what an earlier stream showed.
+So a state seen before an outage is never the verdict, and a release that is READY at that last read passes although the budget has just ended.
 
 | Verdict on the candidate | When |
 |---|---|
 | PASS | READY for the followed generation |
-| FAIL | FAILED; or the budget ends on an open stream whose last state is PENDING, PROGRESSING, NOT_OBSERVED or SERVED_MISMATCH; or the create answered another address, or another image or revision than one that was asked |
-| UNKNOWN | the budget ends on UNVERIFIED or with nothing seen since the stream was last opened; the stream ends normally after UNVERIFIED; the stream is refused with a code a retry cannot cure, FAILED_PRECONDITION included, which also means scaled to zero or being deleted |
+| FAIL | FAILED; or the read at the end of the budget says PENDING, PROGRESSING, NOT_OBSERVED or SERVED_MISMATCH; or the create answered another address, or another image or revision than one that was asked |
+| UNKNOWN | the read at the end of the budget says UNVERIFIED or gets no answer; the stream ends normally after UNVERIFIED; the stream is refused with a code a retry cannot cure, FAILED_PRECONDITION included, which also means scaled to zero or being deleted |
 | SUPERSEDED | the stream ends ABORTED or NOT_FOUND, or a message carries a generation above the one followed |
 
 | Exit | Meaning |
 |---|---|
 | 0 | the candidate is served by every replica |
-| 2 | the client could not run; nothing was sent |
+| 2 | the client could not run: a missing setting, an unreadable CA file, a budget outside 1 s to 24 h, or a run name whose rollback operation ID the service would refuse; nothing was sent |
 | 3 | refused before the write: the baseline was not READY, or the first create attempt was refused; this job wrote nothing |
 | 10 | the candidate FAILED, and the baseline is verified served again |
 | 11 | SUPERSEDED: the object is no longer at this job's release; the job wrote nothing further |
@@ -72,8 +74,9 @@ Only one path returns 0, and it needs a READY message of the followed generation
 | Unknown verdict | a guarded restore is still sent, because an unproven candidate must not stay served; the exit says the verdict was unknown and never that it failed | 13 or 12 |
 | Cancellation before the create is sent | nothing sent | 14 |
 | Cancellation while the create is unanswered | nothing more is sent, because no generation is known to guard a rollback with; the line says the candidate may be written | 14 |
-| Cancellation after the create answered and before a verdict | one guarded rollback is sent within 5 s and not followed; the line says whether it was answered | 14 |
+| Cancellation after the create answered and before a verdict | one guarded rollback is sent within 5 s and not followed; the line says written, refused, or not answered, and not answered does not say it was not written | 14 |
 | Cancellation during the restore | nothing more is sent | 14 |
+| Cancellation that arrives as the gate reaches its end | the gate's own outcome stands, so a superseded object gets no rollback | by outcome |
 
 The workflow job sets `cancel-in-progress: false`, so only a person cancels a release.
 
@@ -101,6 +104,8 @@ The kind run releases a passing candidate (exit 0) and one whose image cannot st
 ## Limits
 
 - The gate verifies what `StreamRollout` verifies and no more; it adds no traffic check of its own.
+- A verdict can come up to one call deadline after the budget, because the last read is made when the budget ends.
+- For an engine that does not report its address, a kept release rewritten by admission before the create answered, with the same revision and image, would be restored and reported as the baseline.
 - Fields the create inherits from the deployment are not compared with anything, so admission that changes one of them is not seen by the gate.
 - An object with no kept previous release refuses the rollback, and the exit is 12.
 - A write refused ABORTED three times is reported as superseded although a busy object could in principle cause it.
@@ -114,6 +119,80 @@ The kind run releases a passing candidate (exit 0) and one whose image cannot st
 An independent reading on 2026-12-29 gave eleven findings, each checked against the code.
 All were taken: the restore is compared with the baseline's evidence, ABORTED writes are retried, an unanswered create is exit 12 and not 3, a broken stream forgets the last state, FAILED_PRECONDITION on a stream is UNKNOWN, cancellation during an unanswered create sends nothing, and the limits on first releases, tokens and killed jobs were corrected.
 
+A second independent reading, of the committed code, gave fifteen findings.
+Taken: the run name's length, a cancellation that arrives as the gate ends, the wording of an unanswered cancellation rollback, the second restore comparison, start-up errors that are now exit 2, and seven faults in the kind checks, among them a field-manager read that could never pass and a gate left running when the run is interrupted.
+Not taken: judging the end of a budget by the last message of an open stream instead of a fresh read, because a connection that stays open and delivers nothing would then decide the verdict; the rule and its cost are now written above.
+One finding is about a line of the rehearsal that this change did not write and is left as it is.
+
 ## Evidence
 
-Filled in after the runs.
+All of it was produced on 2026-12-29.
+
+### Unit tests
+
+`./gradlew test --tests '*ReleaseGateTest'` in `services/control-api`: 36 tests, 0 failed, 0 skipped.
+Against a gate that returned a fixed outcome, the first 27 of them all failed on their assertions.
+
+| Row of the tables above | Test |
+|---|---|
+| PASS, with the guarded create and the followed UID | `aCandidateEveryReplicaServesPasses` |
+| FAILED, restored, exit 10 | `aFailedCandidateIsRestoredAndStillFailsTheJob` |
+| Not served at the end of the budget | `aReplicaThatStillServesSomethingElseAtTheBudgetFailsTheCandidate` |
+| READY at the last read | `aCandidateServedAtTheLastReadPasses` |
+| UNKNOWN: UNVERIFIED at the budget, UNVERIFIED end, FAILED_PRECONDITION | `aCandidateNothingCouldVerifyIsUnknownAndNeverFailedOrPassed`, `aStreamThatEndsUnverifiedIsUnknownAtOnce`, `aStreamRefusedAsFailedPreconditionIsUnknown` |
+| A cut stream, and a state from before an outage | `aCutStreamIsOpenedAgainForTheSameRelease`, `aStateSeenBeforeAnOutageIsNotTheVerdict`, `aMismatchTheLastReadCannotConfirmIsUnknown` |
+| A write retried after a restart, and one never answered | `aCreateWhoseAnswerWasLostIsSentAgainUnderTheSameOperation`, `aCreateThatMayHaveLandedAndIsThenRefusedIsNotReportedAsUnwritten` |
+| Refused before the write | `aCreateRefusedOutrightWroteNothing`, `aBaselineThatCannotBeVerifiedWritesNothing`, `aRunNameWhoseRollbackWouldBeRefusedIsRefusedBeforeAnythingIsSent` |
+| SUPERSEDED on the stream and on either write | `aReleaseSomeoneElseMadeMeanwhileIsNeverRolledBack`, `aMessageOfANewerGenerationIsSupersededAndNotRolledBack`, `anObjectThatIsGoneIsSuperseded`, `aCreateAbortedEveryTimeIsSuperseded`, `aRollbackTheObjectHasMovedPastIsSuperseded`, `aRollbackAbortedOnceIsSentAgain` |
+| Restore not verified | `aRefusedRollbackIsNotARestore`, `aRestoreThatIsNotServedInItsBudgetIsNotARestore`, `aRestoreToSomethingTheBaselineDidNotServeIsNotARestore`, `aRestoreToAKeptReleaseThatWasRewrittenIsNotARestore`, `aRollbackThatWroteAnotherReleaseThanTheCreateKeptIsNotARestore`, `aRestoreOnAnotherImageIsNotARestore` |
+| A message of another generation or object, and another answered address | `aReadyOfAnotherGenerationOrObjectDoesNotPass`, `aCreateThatAnswersAnotherAddressFailsTheCandidate` |
+| Cancellation | `cancelledBeforeTheCreateSendsNothing`, `cancelledWhileTheCreateIsUnansweredSendsNoRollback`, `cancelledWhileFollowingSendsOneGuardedRollback`, `cancelledDuringTheRestoreSendsNothingMore`, `cancelledAsTheObjectIsSupersededSendsNoRollback`, `aCancellationRollbackThatIsNotAnsweredIsNotCalledRefused`, `aTerminatedProcessExitsAsCancelled` (a real process and a real signal) |
+
+No test covers a create that answers another image or revision than the one asked, or a rollback whose answer was lost and sent again.
+
+### Mutations
+
+Each was applied alone to `ReleaseGate.kt`, the 27 or 36 tests were run, and the file was restored.
+The first eleven were run on the first version of the gate and the last six on the final one; the lines they change are the same in both.
+
+| Mutation | Tests that turned red |
+|---|---|
+| A restored failure exits 0 (the issue's mutation) | 5, among them `aFailedCandidateIsRestoredAndStillFailsTheJob` |
+| The restore is not compared with the baseline's replicas | `aRestoreToSomethingTheBaselineDidNotServeIsNotARestore` |
+| A message of another generation or object counts | `aReadyOfAnotherGenerationOrObjectDoesNotPass` |
+| A superseded release is rolled back | `aMessageOfANewerGenerationIsSupersededAndNotRolledBack`, `aReleaseSomeoneElseMadeMeanwhileIsNeverRolledBack` |
+| UNVERIFIED at the budget is a failure | `aCandidateNothingCouldVerifyIsUnknownAndNeverFailedOrPassed` |
+| An unanswered create is reported as unwritten | `aCreateThatMayHaveLandedAndIsThenRefusedIsNotReportedAsUnwritten` |
+| An ABORTED write is not sent again | 3, among them `aRollbackAbortedOnceIsSentAgain` |
+| Cancellation forgets that the create was sent | `cancelledWhileTheCreateIsUnansweredSendsNoRollback` |
+| FAILED_PRECONDITION on a stream is superseded | `aStreamRefusedAsFailedPreconditionIsUnknown` |
+| The answered address is not compared | `aCreateThatAnswersAnotherAddressFailsTheCandidate` |
+| The signal hook does not set the exit code | `aTerminatedProcessExitsAsCancelled` |
+| The run name is not checked | `aRunNameWhoseRollbackWouldBeRefusedIsRefusedBeforeAnythingIsSent` |
+| The rollback's answer is not compared with the kept release | `aRollbackThatWroteAnotherReleaseThanTheCreateKeptIsNotARestore` |
+| A cancellation overrides a gate that had finished | `cancelledAsTheObjectIsSupersededSendsNoRollback` |
+| An unanswered cancellation rollback is called refused | `aCancellationRollbackThatIsNotAnsweredIsNotCalledRefused` |
+| The image is left out of the compared evidence | `aRestoreOnAnotherImageIsNotARestore` |
+| An unanswered last read is a failure | `aMismatchTheLastReadCannotConfirmIsUnknown`, `aStateSeenBeforeAnOutageIsNotTheVerdict` |
+
+The row for #965 is in `2026-12-23-grpc-identity-design.md`.
+
+### Kind run
+
+`STEPS=gate REHEARSE_CLUSTER=relci bash hack/model-release/grpc-rehearse-kind.sh`, on a cluster of its own that was deleted at the end.
+The record is `hack/model-release/grpc-runs/20261229110037-1289-gate/`, of commit `378919481`.
+
+| Leg | Result | Raw |
+|---|---|---|
+| Candidate r2, served by both replicas | exit 0; READY at generation 2 after 8 messages; no rollback | `gate-pass.jsonl` |
+| Candidate r3 on an image that cannot be pulled | exit 10; PROGRESSING when the 90 s budget ended; rollback of generation 3 written as generation 4; READY there with both replicas naming r2 on the image they ran before | `gate-fail.jsonl` |
+| The failure seen without the gate | one Pod of the candidate in `ErrImagePull` | `gate-fail-candidate-pods.json` |
+| The server's own record | three applied writes by the tenant's admin, each under its operation ID and expected generation 1, 2 and 3 | `gate-audit.jsonl` |
+| No kubectl write | the two kubectl field managers are dated before the gate started, and the API's client after | `gate-managed-fields.json` |
+
+`images.json` has the image IDs of the API, the operator and the gateway, and each READY message has the image ID of every engine Pod.
+The model is a stub profile, so nothing here is a claim about a GPU or a real engine.
+
+An earlier run, `20261229105248-7665-gate` of commit `ad5d29202`, passed both legs and then failed at its last check, which read the field managers with a command that leaves them out.
+Its record is kept; its unscrubbed dump of the cluster's state is not.
+The workflow job `grpc-gate` in `model-release.yml` runs the same command and has not been run on a hosted runner.
