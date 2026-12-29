@@ -93,7 +93,7 @@ make docker-build-gpu-simulator GPU_SIMULATOR_IMG=gpu-simulator:$TAG >>"$LOG" 2>
 make docker-build-benchharness BENCHHARNESS_IMG=benchharness:$TAG >>"$LOG" 2>&1 || die "stub image"
 
 log "cluster"
-ko_create "$CLUSTER" "$KO_MARK" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --image "$KO_EKS_NODE_IMAGE" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
 if [[ -n "${CPUSET:-}" ]]; then
   for node in $(kind get nodes --name "$CLUSTER"); do
     docker update --cpuset-cpus "$CPUSET" "$node" >>"$LOG" 2>&1 || die "pin $node to CPUs $CPUSET"

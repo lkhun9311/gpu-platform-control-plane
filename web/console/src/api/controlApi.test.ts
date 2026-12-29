@@ -41,6 +41,67 @@ describe("createControlApi", () => {
   });
 });
 
+describe("a tenant's own screens", () => {
+  it("asks about its own tenant only, from a page's place", async () => {
+    const urls: string[] = [];
+    const fetchFn = (async (url: string) => {
+      urls.push(url);
+      return json({ items: [], entries: [], next: null });
+    }) as unknown as Fetch;
+    const api = createControlApi({ ...DEFAULT_BASES, fetch: fetchFn }, "team-a");
+    const read = [await api.listTenantDeployments(), await api.listTenantAudit(undefined), await api.listTenantAudit(41)];
+    expect(urls).toEqual(["/api/v1/tenants/team-a/deployments", "/api/v1/tenants/team-a/audit", "/api/v1/tenants/team-a/audit?before=41"]);
+    expect(read.every((r) => r.source.kind === "live")).toBe(true);
+  });
+
+  it("keeps the control API's word for an unreachable cluster", async () => {
+    const problem = { type: "about:blank", status: 503, detail: "x", code: "cluster_unreachable" };
+    const api = createControlApi({ ...DEFAULT_BASES, fetch: (async () => json(problem, 503)) as unknown as Fetch }, "team-a");
+    await expect(api.listTenantDeployments()).rejects.toMatchObject({ status: 503, code: "cluster_unreachable" });
+  });
+
+  it("gives a signed-in administrator the log itself and never the example rows", async () => {
+    const row = { id: 9, at: "2026-12-28T00:00:00Z", actor: "root", actorRole: "ADMIN", action: "key.issue", tenantId: "team-b", targetType: "api_key", targetId: "k", detail: "{}" };
+    const urls: string[] = [];
+    const fetchFn = (async (url: string) => {
+      urls.push(url);
+      return json({ entries: [row], next: 9 });
+    }) as unknown as Fetch;
+    const { data, source } = await createControlApi({ ...DEFAULT_BASES, fetch: fetchFn }).listAuditEvents(12);
+    expect(urls).toEqual(["/api/v1/audit/recent?before=12"]);
+    expect(source.kind).toBe("live");
+    expect(data).toEqual({ entries: [{ id: 9, at: row.at, action: "key.issue", actor: "root", tenant: "team-b", target: "k", detail: "{}" }], next: 9 });
+  });
+});
+
+describe("the playground's reads", () => {
+  const entry = {
+    entryId: "e1", model: "small", status: 200, outcome: "cut_short", accuracy: "engine_partial", inputTokens: 5, outputTokens: 9,
+    costUsd: 0.001, startedAt: "2026-12-28T00:00:00Z", endedAt: "2026-12-28T00:00:01Z", traceId: "",
+  };
+
+  it("asks for a request's record as its own tenant, and takes no count the engine did not give", async () => {
+    const urls: string[] = [];
+    const fetchFn = (async (url: string) => {
+      urls.push(url);
+      return json({ requestId: "r/1", truncated: true, entries: [entry, { ...entry, accuracy: "unknown", inputTokens: 0, outputTokens: 0, costUsd: null }] });
+    }) as unknown as Fetch;
+    const { data } = await createControlApi({ ...DEFAULT_BASES, fetch: fetchFn }, "team-a").getRequestUsage("r/1");
+    expect(urls).toEqual(["/api/v1/tenants/team-a/usage/requests?requestId=r%2F1"]);
+    expect(data.truncated).toBe(true);
+    expect(data.records.map((r) => [r.outputTokens, r.costUSD, r.traceId])).toEqual([
+      [9, 0.001, null],
+      [null, null, null],
+    ]);
+  });
+
+  it("asks nothing for an administrator, who has no tenant", async () => {
+    const fetchFn = vi.fn() as unknown as Fetch;
+    await expect(createControlApi({ ...DEFAULT_BASES, fetch: fetchFn }).getRequestUsage("r1")).rejects.toMatchObject({ status: 403 });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+});
+
 describe("session", () => {
   it("passes on what the server says", async () => {
     const answer = { state: "signedIn", admin: false, tenant: "team-a", csrfToken: "c" };

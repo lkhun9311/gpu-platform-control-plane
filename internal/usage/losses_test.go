@@ -379,6 +379,37 @@ func TestALossCoversARecordStampedBeforeTheClockSteppedBack(t *testing.T) {
 	}
 }
 
+// A record a previous process left in the spool may have ended after this process's clock, when the clock stepped back
+// across the restart.
+// When the store refuses it, its loss must still cover its end time, or a window over that time reads as complete.
+// Mutation that turns this red: do not raise the latest end time for a record this process never registered.
+func TestALossCoversARecoveredRecordThatEndedAfterTheClock(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	dir := t.TempDir()
+	writeSpool(t, dir, 1)
+	ended := recN(0).EndedAt
+	sp := openSpool(t, dir, 1<<20)
+	r := newSpooledRecorder(func([]Record) ([]bool, error) {
+		return nil, &RecordError{Permanent: true, Err: errors.New("constraint failed")}
+	}, sp, nil, nil)
+	r.reported = ended.Add(-5 * time.Minute)
+	r.now = func() time.Time { return ended.Add(-time.Minute) }
+	r.start()
+	t.Cleanup(r.Close)
+	waitFor(t, "the refused record to be counted lost", func() bool { return r.Lost() > 0 })
+	if err := r.RecordLosses(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	ls, err := losses(ctx, s.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ls) != 1 || parseRFC(t, ls[0].From).After(ended) || !parseRFC(t, ls[0].To).After(ended) {
+		t.Fatalf("a recovered record that ended at %v was lost, and the loss rows are %+v", ended, ls)
+	}
+}
+
 // The latest end time is kept as a wall-clock time.
 // A time read from the system clock also carries a monotonic reading, and two such times compare by it, which keeps
 // running forward through a backward step of the wall clock; a loss bounded that way would end before a record it

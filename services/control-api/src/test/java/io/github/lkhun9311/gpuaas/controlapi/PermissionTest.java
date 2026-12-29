@@ -5,6 +5,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -62,6 +64,18 @@ class PermissionTest extends PostgresTest {
                 Arguments.of("alice", get("/api/v1/tenants/team-b/usage")),
                 Arguments.of("alice", get("/api/v1/tenants/team-b")),
                 Arguments.of("alice", get("/api/v1/audit")),
+                Arguments.of("alice", get("/api/v1/audit/recent")),
+                Arguments.of("alice", get("/api/v1/tenants/team-b/audit")),
+                Arguments.of("alice", get("/api/v1/tenants/team-b/deployments")),
+                // A tenant that does not exist is refused as one that does.
+                Arguments.of("alice", get("/api/v1/tenants/no-such-tenant/audit")),
+                Arguments.of("alice", get("/api/v1/tenants/no-such-tenant/deployments")),
+                Arguments.of("alice", get("/api/v1/tenants/team-b/training-jobs")),
+                Arguments.of("alice", get("/api/v1/tenants/team-b/queues")),
+                Arguments.of("alice", get("/api/v1/tenants/team-b/quota")),
+                Arguments.of("alice", get("/api/v1/tenants/no-such-tenant/quota")),
+                // The refusal comes before the one of a parameter, so it says nothing of the tenant either.
+                Arguments.of("alice", get("/api/v1/tenants/team-b/quota").param("tenant", "team-a")),
                 Arguments.of("alice", get("/api/v1/key-snapshot")),
                 Arguments.of("alice", post("/api/v1/key-snapshot/publish")),
                 Arguments.of("alice", get("/api/v1/usage/reconciliation").param("source", "gw")),
@@ -75,6 +89,12 @@ class PermissionTest extends PostgresTest {
                 Arguments.of("victor", get("/api/v1/tenants/team-b/keys")),
                 Arguments.of("victor", get("/api/v1/tenants/team-b/usage")),
                 Arguments.of("victor", get("/api/v1/audit")),
+                Arguments.of("victor", get("/api/v1/audit/recent")),
+                Arguments.of("victor", get("/api/v1/tenants/team-b/audit")),
+                Arguments.of("victor", get("/api/v1/tenants/team-b/deployments")),
+                Arguments.of("victor", get("/api/v1/tenants/team-b/training-jobs")),
+                Arguments.of("victor", get("/api/v1/tenants/team-b/queues")),
+                Arguments.of("victor", get("/api/v1/tenants/team-b/quota")),
                 Arguments.of("victor", post("/api/v1/key-snapshot/publish")),
                 Arguments.of("victor", get("/api/v1/usage/reconciliation").param("source", "gw")),
                 // A tenant-admin of another tenant cannot reach team-a's keys through team-a's path.
@@ -90,6 +110,12 @@ class PermissionTest extends PostgresTest {
                 Arguments.of("billing", get("/api/v1/tenants/team-a/keys")),
                 Arguments.of("billing", get("/api/v1/tenants/team-a")),
                 Arguments.of("billing", get("/api/v1/audit")),
+                Arguments.of("billing", get("/api/v1/audit/recent")),
+                Arguments.of("billing", get("/api/v1/tenants/team-a/audit")),
+                Arguments.of("billing", get("/api/v1/tenants/team-a/deployments")),
+                Arguments.of("billing", get("/api/v1/tenants/team-a/training-jobs")),
+                Arguments.of("billing", get("/api/v1/tenants/team-a/queues")),
+                Arguments.of("billing", get("/api/v1/tenants/team-a/quota")),
                 Arguments.of("billing", get("/api/v1/key-snapshot")),
                 Arguments.of("billing", get("/api/v1/usage/reconciliation").param("source", "gw")));
     }
@@ -105,6 +131,15 @@ class PermissionTest extends PostgresTest {
         assertThat(count("api_keys")).isEqualTo(keys);
         assertThat(count("audit_log")).isEqualTo(audit);
         assertThat(count("tenants")).isEqualTo(tenantRows);
+    }
+
+    /** Mutation that turns this red: let a viewer chat, or an administrator, who has no tenant to charge. */
+    @ParameterizedTest
+    @CsvSource({"alice, true", "victor, false", "root, false", "billing, false"})
+    void onlyWhoMayIssueATenantsKeysMayChatAsIt(String user, boolean chat) throws Exception {
+        mvc.perform(get("/api/v1/me").with(httpBasic(user, user + "-pw")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.chat").value(chat));
     }
 
     @Test

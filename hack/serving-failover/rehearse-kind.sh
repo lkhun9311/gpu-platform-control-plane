@@ -56,7 +56,7 @@ docker pull --platform linux/amd64 "$CLIENT_IMAGE" >>"$LOG" 2>&1 || die "pull th
 printf 'FROM %s\nLABEL purpose=failover-client\n' "$CLIENT_IMAGE" | docker build --provenance=false --sbom=false -q -t failover-client:$TAG - >>"$LOG" 2>&1 || die "build the client image"
 
 log "cluster"
-ko_create "$CLUSTER" "$KO_MARK" --config hack/serving-failover/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --image "$KO_EKS_NODE_IMAGE" --config hack/serving-failover/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
 # Single-platform archives: kind's import of a multi-platform index fails on a platform it was never given.
 for img in controller:$TAG gpu-simulator:$TAG benchharness:$TAG gateway:$TAG failover-client:$TAG; do
   docker save --platform linux/amd64 -o "$OUT/image.tar" "$img" >>"$LOG" 2>&1 || die "save $img"

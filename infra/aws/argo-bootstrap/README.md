@@ -23,7 +23,8 @@ terraform init \
 
 terraform apply \
   -var "cluster_endpoint=<from cluster output>" \
-  -var "cluster_ca=<from cluster output>"
+  -var "cluster_ca=<from cluster output>" \
+  -var 'allowed_account_ids=["<gpu-lab-account>"]'
 ```
 
 ### Reaching the API from outside the VPC

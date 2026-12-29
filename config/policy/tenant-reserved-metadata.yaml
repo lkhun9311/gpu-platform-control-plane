@@ -50,3 +50,45 @@ metadata:
 spec:
   policyName: tenant-reserved-metadata
   validationActions: ["Deny"]
+---
+# The route-to-unowned-service annotation on a tenant's InferenceDeployment, which only the platform may change.
+#
+# With it the gateway keeps routing to the Service of the deployment's name even when the deployment does not own that Service.
+# It is a platform operator's statement that the Service was made by hand on purpose.
+#
+# It is a policy of its own because the one above reads keys of training jobs only.
+# Who is refused is decided the same way and for the same reason.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-reserved-route
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["platform.lkhun9311.github.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["inferencedeployments"]
+  matchConditions:
+    - name: tenant-identity
+      expression: "request.userInfo.groups.exists(g, g.startsWith('tenant:'))"
+  variables:
+    - name: key
+      expression: "'platform.lkhun9311.github.io/route-to-unowned-service'"
+    - name: before
+      expression: "oldObject != null && has(oldObject.metadata.annotations) && variables.key in oldObject.metadata.annotations ? oldObject.metadata.annotations[variables.key] : ''"
+    - name: after
+      expression: "has(object.metadata.annotations) && variables.key in object.metadata.annotations ? object.metadata.annotations[variables.key] : ''"
+  validations:
+    - expression: "variables.before == variables.after"
+      message: "platform.lkhun9311.github.io/route-to-unowned-service is written by platform operators only: it lets the gateway route to a Service this deployment does not own"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-reserved-route
+spec:
+  policyName: tenant-reserved-route
+  validationActions: ["Deny"]

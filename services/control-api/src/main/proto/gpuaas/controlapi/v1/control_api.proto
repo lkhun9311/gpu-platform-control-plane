@@ -89,6 +89,7 @@ message TenantUsage {
 
 // An administrator's decision on usage the ledger cannot establish, for one tenant and one window.
 // It is written once and never changed.
+// A caller bound to a tenant gets it without id, reason and the gap's source and key, which are the platform's records.
 message UsageSettlement {
   int64 id = 1;
   // What was decided on; a caller that does not know the case must not rely on the decision.
@@ -132,6 +133,7 @@ message StreamPosition {
 
 message UsageRecord {
   string entry_id = 1;
+  // The gateway the row was read from; empty for a caller bound to a tenant.
   string source = 2;
   string request_id = 3;
   string model = 4;

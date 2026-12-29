@@ -2,6 +2,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
 import type { Deployment } from "../api/types";
+import { fmtSecond } from "../time";
 import { LIVE, fakeApi, never } from "../test-helpers";
 import { Deployments, ROLLOUT_POLL_MS, SETTLED_POLL_MS, rolloutState } from "./Deployments";
 
@@ -56,7 +57,8 @@ describe("rolloutState", () => {
 describe("Deployments screen", () => {
   it("opens with a plain-English headline", () => {
     render(<Deployments api={fakeApi({ listDeployments: () => never() })} />);
-    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("whether its rollout has finished");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Deployments");
+    expect(screen.getByText(/whether its rollout has finished/)).toBeInTheDocument();
   });
 
   it("shows a loading state", () => {
@@ -120,8 +122,12 @@ describe("Deployments screen", () => {
       .mockResolvedValueOnce({ data: [dep({ readyReplicas: 1 })], source: LIVE })
       .mockRejectedValue(new ApiError(503, "/k8s answered 503"));
     render(<Deployments api={fakeApi({ listDeployments: list })} />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    const loaded = fmtSecond(new Date());
     await act(() => vi.advanceTimersByTimeAsync(ROLLOUT_POLL_MS));
-    expect(screen.getByRole("alert")).toHaveTextContent("may be out of date");
+    expect(screen.getByRole("alert")).toHaveTextContent("Stale");
+    // The time is the last good load's and not the failed one's.
+    expect(screen.getByRole("alert")).toHaveTextContent(`at ${loaded} UTC, and may be out of date`);
     expect(screen.getByText("1 / 2")).toBeInTheDocument();
   });
 

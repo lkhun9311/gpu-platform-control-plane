@@ -45,6 +45,7 @@ The monitoring label is an onboarding step, because where Prometheus runs is the
 2. **Reserved metadata** (`config/policy/tenant-reserved-metadata.yaml`, a ValidatingAdmissionPolicy): a request from a user in a `tenant:` group may not add, change or remove `platform.lkhun9311.github.io/fenced-nodes` on an MLTrainingJob, and may not remove the controller's finalizer `mltrainingjob.platform.lkhun9311.github.io/finalizer`, including while the job is being deleted.
    The restart barrier trusts the annotation as an operator's statement that a machine is off; a tenant writing it could start a new attempt next to a still-running rank.
    The finalizer holds a deleted job until its rank Pods are retired; removing it would leave those Pods held by their own finalizers with no parent to release them.
+   Since #841 the same file holds `tenant-reserved-route`, by which a tenant may not add, change or remove `platform.lkhun9311.github.io/route-to-unowned-service` on an InferenceDeployment.
    It is a deny on tenant identities, not an allow-list of operators, so the platform's own identities (kind's `system:masters`, an EKS cluster-admin access entry, the session runners) keep working without being enumerated, and RBAC already limits who can write MLTrainingJobs at all to the tenant and platform administrators.
    The price is one onboarding rule: an operator identity never also carries a `tenant:` group.
 3. **Claim binding** (`config/policy/tenant-claim-binding.yaml`): a tenant's PersistentVolumeClaim may not set `spec.volumeName` or `spec.selector`.

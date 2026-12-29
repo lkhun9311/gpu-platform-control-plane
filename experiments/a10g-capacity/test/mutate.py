@@ -85,6 +85,9 @@ MUTANTS = [
     ("a backwards probe accepted", "in_time = isinstance(sent, (int, float)) and 0 <= sent <= end and end - sent <= timeout_ms", "in_time = end - (sent or 0) <= timeout_ms"),
     ("stored verdict numbers uncompared", "            if differs(s, json.loads(json.dumps(v))):", "            if any(s.get(k) != v[k] for k in (\"stable\", \"rate_rps\", \"reasons\")):"),
     ("the stop status unhashed", 'names = ["engine-samples.jsonl", "gpu-samples.csv", "status.txt"]', 'names = ["engine-samples.jsonl", "gpu-samples.csv"]'),
+    # The outage a restart window needs (#1061).
+    ("a window without an outage", "            if not outage:\n", "            if False:\n"),
+    ("a refusal read as an outage", 'outage = outage or not p.get("httpStatus")', 'outage = outage or not p.get("ok")'),
 ]
 
 

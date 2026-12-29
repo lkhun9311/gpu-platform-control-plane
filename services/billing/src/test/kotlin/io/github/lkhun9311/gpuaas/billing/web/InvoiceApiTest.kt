@@ -104,4 +104,43 @@ class InvoiceApiTest : PostgresTest() {
     fun `another tenant's entry is 403`() {
         mvc.get("/invoices/team-a/entries/e-00003") { with(httpBasic("bob", "bob-pw")) }.andExpect { status { isForbidden() } }
     }
+
+    // Mutations that turn it red: drop access.canRead from windows(); drop its refusal of a parameter.
+    @Test
+    fun `the windows with an invoice are listed for the tenant and an administrator alone`() {
+        val path = "/invoices/team-a/windows"
+        for (user in listOf("alice", "root")) {
+            mvc.get(path) { with(httpBasic(user, "$user-pw")) }.andExpect {
+                status { isOk() }
+                jsonPath("$.tenant") { value("team-a") }
+                jsonPath("$.truncated") { value(false) }
+                jsonPath("$.windows[?(@.windowFrom == '2026-11-25T00:00:00Z')].status") { value("RECONCILED") }
+                jsonPath("$.windows[?(@.windowFrom == '2026-11-25T00:00:00Z')].windowTo") { value("2026-11-26T00:00:00Z") }
+            }
+        }
+        mvc.get(path) { with(httpBasic("bob", "bob-pw")) }.andExpect { status { isForbidden() } }
+        mvc.get(path).andExpect { status { isUnauthorized() } }
+        mvc.get("$path?limit=1") { with(httpBasic("root", "root-pw")) }.andExpect { status { isBadRequest() } }
+    }
+
+    // Mutations that turn it red: order by window_from ascending; ask the store for MAX_WINDOWS only.
+    @Test
+    fun `a long list of windows keeps the newest and says that it was cut`() {
+        // A tenant of its own, so the other tests find only the invoices they made.
+        jdbc.sql(
+            """
+            INSERT INTO invoices (tenant_id, window_from, window_to, price_version)
+            SELECT 'team-many', d, d + interval '1 day', 1
+            FROM generate_series(timestamptz '2025-01-01 00:00+00', timestamptz '2025-01-01 00:00+00' + interval '$MAX_WINDOWS days', interval '1 day') d
+            ON CONFLICT DO NOTHING""",
+        ).update()
+        mvc.get("/invoices/team-many/windows") { with(httpBasic("root", "root-pw")) }.andExpect {
+            status { isOk() }
+            jsonPath("$.truncated") { value(true) }
+            jsonPath("$.windows.length()") { value(MAX_WINDOWS) }
+            jsonPath("$.windows[0].windowFrom") { value("2025-07-20T00:00:00Z") }
+            jsonPath("$.windows[0].totalUsd") { value(null) }
+            jsonPath("$.windows[0].final") { value(false) }
+        }
+    }
 }

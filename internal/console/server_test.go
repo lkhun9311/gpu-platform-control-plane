@@ -509,6 +509,39 @@ func TestOnlyTheReadsThePageMakesAreServed(t *testing.T) {
 	}
 }
 
+func TestATenantsDeploymentsAndAuditAreReadAsThePersonWhoAsks(t *testing.T) {
+	r := newRig(t, nil)
+	paths := []string{"/api/v1/tenants/team-a/deployments", "/api/v1/tenants/team-a/audit?before=41"}
+	for _, path := range append([]string{"/api/v1/audit/recent"}, paths...) {
+		if got := r.status(path); got != http.StatusUnauthorized {
+			t.Errorf("%s answered %d to nobody", path, got)
+		}
+	}
+	r.signIn(tenantUser)
+	for _, path := range paths {
+		if got := r.status(path); got != http.StatusOK {
+			t.Errorf("%s answered %d to its own tenant", path, got)
+		}
+		if got := r.status(strings.Replace(path, "team-a", "team-b", 1)); got != http.StatusForbidden {
+			t.Errorf("%s of another tenant answered %d", path, got)
+		}
+		if got := r.status(strings.Replace(path, "team-a", "team-a%2F..%2Fteam-b", 1)); got != http.StatusNotFound {
+			t.Errorf("%s of a name that is no tenant's answered %d", path, got)
+		}
+	}
+	if _, body := r.do(http.MethodGet, paths[1], nil); !strings.Contains(body, `"before":"41"`) {
+		t.Errorf("the page's place in the log did not reach the control API: %s", body)
+	}
+	if got := r.status("/api/v1/audit/recent"); got != http.StatusForbidden {
+		t.Errorf("every tenant's log answered %d to a tenant user", got)
+	}
+	// The page tells an outage of the cluster from one of the control API by this code.
+	r.api.clusterDown = true
+	if res, body := r.do(http.MethodGet, paths[0], nil); res.StatusCode != http.StatusServiceUnavailable || !strings.Contains(body, "cluster_unreachable") {
+		t.Errorf("an unreachable cluster was told as %d %s", res.StatusCode, body)
+	}
+}
+
 func TestSignedOutReadsNothing(t *testing.T) {
 	r := newRig(t, nil)
 	for _, path := range append([]string{ownUsage, "/api/v1/tenants"}, adminOnly...) {

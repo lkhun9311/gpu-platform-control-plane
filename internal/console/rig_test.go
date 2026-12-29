@@ -142,8 +142,17 @@ func (f *fakeIssuer) sign(t *testing.T, c claims) string {
 type fakeControlAPI struct {
 	*httptest.Server
 	// me overrides the status of the identity answer.
-	me   int
-	seen []*http.Request
+	me int
+	// viewer makes the tenant's user one who may not chat.
+	viewer bool
+	// clusterDown makes it answer as when it cannot reach the cluster.
+	clusterDown bool
+	// as, when set, is the identity answer of the tenant's user, for a test of another role.
+	as map[string]any
+	// ledger answers a request's usage, and audit answers a page of the log.
+	ledger string
+	audit  func(q url.Values) any
+	seen   []*http.Request
 }
 
 func newFakeControlAPI(t *testing.T) *fakeControlAPI {
@@ -166,8 +175,10 @@ func newFakeControlAPI(t *testing.T) *fakeControlAPI {
 			w.WriteHeader(f.me)
 		case subject(r) == adminUser:
 			writeJSON(w, map[string]any{"admin": true, "tenant": nil})
+		case subject(r) == tenantUser && f.as != nil:
+			writeJSON(w, f.as)
 		case subject(r) == tenantUser:
-			writeJSON(w, map[string]any{"admin": false, "tenant": "team-a"})
+			writeJSON(w, map[string]any{"admin": false, "tenant": "team-a", "chat": !f.viewer})
 		default:
 			w.WriteHeader(http.StatusForbidden)
 		}
@@ -180,6 +191,45 @@ func newFakeControlAPI(t *testing.T) *fakeControlAPI {
 		}
 		http.SetCookie(w, &http.Cookie{Name: "planted", Value: "x"})
 		writeJSON(w, map[string]any{"tenant": tenant})
+	})
+	mux.HandleFunc("GET /api/v1/tenants/{tenant}/usage/requests", func(w http.ResponseWriter, r *http.Request) {
+		if subject(r) != tenantUser || r.PathValue("tenant") != "team-a" {
+			http.Error(w, "not permitted for this caller", http.StatusForbidden)
+			return
+		}
+		writeJSON(w, map[string]any{"requestId": r.URL.Query().Get("requestId")})
+	})
+	for _, what := range []string{"deployments", "audit"} {
+		mux.HandleFunc("GET /api/v1/tenants/{tenant}/"+what, func(w http.ResponseWriter, r *http.Request) {
+			if subject(r) != adminUser && (subject(r) != tenantUser || r.PathValue("tenant") != "team-a") {
+				http.Error(w, "not permitted for this caller", http.StatusForbidden)
+				return
+			}
+			if f.clusterDown && what == "deployments" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"status":503,"code":"cluster_unreachable"}`))
+				return
+			}
+			writeJSON(w, map[string]any{"what": what, "tenant": r.PathValue("tenant"), "before": r.URL.Query().Get("before")})
+		})
+	}
+	mux.HandleFunc("GET /api/v1/audit/recent", func(w http.ResponseWriter, r *http.Request) {
+		if subject(r) != adminUser {
+			http.Error(w, "not permitted for this caller", http.StatusForbidden)
+			return
+		}
+		if f.audit != nil {
+			writeJSON(w, f.audit(r.URL.Query()))
+			return
+		}
+		writeJSON(w, map[string]any{"entries": []any{}})
+	})
+	mux.HandleFunc("GET /api/v1/usage/requests", func(w http.ResponseWriter, r *http.Request) {
+		if subject(r) != adminUser || f.ledger == "" {
+			http.Error(w, "not permitted for this caller", http.StatusForbidden)
+			return
+		}
+		_, _ = io.WriteString(w, f.ledger)
 	})
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.seen = append(f.seen, r.Clone(r.Context()))

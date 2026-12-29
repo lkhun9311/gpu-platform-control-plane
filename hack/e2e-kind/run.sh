@@ -173,6 +173,8 @@ done_step
 step build
 (cd services/control-api && ./gradlew bootJar --max-workers=4 --console=plain) >>"$LOG" 2>&1 || die "bootJar"
 # BuildKit cannot confine a build to CPUSET; the legacy builder can, and the host is shared.
+. hack/lib/build-stages.sh || die "read hack/lib/build-stages.sh"
+drop_old_build_stages >>"$LOG" 2>&1
 build() { DOCKER_BUILDKIT=0 run docker build --cpuset-cpus "$CPUSET" --build-arg TARGETARCH=amd64 "$@"; }
 build -t "$(image controller)" -f Dockerfile . || die "operator image"
 build -t "$(image gateway)" -f Dockerfile.gateway . || die "gateway image"

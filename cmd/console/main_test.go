@@ -53,14 +53,29 @@ func TestSetupNamesWhatIsMissing(t *testing.T) {
 		args []string
 		want string
 	}{
-		"disabled by default":      {[]string{page}, ""},
-		"google":                   {append(slices.Clip(withClient), "--google-client-secret-file="+secret), ""},
-		"no secret file":           {withClient, "--google-client-secret-file"},
-		"an empty secret file":     {append(slices.Clip(withClient), "--google-client-secret-file="+empty), "is empty"},
-		"no client ID":             {append(slices.Clip(google), "--google-client-secret-file="+secret), "client ID"},
-		"another word for sign-in": {[]string{page, "--sign-in=on"}, "google or disabled"},
-		"no built page":            {[]string{"--files=" + dir + "/none"}, "no built page"},
-		"a CA file without a CA":   {[]string{page, "--control-api-ca-file=" + empty}, "no certificate"},
+		"disabled by default":    {[]string{page}, ""},
+		"google":                 {append(slices.Clip(withClient), "--google-client-secret-file="+secret), ""},
+		"no secret file":         {withClient, "--google-client-secret-file"},
+		"an empty secret file":   {append(slices.Clip(withClient), "--google-client-secret-file="+empty), "is empty"},
+		"no client ID":           {append(slices.Clip(google), "--google-client-secret-file="+secret), "client ID"},
+		"a gateway without keys": {append(slices.Clip(withClient), "--google-client-secret-file="+secret, "--gateway-url=https://gateway.example.com"), "keys"},
+		"a gateway in plaintext": {append(slices.Clip(withClient), "--google-client-secret-file="+secret, "--gateway-keys-dir="+dir,
+			"--gateway-url=http://gateway.example.com"), "must be https"},
+		"a gateway in plaintext, allowed": {append(slices.Clip(withClient), "--google-client-secret-file="+secret, "--gateway-keys-dir="+dir,
+			"--gateway-url=http://gateway.example.com", "--gateway-plaintext"), ""},
+		"a log store and billing": {append(slices.Clip(withClient), "--google-client-secret-file="+secret, "--logs-url=https://logs.example.com",
+			"--logs-credentials-file="+secret, "--billing-url=http://127.0.0.1:8085", "--billing-credentials-file="+secret), ""},
+		"a log store in plaintext": {append(slices.Clip(withClient), "--google-client-secret-file="+secret, "--logs-url=http://logs.example.com",
+			"--logs-credentials-file="+secret), "log store's URL must be https"},
+		"billing in plaintext": {append(slices.Clip(withClient), "--google-client-secret-file="+secret, "--billing-url=http://billing.example.com",
+			"--billing-credentials-file="+secret), "billing service's URL must be https"},
+		"a log store in plaintext, allowed": {append(slices.Clip(withClient), "--google-client-secret-file="+secret, "--logs-url=http://logs.example.com",
+			"--logs-credentials-file="+secret, "--evidence-plaintext"), ""},
+		"an empty log store credential": {[]string{page, "--logs-credentials-file=" + empty}, "--logs-credentials-file"},
+		"an empty billing credential":   {[]string{page, "--billing-credentials-file=" + empty}, "--billing-credentials-file"},
+		"another word for sign-in":      {[]string{page, "--sign-in=on"}, "google or disabled"},
+		"no built page":                 {[]string{"--files=" + dir + "/none"}, "no built page"},
+		"a CA file without a CA":        {[]string{page, "--control-api-ca-file=" + empty}, "no certificate"},
 	} {
 		_, handler, err := setup(tc.args)
 		switch {

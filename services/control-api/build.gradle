@@ -115,6 +115,8 @@ dependencies {
 
 tasks.named('test') {
     useJUnitPlatform()
+    // One JVM runs every test and keeps each Spring context it has started, and Gradle's default of 512 MB no longer holds them.
+    maxHeapSize = '1g'
     systemProperty 'updateOpenApi', System.getProperty('updateOpenApi', 'false')
     // Each answer of a JDK HttpServer otherwise waits about 40 ms for the client's delayed acknowledgement, and
     // ReleaseIntentTest sends thousands of requests through one.

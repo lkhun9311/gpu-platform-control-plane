@@ -578,6 +578,32 @@ body="$(cat "$red/gen/run.log")"
 [[ "$out" == *"2 home directory"*"rc=0" && "$body" == "ran <home>/x and <home>/y" ]] &&
   ok "--redact replaces a generic home path as the evidence check refuses it" || bad "redact generic home: $out / $body"
 rm -rf "${red:?}/gen"
+# The evidence check also refuses a home path whose slash follows a letter or a digit, which the whole-tree scan lets through.
+# Its own pattern is read out of it, so the two cannot drift apart unseen.
+# Mutations that turn these red: drop EVIDENCE_HOME from redact_text, or from redact_tree's look into a tar.
+home_re="$(sed -n 's/^\t"home directory|\(.*\)"$/\1/p' "$(dirname "$check")/check-evidence-identifiers.sh")"
+mkdir -p "$red/mnt"
+printf 'saved /mnt/%s/alice/work and /var%s/%s/x\n' home /Users "$who" >"$red/mnt/run.log"
+before="$(grep -cE "$home_re" "$red/mnt/run.log")"
+printf 'saved /mnt/%s/%s/work\n' home "$who" >"$repo/run/mnt.log"
+commit mounted-home
+scanned="$(scan)"
+rm -f "$repo/run/mnt.log"
+commit mounted-home-dropped
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+body="$(cat "$red/mnt/run.log")"
+[[ -n "$home_re" && "$before" == 1 && "$out" == *"2 home directory"*"rc=0" && "$body" == "saved /mnt<home>/work and /var<home>/x" ]] &&
+  ! grep -qE "$home_re" "$red/mnt/run.log" &&
+  ok "--redact replaces a home path under another directory as the evidence check refuses it" || bad "redact mounted home: $before / $out / $body"
+[[ "$scanned" == *"rc="* && "$scanned" != *mnt.log* ]] && ok "the whole-tree scan still lets a home path under another directory through" || bad "scan mounted home: $scanned"
+rm -rf "${red:?}/mnt"
+# A tar is not rewritten, so one whose member holds such a path is reported and the redaction does not succeed.
+mkdir -p "$red/mntar" "$work/mntar"
+printf 'saved /mnt/%s/alice/work\n' home >"$work/mntar/run.log"
+tar -czf "$red/mntar/evidence.tgz" -C "$work/mntar" run.log
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+[[ "$out" == *"evidence.tgz"*"rc=1" ]] && ok "--redact reports a tar whose member holds such a home path" || bad "redact mounted home in a tar: $out"
+rm -rf "${red:?}/mntar"
 # A teardown log holds the assumed-role ARN, whose role name the evidence check refuses, so --redact replaces it too.
 mkdir -p "$red/sso"
 printf 'caller arn:aws:sts::%s:assumed-role/%s/x\n' "$acct" "$sso" >"$red/sso/tagged-before-destroy.txt"

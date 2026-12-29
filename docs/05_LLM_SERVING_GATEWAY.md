@@ -13,7 +13,7 @@ The gateway is not the main feature; it is the runtime boundary that makes the G
 | token bucket         | per-tenant `rateLimit{requestsPerMinute,burst}` from the policy → 429                                                                |
 | model routing        | body `model` → `InferenceDeployment` with `spec.model.name == model` in the policy's `targetNamespace` (cache field index) → Service |
 | proxy                | `httputil.ReverseProxy`, streaming-safe (`FlushInterval`), 502/504 mapping, upstream 5xx passthrough                                 |
-| OpenAI compatibility | `POST /v1/chat/completions` only (ADR-3); `/v1/embeddings` deferred                                                                  |
+| OpenAI compatibility | `POST /v1/chat/completions` (ADR-3) and `GET /v1/models` for the key's tenant; `/v1/embeddings` deferred                             |
 | metrics              | 23 `gpuaas_gateway_*` series on a separate `:8081` (`internal/gateway/metrics.go`, `holdcap.go` for the per-backend mode, `routing.go` for routing) |
 | audit                | structured logs with tenant, model, `request_id` (generated if absent, forwarded + echoed)                                           |
 
@@ -21,6 +21,7 @@ The routed Service is the one named after the `InferenceDeployment`, and the con
 The gateway drops such a deployment from the head and from fallback, and answers 404 when none is left (`internal/gateway/router.go`, #703).
 A spec edit alone does not clear it, because the condition's `observedGeneration` is not compared; the controller's next look does.
 A routing record that fronts a hand-made engine Service opts back in with the annotation `platform.lkhun9311.github.io/route-to-unowned-service: "true"`; nothing adds it to an existing object.
+Only a platform operator may set, change or remove it: the admission policy `tenant-reserved-route` refuses a tenant identity that does (#841).
 This blocks routing to an **observed** conflict only.
 The controller checks the Service before its other refusals, so a later `DeploymentConflict` or `QuotaPolicyAmbiguous` does not overwrite the reason while the foreign Service stands.
 Before the first reconcile, or right after a Service is replaced, the conflict is not on record and the gateway still routes by name.
@@ -81,6 +82,16 @@ The two 429 sources are deliberately distinguishable — the M5 flagship's R3/R4
 A response whose upstream has sent its headers and then nothing for five minutes is ended, because a streaming engine sends headers before its first token and nothing else bounds the silence after them; the client sees its stream close, and the gateway logs why. The bound is on silence, not on length.
 
 `rate_limited` carries `Retry-After` set to the seconds until the tenant's next token, rounded up, plus 0 or 1 at random so clients refused together do not return together; an admission 429 carries a fixed `Retry-After: 5`, since the gateway cannot compute when pressure clears.
+
+### Sending an unanswered request again
+
+By default the gateway tries a second `InferenceDeployment` of the model only when it could not connect to the first.
+`--resend-unanswered-after`, off by default, adds one more try for a request that an engine may have received and gave no byte of an answer to.
+The first attempt's connection is closed before the second is opened, so only one of them can reach the client and the usage ledger.
+A stream that has begun is never sent again.
+`--resend-share` (0.1) and `--resend-burst` (10) bound how many requests of a model that may be.
+A request that admission charged to one backend, or whose engine an endpoint picker chose, is never sent again.
+[The design](superpowers/specs/2026-12-28-fence-and-resend-design.md) gives every phase and the limits.
 
 ## M5 extension — KV-cache-aware admission guard
 

@@ -77,6 +77,9 @@ data class AccuracySubtotal(val accuracy: String?, val lines: Long, val inputTok
 /** An invoice as someone asking about one entry needs it: which window, and whether it can still change. */
 data class CoveringInvoice(val from: Instant, val to: Instant, val status: ReconcileStatus, val final: Boolean)
 
+/** An invoice as a list of them needs it; the totals are null until it is final. */
+data class InvoiceSummary(val invoice: CoveringInvoice, val totalUsd: BigDecimal?, val totalKrw: BigDecimal?)
+
 data class EntryLine(
     val invoice: CoveringInvoice,
     val outcome: String,
@@ -312,6 +315,25 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
                 rs.getBoolean("final"),
             )
         }.optional().orElse(null)
+
+    /** The tenant's invoices, newest window first and at most [limit] of them. */
+    fun newest(tenant: String, limit: Int): List<InvoiceSummary> =
+        jdbc.sql(
+            """
+            SELECT window_from, window_to, status, final, total_usd, total_krw FROM invoices
+            WHERE tenant_id = ? ORDER BY window_from DESC, window_to DESC LIMIT ?""",
+        ).params(tenant, limit).query { rs, _ ->
+            InvoiceSummary(
+                CoveringInvoice(
+                    rs.getObject("window_from", OffsetDateTime::class.java).toInstant(),
+                    rs.getObject("window_to", OffsetDateTime::class.java).toInstant(),
+                    ReconcileStatus.valueOf(rs.getString("status")),
+                    rs.getBoolean("final"),
+                ),
+                rs.getBigDecimal("total_usd"),
+                rs.getBigDecimal("total_krw"),
+            )
+        }.list()
 
     /** @param reason which decisions a SETTLED attempt relied on; null for any other outcome */
     fun recordReconciliation(key: InvoiceKey, outcome: ReconcileStatus, billed: UsageTotals, metered: UsageTotals, reason: String? = null) {

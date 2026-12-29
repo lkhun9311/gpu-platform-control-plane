@@ -58,7 +58,7 @@ health_gate() {
     pn=0; perr=-1; ep2=-1; stable=false
     if [ "$pods_ok" = true ] && [ "$ep1" = "$want" ]; then
       rm -f "$probe"
-      if cx /tmp/loadgen -url "$url" ${key:+-key "$key"} -model stub -rates "$GATE_RATE" -step "$GATE_STEP" \
+      if cx "${LOADGEN:-/tmp/loadgen}" -url "$url" ${key:+-key "$key"} -model stub -rates "$GATE_RATE" -step "$GATE_STEP" \
         -timeout 10s -fresh-conns -out /tmp/runs/gate.jsonl >>"$LOG" 2>&1 &&
         k -n "$NS" cp gwha-client:/tmp/runs/gate.jsonl "$probe" >>"$LOG" 2>&1; then
         pn=$(jq -s 'length' "$probe" 2>>"$LOG") || pn=0

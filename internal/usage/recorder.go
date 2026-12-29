@@ -154,8 +154,9 @@ type Recorder struct {
 	// runBegun is set once the start recorded any unclean exit before it and marked the file as held, so only then may a
 	// clean end clear the marker; a start that failed leaves the marker, and with it the earlier loss, to the next one.
 	runBegun bool
-	// latestEnd is the latest EndedAt this process registered, so a loss row can cover every record it may have lost
-	// even when the clock has since stepped back below that record's end.
+	// latestEnd is the latest EndedAt this process registered or settled, so a loss row can cover every record it may
+	// have lost even when the clock has since stepped back below that record's end.
+	// A record recovered from the spool counts once it is settled, since its end is not known before it is read.
 	latestEnd time.Time
 	// lossMu holds one RecordLosses from its read of lost to its raise of lossRecorded, across the file write.
 	lossMu sync.Mutex
@@ -499,6 +500,12 @@ func (r *Recorder) track(rec Record) {
 		r.unsettled = map[string][]time.Time{}
 	}
 	r.unsettled[rec.EntryID] = append(r.unsettled[rec.EntryID], rec.EndedAt)
+	r.sawEnd(rec)
+}
+
+// sawEnd raises latestEnd to the end of rec.
+// It must be called with acct held.
+func (r *Recorder) sawEnd(rec Record) {
 	// Round(0) drops the monotonic reading, so the comparison here and the loss bound are by wall-clock time.
 	if end := rec.EndedAt.Round(0); end.After(r.latestEnd) {
 		r.latestEnd = end
@@ -519,6 +526,8 @@ func (r *Recorder) untrack(rec Record) {
 			return
 		}
 	}
+	// Its end is first known here, in the same hold of the lock that counts it lost, so a loss row can cover it.
+	r.sawEnd(rec)
 	if r.unknownAge > 0 {
 		r.unknownAge--
 	}

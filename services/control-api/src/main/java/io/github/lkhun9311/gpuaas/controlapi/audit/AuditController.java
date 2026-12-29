@@ -6,7 +6,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** The audit log is admin-only: it names every actor, and a tenant's own changes are visible in its key listing. */
+/** The audit log is admin-only: it names every actor and tenant; {@code audit.web} has what one tenant may see. */
 @RestController
 public class AuditController {
 

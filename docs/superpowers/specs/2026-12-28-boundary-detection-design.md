@@ -174,7 +174,7 @@ A manifest it does not understand stops the run, because a key left out would be
 | Rule | What it reads |
 |---|---|
 | `tenant-beyond-role` | the authorizer allowed a tenant's request that the tenant's Role does not grant, by verb, group, resource and namespace |
-| `tenant-reserved-metadata` | an accepted write of a tenant left the node fence changed or the controller's finalizer gone, or changed the owner label or release records of a deployment the release API owns |
+| `tenant-reserved-metadata` | an accepted write of a tenant left the node fence changed or the controller's finalizer gone, or changed the route-to-unowned-service annotation of a deployment (added with #841, after the recorded runs), or changed the owner label or release records of a deployment the release API owns |
 | `tenant-claims-volume` | an accepted claim of a tenant names its volume or selects it by labels |
 | `tenant-foreign-queue` | as before, and now also for a job made by server-side apply or moved by a later patch |
 

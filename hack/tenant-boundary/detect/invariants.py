@@ -59,11 +59,14 @@ def resources(spec):
 def reserved_metadata(found):
     own, release = found["tenant-reserved-metadata"], found["release-owned-fields"]
     key, finalizer = literals(own, "key", "finalizer")
+    route, = literals(found["tenant-reserved-route"], "key")
+    if resources(found["tenant-reserved-route"]) != resources(release):
+        raise ValueError("the route policy and the release policy no longer hold the same resources, and one rule reads both")
     label, records = literals(release, "label", "records")
     label = only(label, "release label")
     return {
         "job": {"resources": resources(own), "annotation": only(key, "reserved annotation"), "finalizer": only(finalizer, "reserved finalizer")},
-        "release": {"resources": resources(release), "label": label, "records": records,
+        "release": {"resources": resources(release), "label": label, "records": records, "route": only(route, "reserved route annotation"),
                     "owner": release["matchConstraints"]["objectSelector"]["matchLabels"][label]},
     }
 
@@ -104,8 +107,8 @@ def load(repo=REPO):
     found = policies(os.path.join(repo, "config", "policy"))
     # A policy on tenant identities alone is an invariant of the boundary, so a new one needs a rule before it is left out here.
     of_tenants = {n for n, s in found.items() if any("'tenant:'" in c["expression"] for c in s.get("matchConditions") or [])}
-    if of_tenants != {"tenant-reserved-metadata", "tenant-claim-binding"}:
-        raise ValueError(f"the policies on tenant identities are {sorted(of_tenants)}, not the two the rules were written for")
+    if of_tenants != {"tenant-reserved-metadata", "tenant-reserved-route", "tenant-claim-binding"}:
+        raise ValueError(f"the policies on tenant identities are {sorted(of_tenants)}, not the three the rules were written for")
     return {"metadata": reserved_metadata(found), "claim_fields": claim_fields(found["tenant-claim-binding"]),
             "grants": grants(os.path.join(repo, "config", "tenants"))}
 

@@ -16,6 +16,7 @@ The design and the alternatives weighed are in `docs/superpowers/specs/2026-12-1
 | Idempotent invoice lines keyed by (tenant, window, entry id) | `persistence/BillingJdbc.kt`, `V1__billing.sql` |
 | Reconciliation with `GetTenantUsage`: RECONCILED, or MISMATCH and the job fails; INCOMPLETE, invoice left OPEN and the job fails, while the control API's `ingested_through` is before the window's end or a line has no engine token count; SETTLED when an administrator's decision covers both | `RateUsageJobConfig.reconcileInvoice` |
 | Read-only REST `GET /invoices/{tenant}?window=<from>/<to>`, HTTP Basic | `web/` |
+| Read-only REST `GET /invoices/{tenant}/windows`: which windows have an invoice, newest first and at most 200 | `web/` |
 | Instance-time cost of paid GPU sessions from recorded Spot price history | `infracost/InstanceTime.kt`, `infracost/aws/SessionEvidence.kt` |
 | Allocation of a shared GPU's cost by reserved GPU-seconds | `infracost/Allocation.kt` |
 | Estimate against the authoritative bill, with a JSON-file stub | `infracost/ActualCost.kt` |
@@ -63,6 +64,7 @@ API that accepts passwords; a password beside a token file is refused.
   Its state is SETTLED and never RECONCILED, and a window that needed no decision is never SETTLED; Postgres refuses either.
   `settlements` in the invoice response names each decision, its reason and its adjustment, which is a line of its own:
   `amountUsdExact` is the rated lines plus the adjustments, and no rated line changes.
+  A tenant's own account gets `uncountedRequests`, `adjustmentUsd` and `settledAt` of each, and an administrator gets every field.
   A decision on lines without an engine count is used only while billing counts exactly that many.
   A decision never takes anything off, because billing makes no refund.
   A decision made after the invoice is final is never applied.
@@ -96,7 +98,7 @@ run; the manifest's comment has the kubectl command.
 
 ## Tests
 
-79 tests: `SettledWindowTest` (7, a window closed by an administrator's decision), `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (17), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
-`InvoiceApiTest` (7), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
+81 tests: `SettledWindowTest` (7, a window closed by an administrator's decision), `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (17), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
+`InvoiceApiTest` (9), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
 `StaleAfterDeadlineTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.

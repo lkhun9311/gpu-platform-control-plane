@@ -118,6 +118,17 @@ class SettledWindowTest : PostgresTest() {
             jsonPath("$.settlements[0].gap.key") { value("before:L") }
             jsonPath("$.settlements[0].uncountedRequests") { value(null) }
         }
+        // Mutation that turns this red: answer everyone in InvoiceController as the platform.
+        for (user in listOf("dora", "vera")) {
+            mvc.get("/invoices/settled?window=$window") { with(httpBasic(user, "$user-pw")) }.andExpect {
+                status { isOk() }
+                jsonPath("$.settlements.length()") { value(1) }
+                jsonPath("$.settlements[0].length()") { value(3) }
+                jsonPath("$.settlements[0].adjustmentUsd") { value("0.123456789012") }
+                jsonPath("$.settlements[0].uncountedRequests") { value(null) }
+                jsonPath("$.settlements[0].settledAt") { isString() }
+            }
+        }
     }
 
     /** Mutation that turns this red: apply every settlement the control API sends, needed or not. */

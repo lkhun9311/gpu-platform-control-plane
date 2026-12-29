@@ -42,7 +42,7 @@ trap cleanup EXIT
 
 log "cluster $CLUSTER"
 # ko_create refuses a name that already exists, since such a cluster is someone else's.
-ko_create "$CLUSTER" "$KO_MARK" --config - >>"$LOG" 2>&1 <<EOF || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --image "$KO_EKS_NODE_IMAGE" --config - >>"$LOG" 2>&1 <<EOF || die "kind create"
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:

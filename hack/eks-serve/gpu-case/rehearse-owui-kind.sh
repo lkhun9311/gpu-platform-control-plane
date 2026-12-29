@@ -69,7 +69,7 @@ git rev-parse HEAD >"$EXDIR/commit.txt"
 git status --porcelain -- cmd internal hack/eks-serve/gpu-case >"$EXDIR/uncommitted.txt"
 
 log "cluster"
-ko_create "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --image "$KO_EKS_NODE_IMAGE" >>"$LOG" 2>&1 || die "kind create"
 # This machine is shared, and other sessions hold CPUs 0-15, so every container this script creates stays on 16-31.
 docker update --cpuset-cpus "$CPUSET" "$CLUSTER-control-plane" >>"$LOG" 2>&1 || die "pin the kind node"
 for img in gateway:$TAG benchharness:$TAG; do kind load docker-image "$img" --name "$CLUSTER" >>"$LOG" 2>&1 || die "load $img"; done

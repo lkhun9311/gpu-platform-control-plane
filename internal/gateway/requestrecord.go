@@ -117,6 +117,9 @@ type doneLine struct {
 	// complete one (issue #571).
 	// Absent for a response that ran to its end.
 	CutShort string `json:"cutShort,omitempty"`
+	// ResendPhase is how far the first attempt had come when a resend was due, and ResendResult what became of it, as the labels of backend_resends_total; absent when none was due.
+	ResendPhase  string `json:"resendPhase,omitempty"`
+	ResendResult string `json:"resendResult,omitempty"`
 	// The endpoint picker's choice, the Pod that answered and the picker's name for the question, as on the response; absent without a picker.
 	EndpointPicked string `json:"endpointPicked,omitempty"`
 	EndpointServed string `json:"endpointServed,omitempty"`
@@ -301,6 +304,13 @@ func (tr *requestTrace) outcome(code int, answered bool) {
 func (tr *requestTrace) cutShort(cause string) {
 	if tr != nil {
 		tr.line.CutShort = cause
+	}
+}
+
+// resent records how far the first attempt had come when a resend was due, and what became of it.
+func (tr *requestTrace) resent(phase, result string) {
+	if tr != nil {
+		tr.line.ResendPhase, tr.line.ResendResult = phase, result
 	}
 }
 

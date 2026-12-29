@@ -17,6 +17,7 @@ limitations under the License.
 package console
 
 import (
+	"context"
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
@@ -60,6 +61,9 @@ type session struct {
 	csrf string
 	// order counts up, so the oldest session of an account is known however long its token lasts.
 	order uint64
+	// life ends with the session, so a reply that is streaming when someone signs out stops with it.
+	life  context.Context
+	close context.CancelFunc
 }
 
 // sessions holds what must stay on the server: the ID tokens, and which attempts were already used.
@@ -70,10 +74,12 @@ type sessions struct {
 	used map[string]time.Time
 	max  int
 	last uint64
+	// chats counts the replies each account has running.
+	chats map[string]int
 }
 
 func newSessions(now func() time.Time) *sessions {
-	return &sessions{now: now, byID: map[string]session{}, used: map[string]time.Time{}, max: maxSessions}
+	return &sessions{now: now, byID: map[string]session{}, used: map[string]time.Time{}, max: maxSessions, chats: map[string]int{}}
 }
 
 // spend marks an attempt as used, and says whether it still was free.
@@ -100,14 +106,14 @@ func (s *sessions) spend(a attempt) bool {
 func (s *sessions) open(who identity, replaces string) (id string, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.byID, replaces)
+	s.drop(replaces)
 	now := s.now()
 	own, oldest := 0, ""
 	// Expired sessions are swept here rather than by a timer, because only opening one makes the map grow.
 	for k, v := range s.byID {
 		switch {
 		case !now.Before(v.expires):
-			delete(s.byID, k)
+			s.drop(k)
 		case v.subject == who.subject:
 			own++
 			if oldest == "" || v.order < s.byID[oldest].order {
@@ -116,14 +122,15 @@ func (s *sessions) open(who identity, replaces string) (id string, ok bool) {
 		}
 	}
 	if own >= maxSessionsPerSubject {
-		delete(s.byID, oldest)
+		s.drop(oldest)
 	}
 	if len(s.byID) >= s.max {
 		return "", false
 	}
 	s.last++
 	id = rand.Text()
-	s.byID[id] = session{identity: who, csrf: rand.Text(), order: s.last}
+	life, closeLife := context.WithCancel(context.Background())
+	s.byID[id] = session{identity: who, csrf: rand.Text(), order: s.last, life: life, close: closeLife}
 	return id, true
 }
 
@@ -140,7 +147,34 @@ func (s *sessions) get(id string) (session, bool) {
 func (s *sessions) end(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.byID, id)
+	s.drop(id)
+}
+
+// drop is the only way a session leaves the map, so that none leaves with a reply still running; the caller holds mu.
+func (s *sessions) drop(id string) {
+	if v, ok := s.byID[id]; ok {
+		v.close()
+		delete(s.byID, id)
+	}
+}
+
+// startChat takes one of the account's places for a running reply, or says that none is free.
+func (s *sessions) startChat(subject string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.chats[subject] >= maxChatsPerSubject {
+		return false
+	}
+	s.chats[subject]++
+	return true
+}
+
+func (s *sessions) endChat(subject string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.chats[subject]--; s.chats[subject] == 0 {
+		delete(s.chats, subject)
+	}
 }
 
 // seal encrypts an attempt so that the browser can neither read nor change it.

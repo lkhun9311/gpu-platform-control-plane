@@ -95,6 +95,8 @@ test: manifests generate fmt vet setup-envtest ## Run tests.
 # CertManager is installed by default; skip with:
 # - CERT_MANAGER_INSTALL_SKIP=true
 KIND_CLUSTER ?= gpu-platform-control-plane-test-e2e
+# In a recipe $$PPID is the make that runs it, so two runs in one checkout never read or remove each other's mark.
+E2E_CREATED = $(LOCALBIN)/test-e2e-created-by-$$PPID
 
 .PHONY: setup-test-e2e
 setup-test-e2e: ## Set up a Kind cluster for e2e tests if it does not exist
@@ -102,18 +104,22 @@ setup-test-e2e: ## Set up a Kind cluster for e2e tests if it does not exist
 		echo "Kind is not installed. Please install Kind manually."; \
 		exit 1; \
 	}
-	@case "$$($(KIND) get clusters)" in \
-		*"$(KIND_CLUSTER)"*) \
-			echo "Kind cluster '$(KIND_CLUSTER)' already exists. Skipping creation." ;; \
-		*) \
-			echo "Creating Kind cluster '$(KIND_CLUSTER)'..."; \
-			$(KIND) create cluster --name $(KIND_CLUSTER) ;; \
-	esac
+	@# The mark says that this run made the cluster, so test-e2e leaves one it only reused.
+	@# The name is matched whole, because a longer name that contains it is another cluster.
+	@mkdir -p "$(LOCALBIN)" && rm -f "$(E2E_CREATED)"; \
+	clusters="$$($(KIND) get clusters)" || { echo "Could not list the Kind clusters." >&2; exit 1; }; \
+	if printf '%s\n' "$$clusters" | grep -qxF -- "$(KIND_CLUSTER)"; then \
+		echo "Kind cluster '$(KIND_CLUSTER)' already exists. Skipping creation."; \
+	else \
+		echo "Creating Kind cluster '$(KIND_CLUSTER)'..."; \
+		$(KIND) create cluster --name $(KIND_CLUSTER) && touch "$(E2E_CREATED)"; \
+	fi
 
 .PHONY: test-e2e
 test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expected an isolated environment using Kind.
 	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) go test -tags=e2e ./test/e2e/ -v -ginkgo.v
-	$(MAKE) cleanup-test-e2e
+	@if [ -f "$(E2E_CREATED)" ]; then rm -f "$(E2E_CREATED)" && $(MAKE) cleanup-test-e2e; else \
+		echo "Kind cluster '$(KIND_CLUSTER)' was there before this run, so it is left up."; fi
 
 .PHONY: cleanup-test-e2e
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
@@ -561,6 +567,8 @@ workload-tests: ## Run train.py's backend and device selection tests and experim
 	@# Kept here and not on the long harness line, which open pull requests also change.
 	@# Seven cluster probes acted on whatever kubectl context was current, and nothing ran them against a stub.
 	bash hack/test/check-probes-name-their-cluster.sh
+	@# The build stages that the legacy builder leaves filled a disk, because nothing removed them.
+	bash hack/test/check-build-stages.sh
 
 .PHONY: session-refusals
 session-refusals: ## Check what gpu-session.sh refuses before it spends anything.
@@ -660,7 +668,7 @@ harness-check: terraform kustomize ## Run the self-contained test harnesses unde
 	@# ten seconds, and renders the real manifests with the kustomize this target provisions.
 	@# check-tenant-boundary.sh re-scores the archived kind run of the tenant boundary and turns each of its checks into the
 	@# opposite outcome once; the run itself needs a cluster and is hack/tenant-boundary/run.sh, outside any gate.
-	@fail=0; for t in hack/test/check-phase-supervisor.sh hack/test/check-restart-session.sh hack/test/check-restart-kind-driver.sh hack/test/check-restart-directed-kind.sh hack/test/capture-evidence-test.sh hack/test/plot-device-observation-test.sh hack/test/check-matrix-plan-refusals.sh hack/test/check-token-unit-labels.sh hack/test/check-published-spreads.sh hack/test/check-cell-timing-record.sh hack/test/check-engine-metrics-scrape.sh hack/test/check-prefix-sampler.sh hack/test/check-prefix-runner-evidence.sh hack/test/check-triton-phase.sh hack/test/check-triton-score.sh hack/test/check-gpucase-owui-wait.sh hack/test/check-gpucase-pool-phase.sh hack/test/check-pool-runner.sh hack/test/check-collector-export.sh hack/test/check-bounded-calls.sh hack/test/check-harness-bin.sh hack/test/check-deploy-launch-gate.sh hack/test/check-instrument-validation-harness.sh hack/test/check-tail-crossing-self-tests.sh hack/test/check-gpu-max-nodes-validation.sh hack/test/check-train-session-lib.sh hack/test/check-ddp-arms-lib.sh hack/test/check-allreduce-arms-lib.sh hack/test/check-train-session-refusals.sh hack/test/check-serve-sync.sh hack/test/check-fragmentation-collector.sh hack/test/check-stranded-v2-order.sh hack/test/check-mps-journal.sh hack/test/check-mps-capability-lib.sh hack/test/check-mps-capability-session.sh hack/test/check-mig-probe-instance.sh hack/test/check-mig-probe-session.sh hack/test/check-mps-overlay.sh hack/test/check-gpu-fault-session.sh hack/test/check-holdcap-conformance-dryrun.sh hack/test/check-holdcap-run-lib.sh hack/test/check-holdcap-session-budget.sh hack/test/check-integration-only-session.sh hack/test/check-holdcap-sampler.sh hack/test/check-gpu-ttl.sh hack/test/check-cni-eni-sweep.sh hack/test/check-session-teardown.sh hack/test/check-session-lease.sh hack/test/check-rank-command-pid1.sh hack/test/check-webhook-live-logs.sh hack/test/check-slurm-lab-host.sh hack/test/check-linux-diag.sh hack/test/check-alert-receipts.sh hack/test/check-dcgm-diag-inspect-image.sh hack/test/check-spot-run-guards.sh hack/test/check-scp-eval.sh hack/test/teardown-replay/replay.sh hack/test/teardown-replay/tagcheck-replay.sh hack/test/check-net-diag.sh hack/test/check-tenant-boundary.sh hack/test/check-slurm-ec2-session.sh hack/test/check-slurm-ec2-score.sh hack/test/check-slurm-ec2-signals.sh hack/test/check-llmd-kv-lab-guards.sh hack/test/check-serving-release-cluster.sh hack/test/check-kube-list.sh hack/test/check-e2e-session-refusals.sh hack/test/check-evidence-identifiers.sh hack/test/check-lab-env.sh hack/test/check-ci-lab-env.sh hack/test/check-otel-load-push.sh hack/test/check-billing-e2e-kind.sh hack/test/check-grpc-tls-deployers.sh hack/test/check-gateway-ha-session.sh hack/test/check-gateway-metered.sh hack/test/check-argo-revert-drill.sh hack/test/check-eks-integration-phase-runner.sh hack/test/check-release-study.sh hack/test/check-failover-session-refusals.sh hack/test/check-sched-session.sh hack/test/check-late-session.sh hack/test/check-wrong-session.sh hack/test/check-record-deployment.sh hack/test/check-gitops-apply-revision.sh hack/test/check-observe-session.sh; do \
+	@fail=0; for t in hack/test/check-phase-supervisor.sh hack/test/check-restart-session.sh hack/test/check-restart-kind-driver.sh hack/test/check-restart-directed-kind.sh hack/test/capture-evidence-test.sh hack/test/plot-device-observation-test.sh hack/test/check-matrix-plan-refusals.sh hack/test/check-token-unit-labels.sh hack/test/check-published-spreads.sh hack/test/check-cell-timing-record.sh hack/test/check-engine-metrics-scrape.sh hack/test/check-prefix-sampler.sh hack/test/check-prefix-runner-evidence.sh hack/test/check-triton-phase.sh hack/test/check-triton-score.sh hack/test/check-gpucase-owui-wait.sh hack/test/check-gpucase-pool-phase.sh hack/test/check-pool-runner.sh hack/test/check-collector-export.sh hack/test/check-bounded-calls.sh hack/test/check-harness-bin.sh hack/test/check-deploy-launch-gate.sh hack/test/check-instrument-validation-harness.sh hack/test/check-tail-crossing-self-tests.sh hack/test/check-gpu-max-nodes-validation.sh hack/test/check-train-session-lib.sh hack/test/check-ddp-arms-lib.sh hack/test/check-allreduce-arms-lib.sh hack/test/check-train-session-refusals.sh hack/test/check-serve-sync.sh hack/test/check-fragmentation-collector.sh hack/test/check-stranded-v2-order.sh hack/test/check-mps-journal.sh hack/test/check-mps-capability-lib.sh hack/test/check-mps-capability-session.sh hack/test/check-mig-probe-instance.sh hack/test/check-mig-probe-session.sh hack/test/check-mps-overlay.sh hack/test/check-gpu-fault-session.sh hack/test/check-holdcap-conformance-dryrun.sh hack/test/check-holdcap-run-lib.sh hack/test/check-holdcap-session-budget.sh hack/test/check-integration-only-session.sh hack/test/check-holdcap-sampler.sh hack/test/check-gpu-ttl.sh hack/test/check-cni-eni-sweep.sh hack/test/check-session-teardown.sh hack/test/check-session-lease.sh hack/test/check-rank-command-pid1.sh hack/test/check-webhook-live-logs.sh hack/test/check-slurm-lab-host.sh hack/test/check-linux-diag.sh hack/test/check-alert-receipts.sh hack/test/check-dcgm-diag-inspect-image.sh hack/test/check-spot-run-guards.sh hack/test/check-scp-eval.sh hack/test/teardown-replay/replay.sh hack/test/teardown-replay/tagcheck-replay.sh hack/test/check-net-diag.sh hack/test/check-tenant-boundary.sh hack/test/check-slurm-ec2-session.sh hack/test/check-slurm-ec2-score.sh hack/test/check-slurm-ec2-signals.sh hack/test/check-llmd-kv-lab-guards.sh hack/test/check-serving-release-cluster.sh hack/test/check-kube-list.sh hack/test/check-e2e-session-refusals.sh hack/test/check-evidence-identifiers.sh hack/test/check-lab-env.sh hack/test/check-ci-lab-env.sh hack/test/check-otel-load-push.sh hack/test/check-billing-e2e-kind.sh hack/test/check-grpc-tls-deployers.sh hack/test/check-gateway-ha-session.sh hack/test/check-gateway-metered.sh hack/test/check-argo-revert-drill.sh hack/test/check-eks-integration-phase-runner.sh hack/test/check-release-study.sh hack/test/check-failover-session-refusals.sh hack/test/check-sched-session.sh hack/test/check-late-session.sh hack/test/check-wrong-session.sh hack/test/check-record-deployment.sh hack/test/check-gitops-apply-revision.sh hack/test/check-observe-session.sh hack/test/check-kind-teardown-status.sh hack/test/check-e2e-cluster-ownership.sh hack/test/check-quota-comments.sh hack/test/check-documented-applies.sh hack/test/check-fallback-values.sh hack/test/check-eks-rehearsal-node.sh; do \
 		TERRAFORM="$(TERRAFORM)" KUSTOMIZE="$(KUSTOMIZE)" bash "$$t" || { echo "harness-check: $$t failed" >&2; fail=1; }; \
 	done; \
 	if [ "$$fail" != "0" ]; then exit 1; fi

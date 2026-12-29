@@ -94,7 +94,7 @@ def build(clean=False):
             ('quota', ['ResourceQuota', 'tenant cap'], BUNDLE + 'ResourceQuota/tenant-baseline')]
     row2 = [('secret', ['API keys', 'hashed'], GW + 'tenant.go#HashedKeyEntry'), ('trash', ['Key revocation', 'Control API'], JAVA + 'key/KubernetesSecretPublisher.java#class KubernetesSecretPublisher'),
             ('role', ['RBAC Role', 'tenant scope'], BUNDLE + 'Role/tenant'), ('api', ['Webhooks', 'Pod · Job'], ['go:internal/webhook/v1/gpupod_webhook.go#SetupGPUPodWebhookWithManager', 'go:internal/webhook/v1/gpujob_webhook.go#SetupGPUJobWebhookWithManager']),
-            ('checklist', ['Admission', '+policies'], ['k8s:config/policy/gpu-workload-static.yaml#ValidatingAdmissionPolicy/gpu-workload-static', 'k8s:config/policy/tenant-claim-binding.yaml#ValidatingAdmissionPolicy/tenant-claim-binding', 'k8s:config/policy/tenant-reserved-metadata.yaml#ValidatingAdmissionPolicy/tenant-reserved-metadata']),
+            ('checklist', ['Admission', '+policies'], ['k8s:config/policy/gpu-workload-static.yaml#ValidatingAdmissionPolicy/gpu-workload-static', 'k8s:config/policy/tenant-claim-binding.yaml#ValidatingAdmissionPolicy/tenant-claim-binding', 'k8s:config/policy/tenant-reserved-metadata.yaml#ValidatingAdmissionPolicy/tenant-reserved-metadata', 'k8s:config/policy/tenant-reserved-metadata.yaml#ValidatingAdmissionPolicy/tenant-reserved-route']),
             ('search', ['Contract probes', 'cross-tenant'], 'path:hack/tenant-boundary/contract.sh')]
     for r_, (y, row) in enumerate(((432, row1), (560, row2))):
         for i, (icon, lab, src) in enumerate(row):

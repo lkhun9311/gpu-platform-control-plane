@@ -29,7 +29,8 @@ class ArchitectureTest {
 
     /** A feature's own package and its ports: what must not know how it is reached or stored. */
     private static final String[] CORE = {
-        ROOT + ".[key|usage|tenant|audit|release]", ROOT + ".[key|usage|tenant|audit|release].port", ROOT + ".error"
+        ROOT + ".[key|usage|tenant|audit|release|compute]", ROOT + ".[key|usage|tenant|audit|release|compute].port",
+        ROOT + ".error"
     };
 
     private static JavaClasses classes;
@@ -85,7 +86,7 @@ class ArchitectureTest {
     void portsDependOnlyOnCore() {
         check(classes().that().resideInAPackage(ROOT + ".*.port")
                 .should().onlyDependOnClassesThat().resideInAnyPackage(
-                        "java..", ROOT + ".[key|usage|tenant|audit|release]", ROOT + ".*.port", ROOT + ".error",
+                        "java..", ROOT + ".[key|usage|tenant|audit|release|compute]",ROOT + ".*.port", ROOT + ".error",
                         ROOT + ".security", ROOT + ".config")
                 .as("a port depends only on core types"));
     }
