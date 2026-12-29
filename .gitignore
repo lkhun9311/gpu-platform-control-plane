@@ -34,6 +34,8 @@ docs/superpowers/*
 !/services/control-api/README.md
 # Billing's README states its test count, which CI's count guard reads from a clean checkout.
 !/services/billing/README.md
+# The console's README names the commands its workflow runs, and hack/check-component-gates.py reads it.
+!/web/console/README.md
 !/hack/m6-kind-e2e.md
 !/hack/m1-m4-kind-e2e.md
 !/hack/ledger-first-projection.md
