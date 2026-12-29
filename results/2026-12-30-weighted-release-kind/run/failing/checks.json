@@ -1,0 +1,85 @@
+{
+ "scenario": "failing",
+ "result": "pass",
+ "checks": [
+  {
+   "check": "the candidate was rolled back",
+   "ok": true,
+   "found": [
+    "rolled-back",
+    0
+   ]
+  },
+  {
+   "check": "the first step failed and no later step ran",
+   "ok": true,
+   "found": [
+    [
+     0,
+     "fail",
+     "error-rate"
+    ]
+   ]
+  },
+  {
+   "check": "the weight never went above the first step",
+   "ok": true,
+   "found": [
+    "0/37071c50ee7cbb9e/failing.2",
+    "10/37071c50ee7cbb9e/failing.1"
+   ]
+  },
+  {
+   "check": "before the rollback the client's failed answers are at most the first weight's share of its requests, and one for each gateway process",
+   "ok": true,
+   "found": [
+    2,
+    4.8,
+    28
+   ]
+  },
+  {
+   "check": "the weight was seen at 0 within 10 seconds of the first failed answer",
+   "ok": true,
+   "found": 0.7
+  },
+  {
+   "check": "from three seconds after the rollback every answer is the old revision's",
+   "ok": true,
+   "found": {
+    "share": 0.0,
+    "of": 268
+   }
+  },
+  {
+   "check": "the record's count of touched requests is the client's count of failed answers",
+   "ok": true,
+   "found": [
+    2,
+    2
+   ]
+  }
+ ],
+ "figures": {
+  "requests": 460,
+  "phase": "rolled-back",
+  "weight": 0,
+  "decisionsWritten": [
+   "roll-back failing.2"
+  ],
+  "failedShareBeforeRollback": {
+   "share": 0.07142857142857142,
+   "of": 28,
+   "failed": 2,
+   "seconds": 1.4
+  },
+  "failedAllowedBeforeRollback": 4.8,
+  "secondsFromFirstFailureToRollback": 0.7,
+  "requestsNotStableAfterRollback": {
+   "share": 0.0,
+   "of": 268
+  },
+  "clientFailures": 2,
+  "recordAffected": 2
+ }
+}

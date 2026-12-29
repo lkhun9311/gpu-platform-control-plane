@@ -1,0 +1,74 @@
+{
+ "scenario": "unproven",
+ "result": "pass",
+ "checks": [
+  {
+   "check": "the candidate's step failed",
+   "ok": true,
+   "found": [
+    "fail"
+   ]
+  },
+  {
+   "check": "the rollback is owed and not done",
+   "ok": true,
+   "found": [
+    "frozen",
+    true,
+    10
+   ]
+  },
+  {
+   "check": "the record says the old revision is unproven",
+   "ok": true,
+   "found": "rollback-target-unproven"
+  },
+  {
+   "check": "the driver said so in its log",
+   "ok": true,
+   "found": 1
+  },
+  {
+   "check": "the weight stayed while the old revision could not serve",
+   "ok": true,
+   "found": [
+    "10/1d79e21bfe1884de/unproven.1"
+   ]
+  },
+  {
+   "check": "once the old revision served again the rollback was done",
+   "ok": true,
+   "found": [
+    "rolled-back",
+    0
+   ]
+  },
+  {
+   "check": "the rollback came after the old revision was back",
+   "ok": true,
+   "found": [
+    "2026-12-29T17:45:30.730522914Z",
+    1798566329.9003427
+   ]
+  }
+ ],
+ "figures": {
+  "requests": 602,
+  "phase": "rolled-back",
+  "weight": 0,
+  "decisionsWritten": [
+   "freeze unproven.1",
+   "roll-back unproven.2"
+  ],
+  "blocked": {
+   "phase": "frozen",
+   "reason": "rollback-target-unproven",
+   "rollbackDue": true,
+   "cause": "error-rate"
+  },
+  "stableDown": {
+   "downAt": 1798566306.1410038,
+   "restoredAt": 1798566329.9003427
+  }
+ }
+}

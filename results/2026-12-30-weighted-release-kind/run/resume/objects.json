@@ -1,0 +1,99 @@
+{
+    "apiVersion": "v1",
+    "items": [
+        {
+            "apiVersion": "platform.lkhun9311.github.io/v1",
+            "kind": "InferenceDeployment",
+            "metadata": {
+                "annotations": {
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"platform.lkhun9311.github.io/v1\",\"kind\":\"InferenceDeployment\",\"metadata\":{\"annotations\":{},\"labels\":{\"platform.lkhun9311.github.io/release-owner\":\"control-api\"},\"name\":\"m-resume\",\"namespace\":\"serving\"},\"spec\":{\"gpuCount\":0,\"image\":\"benchharness:weighted-release\",\"model\":{\"name\":\"m-resume\",\"storageUri\":\"stub://profile/m-resume/r1?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=stable\"},\"port\":8090,\"replicas\":1}}\n"
+                },
+                "creationTimestamp": "2026-12-29T17:41:49Z",
+                "generation": 1,
+                "labels": {
+                    "platform.lkhun9311.github.io/release-owner": "control-api"
+                },
+                "name": "m-resume",
+                "namespace": "serving",
+                "resourceVersion": "1677",
+                "uid": "9238aff9-181e-452c-a158-df2aa59ffa1a"
+            },
+            "spec": {
+                "gpuCount": 0,
+                "image": "benchharness:weighted-release",
+                "model": {
+                    "name": "m-resume",
+                    "storageUri": "stub://profile/m-resume/r1?tokens=2\u0026ttft-ms=5\u0026itl-ms=2\u0026say=stable"
+                },
+                "port": 8090,
+                "replicas": 1
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-29T17:41:51Z",
+                        "message": "all replicas ready",
+                        "observedGeneration": 1,
+                        "reason": "MinimumReplicasAvailable",
+                        "status": "True",
+                        "type": "Available"
+                    }
+                ],
+                "engineTransport": "HTTP",
+                "observedGeneration": 1,
+                "phase": "Ready",
+                "readyReplicas": 1
+            }
+        },
+        {
+            "apiVersion": "platform.lkhun9311.github.io/v1",
+            "kind": "InferenceDeployment",
+            "metadata": {
+                "annotations": {
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"platform.lkhun9311.github.io/v1\",\"kind\":\"InferenceDeployment\",\"metadata\":{\"annotations\":{},\"labels\":{\"platform.lkhun9311.github.io/release-owner\":\"control-api\"},\"name\":\"m-resume-c\",\"namespace\":\"serving\"},\"spec\":{\"gpuCount\":0,\"image\":\"benchharness:weighted-release\",\"model\":{\"name\":\"m-resume\",\"storageUri\":\"stub://profile/m-resume/r2?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=candidate\"},\"port\":8090,\"replicas\":1}}\n",
+                    "platform.lkhun9311.github.io/release-steps": "{\"release\":\"resume\",\"plan\":{\"steps\":[{\"weight\":10,\"observe\":25000000000},{\"weight\":50,\"observe\":25000000000},{\"weight\":100,\"observe\":25000000000}],\"minSamples\":20,\"maxErrorPermille\":50,\"grace\":20000000000,\"proofMaxAge\":60000000000},\"candidate\":{\"name\":\"m-resume-c\",\"uid\":\"f3a29bb1-dc0a-43ac-b4f3-cec62c15ca73\",\"digest\":\"06cdc18cfda12e94\"},\"stable\":{\"name\":\"m-resume\",\"uid\":\"9238aff9-181e-452c-a158-df2aa59ffa1a\",\"digest\":\"f33361f8d21b4cbd\"},\"candidateArtifact\":\"stub://profile/m-resume/r2?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=candidate\",\"stableArtifact\":\"stub://profile/m-resume/r1?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=stable\",\"stableReplicas\":1,\"phase\":\"completed\",\"step\":2,\"seq\":6,\"gateways\":[\"c24dc189-1895-4f2c-9308-bd1885ba5496@1798565958.8\",\"d9387a93-e8c3-46fb-9dfd-f3a0e381c071@1798565958.81\"],\"stepSince\":\"2026-12-29T17:42:56.748368123Z\",\"since\":\"2026-12-29T17:43:24.812275657Z\",\"verdicts\":[{\"step\":0,\"weight\":10,\"epoch\":\"resume.1\",\"verdict\":\"pass\",\"started\":51,\"ok\":51,\"failed\":0,\"unjudged\":0,\"at\":\"2026-12-29T17:42:28.761464405Z\"},{\"step\":1,\"weight\":50,\"epoch\":\"resume.3\",\"verdict\":\"pass\",\"started\":259,\"ok\":259,\"failed\":0,\"unjudged\":0,\"at\":\"2026-12-29T17:42:56.748368123Z\"},{\"step\":2,\"weight\":100,\"epoch\":\"resume.5\",\"verdict\":\"pass\",\"started\":521,\"ok\":521,\"failed\":0,\"unjudged\":0,\"at\":\"2026-12-29T17:43:24.812275657Z\"}]}",
+                    "platform.lkhun9311.github.io/traffic-weight": "100/06cdc18cfda12e94/resume.6"
+                },
+                "creationTimestamp": "2026-12-29T17:41:53Z",
+                "generation": 1,
+                "labels": {
+                    "platform.lkhun9311.github.io/release-owner": "control-api"
+                },
+                "name": "m-resume-c",
+                "namespace": "serving",
+                "resourceVersion": "1968",
+                "uid": "f3a29bb1-dc0a-43ac-b4f3-cec62c15ca73"
+            },
+            "spec": {
+                "gpuCount": 0,
+                "image": "benchharness:weighted-release",
+                "model": {
+                    "name": "m-resume",
+                    "storageUri": "stub://profile/m-resume/r2?tokens=2\u0026ttft-ms=5\u0026itl-ms=2\u0026say=candidate"
+                },
+                "port": 8090,
+                "replicas": 1
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-29T17:41:54Z",
+                        "message": "all replicas ready",
+                        "observedGeneration": 1,
+                        "reason": "MinimumReplicasAvailable",
+                        "status": "True",
+                        "type": "Available"
+                    }
+                ],
+                "engineTransport": "HTTP",
+                "observedGeneration": 1,
+                "phase": "Ready",
+                "readyReplicas": 1
+            }
+        }
+    ],
+    "kind": "List",
+    "metadata": {
+        "resourceVersion": ""
+    }
+}

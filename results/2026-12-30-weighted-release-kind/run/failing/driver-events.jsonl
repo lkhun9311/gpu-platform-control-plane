@@ -1,0 +1,1 @@
+{"time":"2026-12-29T17:41:32.854286587Z","namespace":"serving","candidate":"m-failing-c","action":"roll-back","verdict":"fail","reason":"error-rate","phase":"rolled-back","step":0,"weight":0,"epoch":"failing.2","affected":2,"process":"release-steps-6648c6f856-tz78w"}

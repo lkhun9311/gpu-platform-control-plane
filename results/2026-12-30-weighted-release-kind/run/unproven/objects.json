@@ -1,0 +1,99 @@
+{
+    "apiVersion": "v1",
+    "items": [
+        {
+            "apiVersion": "platform.lkhun9311.github.io/v1",
+            "kind": "InferenceDeployment",
+            "metadata": {
+                "annotations": {
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"platform.lkhun9311.github.io/v1\",\"kind\":\"InferenceDeployment\",\"metadata\":{\"annotations\":{},\"labels\":{\"platform.lkhun9311.github.io/release-owner\":\"control-api\"},\"name\":\"m-unproven\",\"namespace\":\"serving\"},\"spec\":{\"gpuCount\":0,\"image\":\"benchharness:weighted-release\",\"model\":{\"name\":\"m-unproven\",\"storageUri\":\"stub://profile/m-unproven/r1?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=stable\"},\"port\":8090,\"replicas\":1}}\n"
+                },
+                "creationTimestamp": "2026-12-29T17:44:59Z",
+                "generation": 1,
+                "labels": {
+                    "platform.lkhun9311.github.io/release-owner": "control-api"
+                },
+                "name": "m-unproven",
+                "namespace": "serving",
+                "resourceVersion": "2387",
+                "uid": "b3e8a7e0-230d-4b4e-8829-899cc87aad8d"
+            },
+            "spec": {
+                "gpuCount": 0,
+                "image": "benchharness:weighted-release",
+                "model": {
+                    "name": "m-unproven",
+                    "storageUri": "stub://profile/m-unproven/r1?tokens=2\u0026ttft-ms=5\u0026itl-ms=2\u0026say=stable"
+                },
+                "port": 8090,
+                "replicas": 1
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-29T17:45:00Z",
+                        "message": "all replicas ready",
+                        "observedGeneration": 1,
+                        "reason": "MinimumReplicasAvailable",
+                        "status": "True",
+                        "type": "Available"
+                    }
+                ],
+                "engineTransport": "HTTP",
+                "observedGeneration": 1,
+                "phase": "Ready",
+                "readyReplicas": 1
+            }
+        },
+        {
+            "apiVersion": "platform.lkhun9311.github.io/v1",
+            "kind": "InferenceDeployment",
+            "metadata": {
+                "annotations": {
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"platform.lkhun9311.github.io/v1\",\"kind\":\"InferenceDeployment\",\"metadata\":{\"annotations\":{},\"labels\":{\"platform.lkhun9311.github.io/release-owner\":\"control-api\"},\"name\":\"m-unproven-c\",\"namespace\":\"serving\"},\"spec\":{\"gpuCount\":0,\"image\":\"benchharness:weighted-release\",\"model\":{\"name\":\"m-unproven\",\"storageUri\":\"stub://profile/m-unproven/r2?tokens=2\\u0026fail-status=503\"},\"port\":8090,\"replicas\":1}}\n",
+                    "platform.lkhun9311.github.io/release-steps": "{\"release\":\"unproven\",\"plan\":{\"steps\":[{\"weight\":10,\"observe\":25000000000},{\"weight\":50,\"observe\":25000000000},{\"weight\":100,\"observe\":25000000000}],\"minSamples\":20,\"maxErrorPermille\":50,\"grace\":20000000000,\"proofMaxAge\":60000000000},\"candidate\":{\"name\":\"m-unproven-c\",\"uid\":\"d014c2c6-ce93-433d-8d6b-8800855e6305\",\"digest\":\"1d79e21bfe1884de\"},\"stable\":{\"name\":\"m-unproven\",\"uid\":\"b3e8a7e0-230d-4b4e-8829-899cc87aad8d\",\"digest\":\"caefe28613ec2f87\"},\"candidateArtifact\":\"stub://profile/m-unproven/r2?tokens=2\\u0026fail-status=503\",\"stableArtifact\":\"stub://profile/m-unproven/r1?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=stable\",\"stableReplicas\":1,\"phase\":\"rolled-back\",\"step\":0,\"seq\":2,\"gateways\":[\"93287948-46ca-4a53-85d8-a63694df6dae@1798566235.12\",\"d9387a93-e8c3-46fb-9dfd-f3a0e381c071@1798565958.81\"],\"stepSince\":\"2026-12-29T17:45:06.032841772Z\",\"since\":\"2026-12-29T17:45:30.730522914Z\",\"reason\":\"error-rate\",\"cause\":\"error-rate\",\"verdicts\":[{\"step\":0,\"weight\":10,\"epoch\":\"unproven.1\",\"verdict\":\"fail\",\"reason\":\"error-rate\",\"started\":4,\"ok\":0,\"failed\":4,\"unjudged\":0,\"at\":\"2026-12-29T17:45:08.72889589Z\"}]}",
+                    "platform.lkhun9311.github.io/traffic-weight": "0/1d79e21bfe1884de/unproven.2"
+                },
+                "creationTimestamp": "2026-12-29T17:45:03Z",
+                "generation": 1,
+                "labels": {
+                    "platform.lkhun9311.github.io/release-owner": "control-api"
+                },
+                "name": "m-unproven-c",
+                "namespace": "serving",
+                "resourceVersion": "2566",
+                "uid": "d014c2c6-ce93-433d-8d6b-8800855e6305"
+            },
+            "spec": {
+                "gpuCount": 0,
+                "image": "benchharness:weighted-release",
+                "model": {
+                    "name": "m-unproven",
+                    "storageUri": "stub://profile/m-unproven/r2?tokens=2\u0026fail-status=503"
+                },
+                "port": 8090,
+                "replicas": 1
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-29T17:45:04Z",
+                        "message": "all replicas ready",
+                        "observedGeneration": 1,
+                        "reason": "MinimumReplicasAvailable",
+                        "status": "True",
+                        "type": "Available"
+                    }
+                ],
+                "engineTransport": "HTTP",
+                "observedGeneration": 1,
+                "phase": "Ready",
+                "readyReplicas": 1
+            }
+        }
+    ],
+    "kind": "List",
+    "metadata": {
+        "resourceVersion": ""
+    }
+}

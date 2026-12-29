@@ -1,0 +1,82 @@
+{
+ "scenario": "evidence",
+ "result": "pass",
+ "checks": [
+  {
+   "check": "a gateway replica of the cohort was replaced",
+   "ok": true,
+   "found": {
+    "at": 1798566234.9832633,
+    "pod": "gateway-bd5799b5d-dlfss",
+    "podGone": true,
+    "phaseAtKill": "observing"
+   }
+  },
+  {
+   "check": "the cohort was judged not enough evidence",
+   "ok": true,
+   "found": [
+    [
+     0,
+     "not-enough-evidence"
+    ]
+   ]
+  },
+  {
+   "check": "the release froze and owes no rollback",
+   "ok": true,
+   "found": {
+    "phase": "frozen",
+    "reason": "not-enough-evidence",
+    "rollbackDue": null,
+    "step": 0
+   }
+  },
+  {
+   "check": "the weight stayed at the first step from the replacement until the hold ended",
+   "ok": true,
+   "found": [
+    "10/92ae4b94d4a5ca86/evidence.1",
+    "10/92ae4b94d4a5ca86/evidence.2"
+   ]
+  },
+  {
+   "check": "no pass and no failure was recorded",
+   "ok": true,
+   "found": [
+    "not-enough-evidence"
+   ]
+  },
+  {
+   "check": "an abort then rolled the candidate back",
+   "ok": true,
+   "found": [
+    "rolled-back",
+    "aborted"
+   ]
+  }
+ ],
+ "figures": {
+  "requests": 1555,
+  "phase": "rolled-back",
+  "weight": 0,
+  "decisionsWritten": [
+   "witness evidence.1",
+   "close-epoch evidence.2",
+   "freeze evidence.2"
+  ],
+  "gatewayReplaced": {
+   "at": 1798566234.9832633,
+   "pod": "gateway-bd5799b5d-dlfss",
+   "podGone": true,
+   "phaseAtKill": "observing"
+  },
+  "frozen": {
+   "phase": "frozen",
+   "reason": "not-enough-evidence",
+   "rollbackDue": null,
+   "step": 0
+  },
+  "failedRequests": 0
+ }
+}

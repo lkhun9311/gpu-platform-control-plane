@@ -1,0 +1,65 @@
+# What a release in weighted steps does when the candidate fails, the driver dies or the evidence is missing
+
+A candidate that failed every request was taken out of traffic 0.7 s after its first failed answer.
+Two of the 28 requests sent until then had failed, because it held 10% of the traffic.
+
+A driver Pod that was killed inside a step was replaced and its replacement finished the release.
+When a gateway replica was replaced during a step, the release stopped and waited, because the counts of that step were no longer whole.
+When the old revision could not serve, the rollback waited until it could and said why.
+
+This is one run on a kind cluster with CPU stub engines and two gateway replicas.
+The design is in [the weighted release design](../../docs/superpowers/specs/2026-12-29-weighted-release-steps-design.md).
+
+Run by `hack/weighted-release/rehearse-kind.sh` at commit `11a90d6882f83e330eb896158f3a378935dd2d27` with 0 uncommitted files (`run/summary.json` `.commit`, `.dirtyFiles`).
+Each step was observed for 25 seconds, and the client sent 20 requests a second through the gateway (`run/summary.json` `.stepSeconds`, `.requestsPerSecond`).
+A cluster administrator's edit of the weight was refused by the admission policy (`admission.txt`).
+
+Every path in the tables below is under [`run/`](run).
+
+## Result
+
+| scenario | result | checks that held | source |
+|---|---|---|---|
+| good | pass | 10 of 10 | `good/checks.json` |
+| failing | pass | 7 of 7 | `failing/checks.json` |
+| resume | pass | 12 of 12 | `resume/checks.json` |
+| evidence | pass | 6 of 6 | `evidence/checks.json` |
+| unproven | pass | 7 of 7 | `unproven/checks.json` |
+
+## Figures
+
+| figure | value | source |
+|---|---|---|
+| good: requests the client sent | 1970 | `good/checks.json` `.figures.requests`; lines of `good/rows.jsonl` |
+| good: candidate's share of the client's answers at weight 10 | 9.8% of 460 | `good/checks.json` `.figures.candidateShareByStep` |
+| good: candidate's share of the client's answers at weight 50 | 49.8% of 418 | `good/checks.json` `.figures.candidateShareByStep` |
+| good: candidate's share of the client's answers at weight 100 | 100.0% of 450 | `good/checks.json` `.figures.candidateShareByStep` |
+| good: requests that failed | 0 | `good/checks.json` `.figures.failedRequests` |
+| failing: requests the client sent | 460 | `failing/checks.json` `.figures.requests`; lines of `failing/rows.jsonl` |
+| failing: failed answers between the start and the rollback | 2 of 28 (7.1%) in 1.4 s | `failing/checks.json` `.figures.failedShareBeforeRollback` |
+| failing: failed answers the first weight allows in that time | 4.8 | `failing/checks.json` `.figures.failedAllowedBeforeRollback` |
+| failing: seconds from the first failed answer to weight 0 | 0.7 | `failing/checks.json` `.figures.secondsFromFirstFailureToRollback` |
+| failing: answers not from the old revision, from 3 s after the rollback | 0.0% of 268 | `failing/checks.json` `.figures.requestsNotStableAfterRollback` |
+| failing: failed answers at the client, and requests the record calls touched | 2 and 2 | `failing/checks.json` `.figures.clientFailures`, `.recordAffected` |
+| resume: requests the client sent | 1987 | `resume/checks.json` `.figures.requests`; lines of `resume/rows.jsonl` |
+| resume: candidate's share of the client's answers at weight 10 | 10.0% of 451 | `resume/checks.json` `.figures.candidateShareByStep` |
+| resume: candidate's share of the client's answers at weight 50 | 50.0% of 456 | `resume/checks.json` `.figures.candidateShareByStep` |
+| resume: candidate's share of the client's answers at weight 100 | 100.0% of 456 | `resume/checks.json` `.figures.candidateShareByStep` |
+| resume: requests that failed | 0 | `resume/checks.json` `.figures.failedRequests` |
+| resume: the driver was killed in step 1, phase observing | release-steps-6648c6f856-tz78w then release-steps-6648c6f856-gk8xk | `resume/kill.json` |
+| resume: decisions written, over both processes | close-epoch resume.4, advance resume.5, close-epoch resume.6, complete resume.6, close-epoch resume.2, advance resume.3 | `resume/checks.json` `.figures.decisionsWritten` |
+| evidence: requests the client sent | 1555 | `evidence/checks.json` `.figures.requests`; lines of `evidence/rows.jsonl` |
+| evidence: requests that failed | 0 | `evidence/checks.json` `.figures.failedRequests` |
+| evidence: the record after a gateway replica was replaced | {"phase": "frozen", "reason": "not-enough-evidence", "rollbackDue": null, "step": 0} | `evidence/status-frozen.json` |
+| unproven: requests the client sent | 602 | `unproven/checks.json` `.figures.requests`; lines of `unproven/rows.jsonl` |
+| unproven: the record while the old revision could not serve | {"phase": "frozen", "reason": "rollback-target-unproven", "rollbackDue": true, "cause": "error-rate"} | `unproven/status-blocked.json` |
+
+## What this run cannot show
+
+- The stubs load at once and answer at a fixed pace. A real engine takes longer to load, and its errors and latency are its own.
+- The rollback is judged by errors only. A candidate that is slow or answers wrongly is not caught here.
+- Each scenario ran once, so the 0.7 s is one observation and not a bound.
+- One client on the same machine sent 20 requests a second.
+
+Addresses and home paths are taken out of `run/pods.txt` and `run/log.txt`; everything else is as the run wrote it.
+The first attempt ended in the setup, before any scenario, because an update of the gateway met a newer version of the object. The script now sends a patch.

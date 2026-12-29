@@ -257,7 +257,7 @@ The design and the diff were each read by a second engine that was asked to refu
 - A candidate that cannot be proven before a higher weight is held, not rolled back; its requests are judged by the counts only.
 - The control API does not call the driver yet: a release in steps is started and aborted with `platformctl` under the release identity.
 - The budget is a file the driver reads; the calculator that writes it is #1018.
-- No run of the kind rehearsal is recorded yet, so every claim above rests on the unit tests, the model check and the tests on a real API server.
+- The kind rehearsal ran once with all five scenarios (`results/2026-12-30-weighted-release-kind`), on stub engines, so nothing here is shown for a real engine.
 - The share bound is per gateway process, and a fallback is not a pick.
 - A client that sends a failed request again is a second request.
 - The weight splits the backends a request can reach; when the old revision cannot serve a request at all, the candidate takes it whatever its weight.

@@ -1,0 +1,129 @@
+{
+ "scenario": "good",
+ "result": "pass",
+ "checks": [
+  {
+   "check": "the release completed",
+   "ok": true,
+   "found": "completed"
+  },
+  {
+   "check": "the candidate ends at weight 100",
+   "ok": true,
+   "found": 100
+  },
+  {
+   "check": "each step passed once, in order",
+   "ok": true,
+   "found": [
+    [
+     0,
+     "good.1",
+     "pass"
+    ],
+    [
+     1,
+     "good.3",
+     "pass"
+    ],
+    [
+     2,
+     "good.5",
+     "pass"
+    ]
+   ]
+  },
+  {
+   "check": "no decision was written twice",
+   "ok": true,
+   "found": [
+    "close-epoch good.2",
+    "advance good.3",
+    "close-epoch good.4",
+    "advance good.5",
+    "close-epoch good.6",
+    "complete good.6"
+   ]
+  },
+  {
+   "check": "no request of the candidate was touched by a failure",
+   "ok": true,
+   "found": 0
+  },
+  {
+   "check": "after completion every answer is the candidate's",
+   "ok": true,
+   "found": {
+    "share": 1.0,
+    "of": 156
+   }
+  },
+  {
+   "check": "no request failed during the release",
+   "ok": true,
+   "found": 0
+  },
+  {
+   "check": "the client saw the candidate's share within 5 points of weight 10",
+   "ok": true,
+   "found": {
+    "weight": 10,
+    "share": 0.09782608695652174,
+    "of": 460
+   }
+  },
+  {
+   "check": "the client saw the candidate's share within 5 points of weight 50",
+   "ok": true,
+   "found": {
+    "weight": 50,
+    "share": 0.49760765550239233,
+    "of": 418
+   }
+  },
+  {
+   "check": "the client saw the candidate's share within 5 points of weight 100",
+   "ok": true,
+   "found": {
+    "weight": 100,
+    "share": 1.0,
+    "of": 450
+   }
+  }
+ ],
+ "figures": {
+  "requests": 1970,
+  "phase": "completed",
+  "weight": 100,
+  "decisionsWritten": [
+   "close-epoch good.2",
+   "advance good.3",
+   "close-epoch good.4",
+   "advance good.5",
+   "close-epoch good.6",
+   "complete good.6"
+  ],
+  "candidateShareAfterCompletion": {
+   "share": 1.0,
+   "of": 156
+  },
+  "failedRequests": 0,
+  "candidateShareByStep": [
+   {
+    "weight": 10,
+    "share": 0.09782608695652174,
+    "of": 460
+   },
+   {
+    "weight": 50,
+    "share": 0.49760765550239233,
+    "of": 418
+   },
+   {
+    "weight": 100,
+    "share": 1.0,
+    "of": 450
+   }
+  ]
+ }
+}

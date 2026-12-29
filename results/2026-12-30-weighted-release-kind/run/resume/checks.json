@@ -1,0 +1,155 @@
+{
+ "scenario": "resume",
+ "result": "pass",
+ "checks": [
+  {
+   "check": "the release completed",
+   "ok": true,
+   "found": "completed"
+  },
+  {
+   "check": "the candidate ends at weight 100",
+   "ok": true,
+   "found": 100
+  },
+  {
+   "check": "each step passed once, in order",
+   "ok": true,
+   "found": [
+    [
+     0,
+     "resume.1",
+     "pass"
+    ],
+    [
+     1,
+     "resume.3",
+     "pass"
+    ],
+    [
+     2,
+     "resume.5",
+     "pass"
+    ]
+   ]
+  },
+  {
+   "check": "no decision was written twice",
+   "ok": true,
+   "found": [
+    "close-epoch resume.4",
+    "advance resume.5",
+    "close-epoch resume.6",
+    "complete resume.6",
+    "close-epoch resume.2",
+    "advance resume.3"
+   ]
+  },
+  {
+   "check": "no request of the candidate was touched by a failure",
+   "ok": true,
+   "found": 0
+  },
+  {
+   "check": "after completion every answer is the candidate's",
+   "ok": true,
+   "found": {
+    "share": 1.0,
+    "of": 150
+   }
+  },
+  {
+   "check": "no request failed during the release",
+   "ok": true,
+   "found": 0
+  },
+  {
+   "check": "the client saw the candidate's share within 5 points of weight 10",
+   "ok": true,
+   "found": {
+    "weight": 10,
+    "share": 0.09977827050997783,
+    "of": 451
+   }
+  },
+  {
+   "check": "the client saw the candidate's share within 5 points of weight 50",
+   "ok": true,
+   "found": {
+    "weight": 50,
+    "share": 0.5,
+    "of": 456
+   }
+  },
+  {
+   "check": "the client saw the candidate's share within 5 points of weight 100",
+   "ok": true,
+   "found": {
+    "weight": 100,
+    "share": 1.0,
+    "of": 456
+   }
+  },
+  {
+   "check": "the driver was killed inside a step, and another process finished the release",
+   "ok": true,
+   "found": {
+    "at": 1798566155.4096322,
+    "podBefore": "release-steps-6648c6f856-tz78w",
+    "podAfter": "release-steps-6648c6f856-gk8xk",
+    "phaseAtKill": "observing",
+    "stepAtKill": 1
+   }
+  },
+  {
+   "check": "decisions were written by both driver processes",
+   "ok": true,
+   "found": [
+    "release-steps-6648c6f856-gk8xk",
+    "release-steps-6648c6f856-tz78w"
+   ]
+  }
+ ],
+ "figures": {
+  "requests": 1987,
+  "phase": "completed",
+  "weight": 100,
+  "decisionsWritten": [
+   "close-epoch resume.4",
+   "advance resume.5",
+   "close-epoch resume.6",
+   "complete resume.6",
+   "close-epoch resume.2",
+   "advance resume.3"
+  ],
+  "candidateShareAfterCompletion": {
+   "share": 1.0,
+   "of": 150
+  },
+  "failedRequests": 0,
+  "candidateShareByStep": [
+   {
+    "weight": 10,
+    "share": 0.09977827050997783,
+    "of": 451
+   },
+   {
+    "weight": 50,
+    "share": 0.5,
+    "of": 456
+   },
+   {
+    "weight": 100,
+    "share": 1.0,
+    "of": 456
+   }
+  ],
+  "driverKilled": {
+   "at": 1798566155.4096322,
+   "podBefore": "release-steps-6648c6f856-tz78w",
+   "podAfter": "release-steps-6648c6f856-gk8xk",
+   "phaseAtKill": "observing",
+   "stepAtKill": 1
+  }
+ }
+}
