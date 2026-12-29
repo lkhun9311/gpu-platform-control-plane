@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -37,6 +38,7 @@ import (
 	kueuev1beta1 "sigs.k8s.io/kueue/apis/kueue/v1beta1"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gpufault"
 )
 
 // gpuFaultTaintKey is the taint a DCGM-reported GPU fault puts on its node.
@@ -154,7 +156,7 @@ type gpuFaultDecision struct {
 }
 
 // decideGPUFault applies the rules the registration states, and nothing else:
-// a fresh fault latches and taints; a fresh reading whose fault fields all read zero, or that carries exactly
+// a fresh fault latches and taints, beside the latched faults of cards the reading does not carry; a fresh reading whose fault fields all read zero, or that carries exactly
 // the acknowledged fault, or that carries no fault while the latched one is acknowledged, releases the latch;
 // anything that is not fresh, or not complete, changes neither the latch nor the taint.
 func decideGPUFault(obs GPUFaultObservation, hasObs bool, now time.Time, staleAfter time.Duration,
@@ -194,19 +196,27 @@ func decideGPUFault(obs GPUFaultObservation, hasObs bool, now time.Time, staleAf
 		Message: fmt.Sprintf("%d card(s) read within %s", obs.Assessment.Cards, staleAfter)}
 	d.reading, d.readingAt = obs.Assessment.Reading(), obs.ReadingSince
 
+	// fp is the reading's own faults, and held is those beside the latched faults of cards the reading did not carry.
+	// The two are the same string unless a latched card is missing from the scrape.
 	fp := obs.Assessment.Fingerprint()
+	held := fp
+	if fp != "" {
+		held = heldFaults(latched, fp, obs.Assessment)
+	}
 	switch {
-	case fp != "" && fp != acknowledged:
+	case fp != "" && !acknowledges(acknowledged, held, fp, obs.Assessment):
 		d.healthy = metav1.Condition{Type: conditionGPUHealthy, Status: metav1.ConditionFalse,
-			Reason: obs.Assessment.Reason(), Message: "fault " + fp}
+			Reason: obs.Assessment.Reason(), Message: "fault " + held}
 		d.taint = +1
-		if fp != latched {
-			d.latch, d.newLatch, d.observedAt = fp, true, obs.FaultSince
+		if held != latched {
+			d.latch, d.newLatch, d.observedAt = held, true, obs.FaultSince
 		}
 	case fp != "":
 		// Exactly the acknowledged fault: the operator has taken it, and a different one would not match.
+		// The whole held state must be acknowledged, so an acknowledgement of the card still read does not
+		// release a card that is not (acknowledges).
 		d.healthy = metav1.Condition{Type: conditionGPUHealthy, Status: metav1.ConditionTrue,
-			Reason: gpuHealthyReasonAcknowledged, Message: "fault " + fp + " is acknowledged"}
+			Reason: gpuHealthyReasonAcknowledged, Message: "fault " + held + " is acknowledged"}
 		d.latch, d.taint = "", -1
 	case len(obs.Assessment.Missing) > 0:
 		// No fault among the fields that were read, and a fault field not read: health cannot be judged.
@@ -230,6 +240,86 @@ func decideGPUFault(obs GPUFaultObservation, hasObs bool, now time.Time, staleAf
 		d.latch, d.taint = "", -1
 	}
 	return d
+}
+
+// maxCarriedFaults bounds the latched parts kept for cards a reading does not carry, so the annotation that holds
+// the latch stays small whatever the exporter reports over the life of a node.
+// Sixteen is two fault fields on each of eight cards, the most a node in this platform's pools has.
+const maxCarriedFaults = 16
+
+// carriedOverflowPart stands in the latch for the parts left out past that bound.
+// It has the form of every other part and names a card no scrape carries, so no reading covers it.
+// The latch then holds until an operator acknowledges it, which is the safe side of having lost count.
+const carriedOverflowPart = "cards-not-listed/latched=1"
+
+// heldFaults is the fault state a node is held for: the reading's faults, and the latched faults of cards the
+// reading does not carry.
+//
+// A latch is released only by a reading of the cards it names (Assessment.Covers).
+// So a fault on one card says nothing about a latched card that has left the scrape, and that card's parts stay.
+// A card the reading does carry is described by the reading alone, as it was before parts were carried over.
+//
+// The result has the fingerprint's own form, card/field=value parts in card order, so the annotation reads the same
+// to an operator and to a controller of an earlier release.
+func heldFaults(latched, fp string, a gpufault.Assessment) string {
+	if latched == "" || latched == fp {
+		return fp
+	}
+	var carried []string
+	overflow := false
+	for part := range strings.SplitSeq(latched, ",") {
+		switch {
+		case part == "" || a.Covers(part):
+		case part == carriedOverflowPart:
+			overflow = true
+		default:
+			carried = append(carried, part)
+		}
+	}
+	if len(carried) > maxCarriedFaults-1 && (overflow || len(carried) > maxCarriedFaults) {
+		carried, overflow = carried[:maxCarriedFaults-1], true
+	}
+	if overflow {
+		carried = append(carried, carriedOverflowPart)
+	}
+	if len(carried) == 0 {
+		return fp
+	}
+	parts := append(carried, strings.Split(fp, ",")...)
+	card := func(part string) string { uuid, _, _ := strings.Cut(part, "/"); return uuid }
+	slices.SortStableFunc(parts, func(x, y string) int { return strings.Compare(card(x), card(y)) })
+	return strings.Join(parts, ",")
+}
+
+// acknowledges reports whether an operator's acknowledgement takes the held fault state.
+//
+// The rule is the registration's: the reading must carry exactly the acknowledged fault.
+// It is judged on the cards the reading carries, because a card missing from a scrape shows neither that fault nor
+// another one.
+// So the acknowledged parts of the cards that were read must be the reading's fingerprint, and every part held for
+// a card that was not read must be acknowledged by name.
+// When every acknowledged card is in the scrape this is the plain comparison of the two strings that it always was.
+func acknowledges(acknowledged, held, fp string, a gpufault.Assessment) bool {
+	if acknowledged == "" {
+		return false
+	}
+	if acknowledged == held {
+		return true
+	}
+	taken := strings.Split(acknowledged, ",")
+	// A part that is not card/field=value is kept in the comparison, so it can only make the match fail.
+	read := slices.DeleteFunc(slices.Clone(taken), func(part string) bool {
+		return strings.Contains(part, "/") && !a.Covers(part)
+	})
+	if strings.Join(read, ",") != fp {
+		return false
+	}
+	for part := range strings.SplitSeq(held, ",") {
+		if !a.Covers(part) && !slices.Contains(taken, part) {
+			return false
+		}
+	}
+	return true
 }
 
 // decideGPUFaultFor reads the inputs of decideGPUFault off the NodeHealth and the store.
