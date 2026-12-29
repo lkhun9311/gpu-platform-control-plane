@@ -138,9 +138,17 @@ jobs:
           # A hosted runner has less memory than the script asks for beside other clusters, and runs nothing else.
           MIN_FREE_GIB: "6"
         run: bash hack/model-release/grpc-rehearse-kind.sh
+      # Records of earlier runs are committed beside this one's, and only what this run wrote is its record.
+      - name: Collect this run's record
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/grpc-gate"
+          git ls-files --others --exclude-standard -z hack/model-release/grpc-runs \
+            | xargs -0 -r cp --parents -t "$RUNNER_TEMP/grpc-gate"
       - name: Upload the record
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: model-release-grpc-gate
-          path: hack/model-release/grpc-runs/*-gate
+          path: ${{ runner.temp }}/grpc-gate
+          if-no-files-found: error

@@ -257,8 +257,9 @@ class ReleaseGateTest {
         server.onCreate = { n -> if (n == 0) refuse(Status.Code.UNAVAILABLE) else first(n) }
         assertExit(gate(), EXIT_SERVED)
         assertThat(server.creates).hasSize(2)
-        assertThat(server.creates.map { it.operationId }.distinct()).containsExactly("run-7-create")
-        assertThat(server.creates.map { it.expectedGeneration }.distinct()).containsExactly(BASE)
+        // The service returns the first result only to the same request, so nothing in it may differ.
+        assertThat(server.creates[1]).isEqualTo(server.creates[0])
+        assertThat(server.creates[0].operationId).isEqualTo("run-7-create")
     }
 
     /** The first attempt may have landed, so a later refusal does not show that nothing was written. */
@@ -434,6 +435,45 @@ class ReleaseGateTest {
         assertThat(server.rollbacks).hasSize(1)
     }
 
+    /** The numbers are what a pipeline reads, so a constant that changed would change them unseen by every other case. */
+    @Test
+    fun theExitCodesAreTheDocumentedNumbers() {
+        assertThat(
+            listOf(
+                EXIT_SERVED, EXIT_NOT_WRITTEN, EXIT_FAILED_RESTORED, EXIT_SUPERSEDED, EXIT_NOT_RESTORED,
+                EXIT_UNKNOWN_RESTORED, EXIT_CANCELLED,
+            ),
+        ).containsExactly(0, 3, 10, 11, 12, 13, 14)
+    }
+
+    /**
+     * Admission turned the release back into what was served, and the service then answers the generation from before.
+     * A rollback of that generation would revert the release that was there before the job started.
+     */
+    @Test
+    fun aCreateThatWroteNothingIsNeverRolledBack() {
+        server.onCreate = {
+            release {
+                generation = BASE
+                uid = UID
+                current = releaseSpec { storageUri = R1 }
+                previous = releaseSpec { storageUri = "stub://chat/r0" }
+            }
+        }
+        assertExit(gate(), EXIT_NOT_WRITTEN)
+        assertThat(server.rollbacks).isEmpty()
+    }
+
+    /** The cancellation arrives after the baseline and before the create, where nothing waits for it. */
+    @Test
+    fun cancelledAsTheCreateIsAboutToBeSentSendsNothing() {
+        onLine = { if (it.contains("\"step\":\"create\"")) cancel.complete(Unit) }
+        val outcome = gate()
+        assertExit(outcome, EXIT_CANCELLED)
+        assertThat(server.creates).isEmpty()
+        assertThat(outcome.summary).contains("nothing was sent")
+    }
+
     /** The end of the budget is judged by a read made then, and that read can also find the candidate served. */
     @Test
     fun aCandidateServedAtTheLastReadPasses() {
@@ -513,7 +553,7 @@ class ReleaseGateTest {
     fun cancelledAsTheObjectIsSupersededSendsNoRollback() {
         server.candidate = { flow { refuse(Status.Code.ABORTED) } }
         onLine = { if (it.contains("SUPERSEDED")) cancel.complete(Unit) }
-        gate()
+        assertExit(gate(), EXIT_SUPERSEDED)
         assertThat(cancel.isCompleted).isTrue()
         assertThat(server.rollbacks).isEmpty()
     }

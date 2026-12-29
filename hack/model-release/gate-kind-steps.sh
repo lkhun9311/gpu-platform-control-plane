@@ -14,7 +14,7 @@
 #                  candidate's own generation and a READY message whose replicas serve what they served before
 #   really-failed  the cluster itself, read while the gate waited, shows a Pod of the candidate that cannot pull its image
 #   audit          the API's own log has the three writes as applied, each under its operation ID and its expected generation
-#   no-kubectl     no field of the object was written by kubectl after the first gate started
+#   no-kubectl     no field manager of kubectl on the object is dated after the first gate started, and the API's is
 GATE_MAIN=io.github.lkhun9311.gpuaas.controlapi.release.grpc.ReleaseGateKt
 R3="stub://profile/r3?tokens=8&ttft-ms=5&itl-ms=2"
 # A tag nothing was ever built under, so the kubelet can neither find it on the node nor pull it.
@@ -66,8 +66,13 @@ OBJECT_UID=$(infd "$RNS" "$NAME" | jq -r .metadata.uid)
 
 step "G1. a candidate every replica serves"
 gate_command pass 300 r2 "$R2"
-"${GATE[@]}" > "$REC/gate-pass.jsonl" 2>>"$LOG"
+# Started in the background and waited for, as the leg below is, so a signal to this script is handled while the gate
+# runs and teardown signals the gate.
+"${GATE[@]}" > "$REC/gate-pass.jsonl" 2>>"$LOG" &
+PFS=("$!")
+wait "${PFS[0]}"
 PASS_EXIT=$?
+PFS=()
 echo "exit $PASS_EXIT" >> "$REC/commands.txt"
 [ "$PASS_EXIT" = 0 ] || die "the gate gave $PASS_EXIT for a good candidate: $(tail -1 "$REC/gate-pass.jsonl")"
 gate_has pass '.[-1].gate.exit == 0' || die "the gate's last line does not say exit 0"
@@ -117,6 +122,17 @@ GR=$(answered fail rollback)
 [ "$GF" != none ] && [ "$GF" -gt "$GP" ] || die "the bad release's generation $GF is not above $GP"
 [ "$GR" != none ] && [ "$GR" -gt "$GF" ] || die "the rollback's generation $GR is not above $GF"
 ready_serving fail restore "$R2" "$GR" || die "exit 10 without a READY message of generation $GR in which both replicas name r2"
+# The failure must be one the gate read from the candidate's own stream, and not one it could have reported unasked.
+gate_has fail 'any(.[]; .stream == "candidate" and .message.uid == $uid and .message.targetGeneration == $g
+    and (.message.state | IN("ROLLOUT_STATE_PROGRESSING", "ROLLOUT_STATE_PENDING", "ROLLOUT_STATE_FAILED", "ROLLOUT_STATE_SERVED_MISMATCH")))' \
+  --arg g "$GF" --arg uid "$OBJECT_UID" || die "the gate reported a failure without a message of generation $GF that shows one"
+# What each replica said before the candidate and after the restore, the image ID included, which a tag does not fix.
+gate_has fail '
+  def said(s): [.[] | select(.stream == s and .message.state == "ROLLOUT_STATE_READY")] | last
+    | [.message.served.replicas[] | [.storageUri, .modelRevision, .image, .imageId]] | unique;
+  said("baseline") == said("restore") and (said("baseline") | length) > 0' \
+  || die "the replicas do not say after the restore what they said at the baseline"
+record restored_replicas_say_what_the_baseline_said true
 [ "$(generation)" = "$GR" ] || die "the object is at generation $(generation), not at the rollback's $GR"
 rendered "$RNS" "$NAME" "$R2" || die "the Deployment does not run r2 after the restore"
 [ "$(k -n "$RNS" get deploy "$NAME" -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$STUB_IMAGE" ] \
@@ -138,12 +154,13 @@ jq -e -s --arg w "$WRITER" --arg run "$RUN" --argjson g1 "$G1" --argjson gp "$GP
   || die "the audit log does not have the three writes as sent: $(jq -c . "$REC/gate-audit.jsonl" | tr '\n' ' ')"
 record audit_has_the_three_guarded_writes true
 
-step "G4. nothing was written with kubectl after the gate started"
+step "G4. no field manager of kubectl is dated after the gate started"
+# This reads who owns fields now and not every write there was; that the gate cannot use kubectl rests on its empty environment.
 # kubectl leaves the field managers out unless it is asked for them.
-k -n "$RNS" get inferencedeployment "$NAME" -o json --show-managed-fields | jq '[.metadata.managedFields[] | {manager, operation, time, subresource}]' > "$REC/gate-managed-fields.json" \
+k --request-timeout=20s -n "$RNS" get inferencedeployment "$NAME" -o json --show-managed-fields | jq '[.metadata.managedFields[] | {manager, operation, time, subresource}]' > "$REC/gate-managed-fields.json" \
   || die "read the object's field managers"
 jq -e --arg t "$GATE_START" 'length > 0 and all(.[] | select(.manager | startswith("kubectl")); .time < $t)
   and any(.[]; (.manager | startswith("kubectl") | not) and .subresource == null and .time >= $t)' \
   "$REC/gate-managed-fields.json" >/dev/null \
   || die "a kubectl write is dated after the gate started at $GATE_START, or no other writer is: $(jq -c . "$REC/gate-managed-fields.json")"
-record no_kubectl_write_after_the_gate_started true
+record no_kubectl_field_manager_dated_after_the_gate_started true

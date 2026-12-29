@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.system.exitProcess
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -120,7 +121,7 @@ internal suspend fun runGate(
     cancel: CompletableDeferred<Unit> = CompletableDeferred(),
     emit: (String) -> Unit = {},
 ): GateOutcome = coroutineScope {
-    val gate = Gate(stub, headers, request, tenantKey, budgets, emit)
+    val gate = Gate(stub, headers, request, tenantKey, budgets, cancel, emit)
     val run = async { gate.run() }
     // Whichever comes first decides, and a run that has already returned is not turned into a cancellation.
     val cancelled = select {
@@ -145,6 +146,7 @@ private class Gate(
     private val request: GateRequest,
     private val tenantKey: String,
     private val budgets: GateBudgets,
+    private val cancel: CompletableDeferred<Unit>,
     private val emit: (String) -> Unit,
 ) {
     private val ref = deploymentRef {
@@ -172,8 +174,13 @@ private class Gate(
             ?: return GateOutcome(EXIT_NOT_WRITTEN, "the baseline is not verified served (${baseline.why}); nothing was written")
         val before = evidence(served)
 
-        phase = Phase.CREATE_SENT
         step("create", mapOf("expectedUid" to served.uid, "expectedGeneration" to served.targetGeneration))
+        // The cancellation is acted on at the next wait, which would be the create itself, so it is asked for here.
+        // Nothing suspends between this line and the call, so a create is never sent after this check has passed it by.
+        if (cancel.isCompleted) {
+            awaitCancellation()
+        }
+        phase = Phase.CREATE_SENT
         val created = write("create") {
             call().createRelease(
                 createReleaseRequest {
@@ -192,6 +199,15 @@ private class Gate(
             )
         }
         val candidate = created.release ?: return notCreated(created)
+        if (candidate.generation <= served.targetGeneration) {
+            // The service answers the generation from before the write when admission turned the release back into
+            // what was served.
+            // A rollback of that generation would revert the release that was there before this job.
+            return GateOutcome(
+                EXIT_NOT_WRITTEN,
+                "the create was answered at the baseline's generation ${candidate.generation}, so nothing was written and nothing is rolled back",
+            )
+        }
         released = candidate
         phase = Phase.RELEASED
 
@@ -291,8 +307,8 @@ private class Gate(
         val candidate = released
         val said = when (phase) {
             Phase.NOTHING_SENT -> "nothing was sent"
-            Phase.CREATE_SENT -> "the create was sent and not answered, so the candidate may be written; no rollback was sent"
-            Phase.ROLLBACK_SENT -> "a rollback was sent and not answered; it is not verified"
+            Phase.CREATE_SENT -> "the create was sent and answered no release, so the candidate may be written; no rollback was sent"
+            Phase.ROLLBACK_SENT -> "a rollback was sent and answered no release; it is not verified"
             Phase.ROLLBACK_ANSWERED -> "a rollback was written; it is not verified served"
             Phase.RELEASED -> {
                 step("rollback", mapOf("uid" to candidate!!.uid, "generation" to candidate.generation, "cancelled" to true))
