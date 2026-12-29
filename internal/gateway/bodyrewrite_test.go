@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -265,5 +267,47 @@ func TestEncodeFieldsDiffersFromMarshalOnlyByEscapes(t *testing.T) {
 		if !bytes.Equal(got, want) {
 			t.Errorf("%s:\n got %s\nwant %s", name, got[:min(len(got), 200)], want[:min(len(want), 200)])
 		}
+	}
+}
+
+// metaAdmitter admits everything and keeps the request it was asked about.
+type metaAdmitter struct {
+	mu   sync.Mutex
+	seen RequestMeta
+}
+
+func (m *metaAdmitter) Admit(_ context.Context, meta RequestMeta, _ *BackendRef, _, _ string) (bool, string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.seen = meta
+	return true, ""
+}
+
+// The correlation field is taken out of the body, and the request does not carry its text into admission either.
+// So the length admission is given is all of the caller's body that the request still keeps.
+// Mutation that turns this red: leave the correlation text in the request after it has been read.
+func TestAdmissionIsGivenARequestThatKeepsOnlyTheBodyItIsChargedFor(t *testing.T) {
+	gomega.RegisterTestingT(t)
+	var sent atomic.Int64
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		sent.Store(int64(len(b)))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	defer up.Close()
+	admitter := &metaAdmitter{}
+	s := newAdmissionServer(up.URL, tierStandard, AdmissionStaticCap, admitter)
+	rr := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rr, authedRequest(`{"model":"`+testModel+`","gpuaas_correlation_id":"`+strings.Repeat("c", 64<<10)+
+		`","messages":[{"role":"user","content":"hi"}]}`))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rr.Code, rr.Body.String())
+	}
+	if admitter.seen.Correlation != "" {
+		t.Errorf("admission was given a request that still keeps %d bytes of correlation text", len(admitter.seen.Correlation))
+	}
+	if got := sent.Load(); admitter.seen.BodyBytes != got || got == 0 {
+		t.Errorf("admission was told %d bytes and the engine was sent %d", admitter.seen.BodyBytes, got)
 	}
 }
