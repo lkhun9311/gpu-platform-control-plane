@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -114,7 +115,15 @@ func TestGatewayEvidenceIsWholeOnlyWithEveryProcessOfTheCohort(t *testing.T) {
 	}{
 		{"every process read, each has left, all older than the cohort", []gw{a, b}, both, true, func(t *testing.T, r Reading) {
 			want := Evidence{Epoch: "r1.1", Backend: cand.UID, Started: 100, OK: 98, Failed: 1, Unjudged: 1, Left: true, CoveredSince: r.Rows[1].CoveredSince}
-			if r.Rows[1] != want || !r.Rows[1].CoveredSince.Equal(t0.Add(-30*time.Minute)) || !r.Whole || !slices.Equal(r.Gateways, both) {
+			got := r.Rows[1]
+			// Each process that was read is named with its own failures, the one that reported none as well.
+			//
+			// Mutation that turns this red: leave the failures by process out of the row.
+			if len(got.FailedBy) != 2 || got.FailedBy[both[0]]+got.FailedBy[both[1]] != 1 {
+				t.Errorf("the failures by process = %v", got.FailedBy)
+			}
+			got.FailedBy = nil
+			if !reflect.DeepEqual(got, want) || !got.CoveredSince.Equal(t0.Add(-30*time.Minute)) || !r.Whole || !slices.Equal(r.Gateways, both) {
 				t.Errorf("reading = %+v", r)
 			}
 			// The open epoch is nobody's past yet.
@@ -220,11 +229,18 @@ func TestGatewayEvidenceRemembersACountThatWentBack(t *testing.T) {
 		}
 		return r.Rows[0]
 	}
-	if e := read(); !passes(e) {
+	if e := read(); !passes(e) || e.Back {
 		t.Fatalf("the first reading does not pass: %+v", e)
 	}
+	// A process that gives no answer once leaves a partial reading, and nothing went back.
+	gws[0].down = true
+	if e := read(); !e.Partial || e.Back {
+		t.Errorf("a process that gave no answer: %+v", e)
+	}
+	gws[0].down = false
+	// Mutation that turns this red: mark the row partial only, as for a process that gave no answer.
 	gws[0].picks = map[string][4]int64{"r1.1": {30, 30, 0, 0}}
-	if e := read(); !e.Partial || passes(e) {
+	if e := read(); !e.Partial || !e.Back || passes(e) {
 		t.Errorf("a count that went back: %+v", e)
 	}
 	// It stays so when the count climbs again, because the picks that were dropped are still missing.

@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -161,6 +162,12 @@ type State struct {
 	// Gateways names every gateway process that could have counted a pick of this step's cohort.
 	// A cohort is whole only while each of them can still be read.
 	Gateways []string `json:"gateways,omitempty"`
+	// Failures is the most failed picks each gateway process ever reported, for each epoch that is watched now.
+	// A count only rises while its process lives, so a process that reports fewer has lost failures that happened, whoever remembers the earlier reading.
+	Failures map[string]map[string]int64 `json:"failures,omitempty"`
+	// Lost names the watched epochs of which a process once reported fewer counts than it had before.
+	// What went missing is in no later reading, and new failures would fill the gap, so such an epoch is never read whole again.
+	Lost []string `json:"lost,omitempty"`
 	// StepSince is when this step's cohort was opened, and Since when the phase began.
 	StepSince time.Time `json:"stepSince"`
 	Since     time.Time `json:"since"`
@@ -221,6 +228,10 @@ type Evidence struct {
 	Left bool
 	// Partial says a process did not answer or a count went back.
 	Partial bool
+	// Back says a process gave a lower count than it gave before, which no later reading undoes.
+	Back bool
+	// FailedBy is the failed picks of this epoch that each process that was read reported, with an entry for one that reported none.
+	FailedBy map[string]int64
 	// CoveredSince is the latest start of a process that contributed, and zero when that is not known.
 	CoveredSince time.Time
 }
@@ -275,7 +286,7 @@ type Action string
 const (
 	ActionWait       Action = "wait"
 	ActionCloseEpoch Action = "close-epoch"
-	// ActionWitness puts a gateway process on record that began to serve while the cohort was open.
+	// ActionWitness puts on record a gateway process first seen in a step or a hold, or failures first read and counts first found lost in a look that writes nothing else.
 	ActionWitness  Action = "witness"
 	ActionAdvance  Action = "advance"
 	ActionHold     Action = "hold"
@@ -295,6 +306,11 @@ const WitnessOverflow = "more"
 func witnessOf(have, seen []string) ([]string, bool) {
 	all := slices.Clone(have)
 	for _, id := range seen {
+		// A replica that gave no answer is a process the record names already, when it names one of that Pod.
+		// Should it have started again, the new process goes on record by its own name once it is read.
+		if pod, unread := strings.CutSuffix(id, "@"+UnreadProcess); unread && slices.ContainsFunc(have, func(w string) bool { return strings.HasPrefix(w, pod+"@") }) {
+			continue
+		}
 		if !slices.Contains(all, id) {
 			all = append(all, id)
 		}
@@ -386,9 +402,109 @@ func (p Plan) failed(e Evidence) bool {
 	return e.Failed*1000 > p.MaxErrorPermille*max(e.OK+e.Failed, p.MinSamples)
 }
 
+// whole reports whether a reading lost none of the counts of its epoch.
+//
+// Every process read has to be older than the step, because a younger one took the place of a process nobody can ask any more.
+// Every process whose failures are on record has to be read with all of them, because the reader's own memory of them does not outlive the controller.
+func (s State) whole(e Evidence) bool {
+	if e.Partial || e.Back || e.CoveredSince.IsZero() || e.CoveredSince.After(s.StepSince) || slices.Contains(s.Lost, e.Epoch) {
+		return false
+	}
+	for process, most := range s.Failures[e.Epoch] {
+		if now, read := e.FailedBy[process]; !read || now < most {
+			return false
+		}
+	}
+	return true
+}
+
+// passedWith is the failed picks a cohort was read with when its pass was written, and zero for an epoch without one.
+// A record of the version before the failures were kept by process has this number and no other.
+func (s State) passedWith(epoch string) int64 {
+	for _, v := range slices.Backward(s.Verdicts) {
+		if v.Epoch == epoch && v.Verdict == VerdictPass {
+			return v.Failed
+		}
+	}
+	return 0
+}
+
+// wholeWatch reports whether every watched epoch was read, and by whole readings only.
+func (s State) wholeWatch(in Inputs) bool {
+	for _, seq := range s.watched() {
+		read := s.readings(in, seq)
+		if len(read) == 0 || slices.ContainsFunc(read, func(e Evidence) bool { return !s.whole(e) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// lossSeen is the epochs on record as lost with those this look shows a loss in, and whether it added one.
+//
+// A loss is a count the reader saw go back in its process, a process that reports fewer failures than the record holds for it,
+// or a reading of every process with fewer failures than the cohort passed with.
+// A process that was not read says nothing of a loss, and the reading it is missing from is not whole for that reason.
+// The loss is kept because the look that shows it may be the only one: the picks that follow raise the count past it again.
+func (s State) lossSeen(in Inputs) []string {
+	lost := s.Lost
+	add := func(epoch string) {
+		if !slices.Contains(lost, epoch) {
+			// Copied, so a decision never writes into the record it was given.
+			lost = append(slices.Clone(lost), epoch)
+		}
+	}
+	for _, seq := range s.watched() {
+		// What the reader saw is taken from every row of the epoch, also from one whose counts cannot be and that is read for nothing else.
+		for _, e := range in.Evidence {
+			if e.Back && e.Epoch == s.Epoch(seq) && e.Backend == s.Candidate.UID {
+				add(e.Epoch)
+			}
+		}
+		for _, e := range s.readings(in, seq) {
+			back := !e.Partial && e.Failed < s.passedWith(e.Epoch)
+			for process, now := range e.FailedBy {
+				back = back || now < s.Failures[e.Epoch][process]
+			}
+			if back {
+				add(e.Epoch)
+			}
+		}
+	}
+	return lost
+}
+
+// failuresSeen is the failures on record raised to what the processes report in the readings of the watched epochs, and whether any rose.
+//
+// Only the processes named count, which are those on record, so the record stays as small as its list of processes.
+// The maps on record are never written into, so a decision that is not written leaves them as they were.
+func (s State) failuresSeen(in Inputs, named []string) (map[string]map[string]int64, bool) {
+	seen, rose := s.Failures, false
+	for _, seq := range s.watched() {
+		for _, e := range s.readings(in, seq) {
+			for process, now := range e.FailedBy {
+				if now <= seen[e.Epoch][process] || !slices.Contains(named, process) {
+					continue
+				}
+				if !rose {
+					seen, rose = make(map[string]map[string]int64, len(s.Failures)+1), true
+					for epoch, by := range s.Failures {
+						seen[epoch] = maps.Clone(by)
+					}
+				}
+				if seen[e.Epoch] == nil {
+					seen[e.Epoch] = map[string]int64{}
+				}
+				seen[e.Epoch][process] = now
+			}
+		}
+	}
+	return seen, rose
+}
+
 // passed reports whether a closed cohort shows enough, with every pick still open counted as a failure.
 func (s State) passed(e Evidence) bool {
-	if !e.Left || e.Partial || e.CoveredSince.IsZero() || e.CoveredSince.After(s.StepSince) {
+	if !e.Left || !s.whole(e) {
 		return false
 	}
 	finished := e.OK + e.Failed
@@ -443,7 +559,8 @@ func (s State) rollBackOrFreeze(in Inputs, cause string, v Verdict) Decision {
 }
 
 // goOn moves a passed step to the next weight, or ends the release after the watch.
-func (s State) goOn(in Inputs, v Verdict) Decision {
+// whole says the watched epochs were read whole, as the record stood before this look wrote a pass into it.
+func (s State) goOn(in Inputs, v Verdict, whole bool) Decision {
 	reason, last := "", s.Step == len(s.Plan.Steps)-1
 	switch {
 	// The requests that the candidate does not get may go to a deployment nobody judged, and a completed release would say that the model is served by what passed.
@@ -453,13 +570,15 @@ func (s State) goOn(in Inputs, v Verdict) Decision {
 		reason = ReasonBudgetSpent
 	case in.Budget != BudgetOK:
 		reason = ReasonBudgetUnknown
+	// The picks made since the cohort was closed are judged by the look for a failure alone, which finds nothing in counts that were lost.
+	// So a step is left only in a look that read every process and lost nothing of either watched epoch.
+	// It is asked before the candidate is, so its replicas are not sent a request in every look of a release that cannot go on yet.
+	case !everyProcessRead(in.Gateways) || !whole:
+		reason = ReasonEvidenceUnread
 	// The cohort says how the requests went, and not what answered them.
 	// A replica that came up since with another artifact would take the larger share unjudged, so each replica is asked again before the weight goes up.
 	case !last && !in.CandidateProof.holds(s.Candidate, s.CandidateArtifact, 1, in.Now, s.Plan.ProofMaxAge):
 		reason = ReasonCandidateUnproven
-	// The requests of a hold are judged by the look for a failure alone, which finds nothing in counts that nobody could read.
-	case s.Phase == PhaseHeld && !everyProcessRead(in.Gateways):
-		reason = ReasonEvidenceUnread
 	}
 	if reason != "" {
 		if s.Phase == PhaseHeld {
@@ -468,7 +587,8 @@ func (s State) goOn(in Inputs, v Verdict) Decision {
 		s.Phase, s.Since, s.Reason = PhaseHeld, in.Now, reason
 		return Decision{Action: ActionHold, Verdict: v, Reason: reason, Next: s}
 	}
-	s.Reason, s.Judged, s.Since = "", 0, in.Now
+	// Only this step's epochs were watched, and the next step watches another.
+	s.Reason, s.Judged, s.Since, s.Failures, s.Lost = "", 0, in.Now, nil, nil
 	if last {
 		s.Phase = PhaseCompleted
 		return Decision{Action: ActionComplete, Verdict: v, Next: s}
@@ -507,8 +627,19 @@ func Decide(s State, in Inputs) Decision {
 	default:
 		return Decision{Action: ActionWait, Reason: ReasonOver, Next: s}
 	}
+	// What this look adds to the record is read before the record is changed, so a loss is measured against the failures of earlier looks.
+	seen := s
+	seen.Lost = s.lossSeen(in)
+	names, grew := witnessOf(s.Gateways, in.Gateways)
+	failures, rose := s.failuresSeen(in, names)
+	seen.Gateways, seen.Failures = names, failures
+	more := grew || rose || len(seen.Lost) != len(s.Lost)
 	// Every deadline below is counted from a time in the record, and a clock behind it would put them all in the future or the past at once.
+	// Nothing is decided then, and what the look witnessed is written all the same, because the next look may not show it again.
 	if in.Now.Before(s.Since) {
+		if more {
+			return Decision{Action: ActionWitness, Reason: ReasonClockBehind, Next: seen}
+		}
 		return Decision{Action: ActionWait, Reason: ReasonClockBehind, Next: s}
 	}
 	if cause, e, found := s.failure(in); found {
@@ -525,14 +656,35 @@ func Decide(s State, in Inputs) Decision {
 	if in.Abort {
 		return s.rollBackOrFreeze(in, ReasonAborted, VerdictNone)
 	}
+	// A gateway process that appears while an epoch is watched counts picks of it, in a step and in a hold alike.
+	// It may also have counted them while nobody could read it.
+	// It goes on record before anything else is decided, so that no reading is found whole after that process is gone.
+	if grew {
+		return Decision{Action: ActionWitness, Reason: s.waitingFor(), Next: seen}
+	}
+	d := seen.move(in)
+	// A wait writes nothing, so failures first read and a loss first seen in a look that decides nothing else are written by themselves.
+	if more && d.Action == ActionWait {
+		d.Action = ActionWitness
+	}
+	return d
+}
+
+// waitingFor is the reason a look that changes neither phase nor weight gives.
+func (s State) waitingFor() string {
 	switch s.Phase {
 	case PhaseObserving:
-		// A gateway process that appears while the cohort is open counts picks of it.
-		// It goes on record first, so that the cohort is not found whole after that process is gone.
-		if all, grew := witnessOf(s.Gateways, in.Gateways); grew {
-			s.Gateways = all
-			return Decision{Action: ActionWitness, Reason: ReasonObserving, Next: s}
-		}
+		return ReasonObserving
+	case PhaseSettling:
+		return ReasonSettling
+	}
+	return s.Reason
+}
+
+// move is the decision of a phase that still moves, once no failure and no abort was found and every process read is on record.
+func (s State) move(in Inputs) Decision {
+	switch s.Phase {
+	case PhaseObserving:
 		if in.Now.Sub(s.Since) < s.Plan.Steps[s.Step].Observe {
 			return Decision{Action: ActionWait, Reason: ReasonObserving, Next: s}
 		}
@@ -541,12 +693,6 @@ func Decide(s State, in Inputs) Decision {
 		s.Phase, s.Judged, s.Seq, s.Since, s.Reason = PhaseSettling, s.Seq, s.Seq+1, in.Now, ""
 		return Decision{Action: ActionCloseEpoch, Reason: ReasonSettling, Next: s}
 	case PhaseSettling:
-		// A process first seen now may have counted picks of the cohort while nobody could read it.
-		// It goes on record before any verdict, so that the cohort does not pass on the others' counts once it is gone.
-		if all, grew := witnessOf(s.Gateways, in.Gateways); grew {
-			s.Gateways = all
-			return Decision{Action: ActionWitness, Reason: ReasonSettling, Next: s}
-		}
 		// Every reading of the cohort has to pass, so two readers that disagree are not enough evidence.
 		read := s.readings(in, s.Judged)
 		e := Evidence{Epoch: s.Epoch(s.Judged)}
@@ -554,7 +700,7 @@ func Decide(s State, in Inputs) Decision {
 			e = read[0]
 		}
 		if len(read) > 0 && !slices.ContainsFunc(read, func(e Evidence) bool { return !s.passed(e) }) {
-			return s.record(VerdictPass, "", e, in.Now).goOn(in, VerdictPass)
+			return s.record(VerdictPass, "", e, in.Now).goOn(in, VerdictPass, s.wholeWatch(in))
 		}
 		if in.Now.Sub(s.Since) <= s.Plan.Grace {
 			return Decision{Action: ActionWait, Reason: ReasonSettling, Next: s}
@@ -564,7 +710,7 @@ func Decide(s State, in Inputs) Decision {
 		s.Phase, s.Since, s.Reason = PhaseFrozen, in.Now, ReasonNotEnough
 		return Decision{Action: ActionFreeze, Verdict: VerdictNotEnough, Reason: ReasonNotEnough, Next: s}
 	default:
-		return s.goOn(in, VerdictNone)
+		return s.goOn(in, VerdictNone, s.wholeWatch(in))
 	}
 }
 

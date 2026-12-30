@@ -790,3 +790,73 @@ func TestABackendRolledBackSinceTheReadIsNoFallback(t *testing.T) {
 		t.Fatal("a rollback with nothing else to serve left the request without the old ordering")
 	}
 }
+
+// unmarked is a third deployment of the model that was never handed over to a release, older than the other two.
+// Whoever may edit it can write the weight annotation, so it carries one that names an epoch far ahead.
+func unmarked(weight int, epoch string) *platformv1.InferenceDeployment {
+	own, _ := weightedPair("")
+	own.Name, own.UID, own.CreationTimestamp, own.Labels = "m-own", "uid-own", metav1.NewTime(time.Unix(500, 0)), nil
+	own.Annotations = map[string]string{releasesteps.WeightAnnotation: shareOf(own, weight, epoch)}
+	return own
+}
+
+// A cohort is closed by the epoch the gateway credits, so an epoch anybody could write would close it early or open another.
+//
+// Mutation that turns this red: let any backend that declares a weight choose the epoch, released or not.
+func TestAnAnnotationNoReleaseGaveChoosesNeitherThePolicyNorTheEpoch(t *testing.T) {
+	own := unmarked(100, "r1.9")
+	if got := trafficOf(own); !got.Declared() || got.Released() || got.Weight() != 0 || got.Epoch() != "" {
+		t.Errorf("an annotation on a deployment no release owns = %q", got)
+	}
+	stable, candidate := weightedPair("")
+	candidate.Annotations = map[string]string{releasesteps.WeightAnnotation: shareOf(candidate, 30, "r1.2")}
+	all := []*BackendRef{backendRefOf(own), backendRefOf(stable), backendRefOf(candidate)}
+	r := newRouter(DefaultRoutingConfig())
+	for range 20 {
+		ordered, dec, ok := r.routeByWeight(all, "model-m", nil)
+		if !ok || dec.step == nil || dec.step.key.epoch != "r1.2" {
+			t.Fatalf("beside a release: weighted %v, pick %+v, want a pick counted in the release's epoch", ok, dec.step)
+		}
+		// Its weight stays zero while a release routes the model.
+		if slices.ContainsFunc(ordered, func(b *BackendRef) bool { return b.Name == own.Name }) {
+			t.Fatalf("the deployment no release owns is among %v", ordered)
+		}
+		dec.done()
+	}
+	if set := r.sets["vision/model-m"]; set.current != "r1.2" || len(set.left) != 0 {
+		t.Errorf("the router credits %q and left %v, want the release's epoch alone", set.current, set.left)
+	}
+	if !sentNothing(all, all[0]) {
+		t.Error("beside a release the deployment is not said to get nothing")
+	}
+	// Without a release the model is routed as if the annotation were not there.
+	alone := all[:2]
+	if _, _, ok := newRouter(DefaultRoutingConfig()).routeByWeight(alone, "model-m", nil); ok {
+		t.Error("a model with no release was routed by weight")
+	}
+	if sentNothing(alone, alone[0]) {
+		t.Error("with no release the deployment is said to get nothing, though the old ordering reaches it")
+	}
+	// A request that was admitted keeps what it depends on, which is not what a release gave.
+	if got := asGranted(*all[0]).Traffic; got.Released() {
+		t.Errorf("as granted the share reads as a release's: %q", got)
+	}
+
+	// The scrape and the second look of a request read the epoch the same way.
+	cl := weightedClient(t, own, stable, candidate)
+	s := &Server{Client: cl}
+	lines := collected(t, &releaseStepCollector{reader: cl, router: s.routerFor()})
+	if !slices.Equal(lines, []string{"gpuaas_gateway_release_step_epoch epoch=r1.2 model=model-m namespace=vision 1"}) {
+		t.Errorf("the scrape reports:\n%s", strings.Join(lines, "\n"))
+	}
+	if view, ok := s.weightsNow(t.Context(), all); !ok || view.epoch != "r1.2" || view.weights[routeKey(all[0])] != 0 || view.weights[routeKey(all[2])] != 30 {
+		t.Errorf("the second look: %+v, %v", view, ok)
+	}
+	if view, ok := s.weightsNow(t.Context(), alone); ok {
+		t.Errorf("the second look with no release: %+v", view)
+	}
+	bare := weightedClient(t, own, stable)
+	if lines := collected(t, &releaseStepCollector{reader: bare, router: (&Server{Client: bare}).routerFor()}); len(lines) != 0 {
+		t.Errorf("a model with no release reports:\n%s", strings.Join(lines, "\n"))
+	}
+}

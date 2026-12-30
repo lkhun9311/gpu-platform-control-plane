@@ -139,6 +139,8 @@ var _ = Describe("the served revision of a deployment", func() {
 		Expect(*proof).To(Equal(releasesteps.Proof{Target: releasesteps.IdentityOf(infd), Artifact: "stub://chat/r2", Answering: 2, Covered: true,
 			CheckedAt: proof.CheckedAt}))
 		now := infd.DeepCopy()
+		// A release gave the weight, which only a deployment handed over to one can carry.
+		now.Labels = map[string]string{releasesteps.OwnerLabel: releasesteps.OwnerValue}
 		now.Annotations = map[string]string{releasesteps.WeightAnnotation: "0/" + releasesteps.ArtifactDigest(&infd.Spec) + "/r1.3"}
 		Expect(s.Client.Update(context.Background(), now)).To(Succeed())
 		proof, err = prover.Prove(context.Background(), now)

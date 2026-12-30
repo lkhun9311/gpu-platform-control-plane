@@ -252,7 +252,7 @@ func TestDriverOnAnAPIServer(t *testing.T) {
 	if again, _ := read(); again.ResourceVersion != obj.ResourceVersion {
 		t.Fatal("the lost decision reached the object")
 	}
-	ev.rows = []Evidence{{Epoch: cohort(uid, "r0.1"), Backend: uid, Started: 100, Failed: 100}, good(cohort(uid, "r1.1"))}
+	ev.rows = []Evidence{{Epoch: cohort(uid, "r0.1"), Backend: uid, Started: 100, Failed: 100}, good(cohort(uid, "r1.1")), good(cohort(uid, "r1.2"))}
 	// The reading takes five seconds, and the next phase begins when it is written and not when the reading began.
 	ev.takes = func() { now = now.Add(5 * time.Second) }
 	step(ActionCloseEpoch)
