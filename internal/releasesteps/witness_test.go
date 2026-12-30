@@ -300,3 +300,66 @@ func TestARecordOfThePreviousVersionIsReadAndHeldToTheNewRules(t *testing.T) {
 		t.Errorf("the failures on record came back as %v, and the losses as %v", after.Failures, after.Lost)
 	}
 }
+
+// What a look shows of a loss is kept whatever else is wrong with the look.
+//
+// Mutations that turn this red: read a count that went back only from rows whose counts can be, decide nothing at all while the clock is behind,
+// and compare a cohort with nothing but the failures kept by process.
+func TestALossIsRecordedFromALookThatDecidesNothingElse(t *testing.T) {
+	held := with(heldStep(t), func(s *State) { s.Failures = map[string]map[string]int64{s.Epoch(2): {both[0]: 1}} })
+	now := held.Since.Add(time.Minute)
+	closed, open := counts("r1.1", 100, 100, 0, 0), cohort(cand.UID, "r1.2")
+	back := func(e *Evidence) { e.Partial, e.Back = true, true }
+	// The counts of the row cannot be, so it shows neither a pass nor a failure, and the reader still saw a count go back.
+	odd := evWith(stillOpen("r1.2", 50, 60, 0, 0), back)
+	in := Inputs{Now: now, Candidate: cand, Budget: BudgetSpent, Gateways: both, Evidence: []Evidence{closed, odd}}
+	if d := Decide(held, in); d.Action != ActionWitness || !slices.Equal(d.Next.Lost, []string{open}) {
+		t.Errorf("a count that went back in a row that cannot be: %s, lost on record %v", d.Action, d.Next.Lost)
+	}
+	// A clock behind the record moves no phase, and the witnesses of the look are written all the same.
+	in.Now, in.Evidence = held.Since.Add(-time.Second), []Evidence{closed, evWith(stillOpen("r1.2", 30, 30, 0, 0), back)}
+	in.Gateways = append(slices.Clone(both), "gw-c@3")
+	d := Decide(held, in)
+	if d.Action != ActionWitness || d.Reason != ReasonClockBehind || !slices.Equal(d.Next.Lost, []string{open}) || !slices.Contains(d.Next.Gateways, "gw-c@3") {
+		t.Fatalf("a loss seen with the clock behind: %s for %q, lost %v, processes %v", d.Action, d.Reason, d.Next.Lost, d.Next.Gateways)
+	}
+	if n := d.Next; n.Phase != PhaseHeld || !n.Since.Equal(held.Since) || n.Seq != held.Seq || n.Reason != held.Reason || len(n.Verdicts) != len(held.Verdicts) {
+		t.Errorf("with the clock behind more than the witnesses changed: %+v", n)
+	}
+	if d := Decide(d.Next, in); d.Action != ActionWait || d.Reason != ReasonClockBehind {
+		t.Errorf("the same look again: %s for %q", d.Action, d.Reason)
+	}
+
+	// A cohort that passed with failures is held to them, also in a record that kept none by process.
+	passed := with(heldStep(t), func(s *State) { s.Verdicts[len(s.Verdicts)-1].Failed = 2 })
+	in = Inputs{Now: now, Candidate: cand, Budget: BudgetOK, CandidateProof: candProven(now), Gateways: both,
+		Evidence: []Evidence{counts("r1.1", 100, 99, 1, 0), stillOpen("r1.2", 30, 30, 0, 0)}}
+	if d := Decide(passed, in); d.Action == ActionAdvance || !slices.Contains(d.Next.Lost, cohort(cand.UID, "r1.1")) {
+		t.Errorf("a cohort read with fewer failures than its pass: %s, lost on record %v", d.Action, d.Next.Lost)
+	}
+	in.Evidence[0] = counts("r1.1", 100, 98, 2, 0)
+	if d := Decide(passed, in); d.Action != ActionWitness && d.Action != ActionAdvance || len(d.Next.Lost) != 0 {
+		t.Errorf("a cohort read with the failures of its pass: %s, lost on record %v", d.Action, d.Next.Lost)
+	}
+}
+
+// A replica that gives no answer once is a process the record names already, when it names a process of that Pod.
+// Its stand-in would add a name for every Pod that was slow once, until the record is full and no reading is whole.
+//
+// Mutation that turns this red: put the stand-in of every unread replica on record.
+func TestAnUnreadReplicaOfAPodOnRecordAddsNoName(t *testing.T) {
+	open := observing()
+	in := Inputs{Now: t0.Add(30 * time.Second), Candidate: cand, Budget: BudgetOK, Gateways: []string{"gw-a@1", ProcessID("gw-b", UnreadProcess)}}
+	if d := Decide(open, in); d.Action != ActionWait || !slices.Equal(d.Next.Gateways, both) {
+		t.Errorf("an unread replica of a Pod on record: %s, on record %v", d.Action, d.Next.Gateways)
+	}
+	// A Pod the record does not know is held by its stand-in, and a later process of a known Pod by its own name.
+	in.Gateways = []string{"gw-a@1", "gw-b@1", ProcessID("gw-c", UnreadProcess)}
+	if d := Decide(open, in); d.Action != ActionWitness || !slices.Contains(d.Next.Gateways, ProcessID("gw-c", UnreadProcess)) {
+		t.Errorf("an unread replica of a Pod off the record: %s, on record %v", d.Action, d.Next.Gateways)
+	}
+	in.Gateways = []string{"gw-a@1", "gw-b@2"}
+	if d := Decide(open, in); d.Action != ActionWitness || !slices.Equal(d.Next.Gateways, []string{"gw-a@1", "gw-b@1", "gw-b@2"}) {
+		t.Errorf("a later process of a Pod on record: %s, on record %v", d.Action, d.Next.Gateways)
+	}
+}

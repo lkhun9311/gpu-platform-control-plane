@@ -159,7 +159,13 @@ func TestDecide(t *testing.T) {
 		{"observing: a partial reading can still show a failure", observing(), in(mid, BudgetOK, proven(mid), evWith(bad, func(e *Evidence) { e.Partial, e.Left = true, false })), ActionRollBack, VerdictFail, ReasonErrorRate, nil},
 		{"observing: a candidate with another digest has failed", observing(), Inputs{Now: mid, Candidate: Identity{Name: cand.Name, UID: cand.UID, Digest: "other"}, Budget: BudgetOK, StableProof: proven(mid), Evidence: []Evidence{good}}, ActionRollBack, VerdictFail, ReasonCandidateChanged, nil},
 		{"observing: a candidate that is gone has failed", observing(), Inputs{Now: mid, Budget: BudgetOK, Evidence: []Evidence{good}}, ActionFreeze, VerdictFail, ReasonUnproven, nil},
-		{"observing: a clock behind the record decides nothing", observing(), in(t0.Add(-time.Second), BudgetOK, proven(mid), bad), ActionWait, VerdictNone, ReasonClockBehind, nil},
+		{"observing: a clock behind the record decides nothing", observing(), in(t0.Add(-time.Second), BudgetOK, proven(mid), good), ActionWait, VerdictNone, ReasonClockBehind, nil},
+		{"observing: a clock behind the record does not judge a failure, and keeps the failures it read", observing(), in(t0.Add(-time.Second), BudgetOK, proven(mid), bad), ActionWitness, VerdictNone, ReasonClockBehind,
+			func(t *testing.T, n State) {
+				if n.Phase != PhaseObserving || n.Weight() != 10 || len(n.Verdicts) != 0 || n.Failures[cohort(cand.UID, "r1.1")][both[0]] != 10 {
+					t.Errorf("next = %+v", n)
+				}
+			}},
 
 		{"settling: a closed cohort that passes moves to the next weight", settling(), in(judge, BudgetOK, nil, good), ActionAdvance, VerdictPass, "",
 			func(t *testing.T, n State) {

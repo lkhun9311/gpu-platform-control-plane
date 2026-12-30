@@ -109,8 +109,14 @@ func reporters(s State, in Inputs, epoch string) []string {
 // lostBy says whether counts of a watched epoch went missing, in a look on record or in this one.
 // This look shows it by a count that went back in its process, or by a process that reports fewer failures than the record holds for it.
 func lostBy(s State, in Inputs, epoch string) bool {
+	// What the reader saw go back counts from any row of the epoch, also one whose counts cannot be.
+	for _, e := range in.Evidence {
+		if e.Back && e.Epoch == epoch && e.Backend == s.Candidate.UID && slices.Contains(watchedBy(s), epoch) {
+			return true
+		}
+	}
 	for _, e := range ours(s, in, epoch) {
-		if e.Back {
+		if !e.Partial && e.Failed < passFailures(s, epoch) {
 			return true
 		}
 		for process, now := range e.FailedBy {
@@ -120,6 +126,17 @@ func lostBy(s State, in Inputs, epoch string) bool {
 		}
 	}
 	return slices.Contains(s.Lost, epoch)
+}
+
+// passFailures is the failed picks in the last pass on record of an epoch.
+func passFailures(s State, epoch string) int64 {
+	var n int64
+	for _, v := range s.Verdicts {
+		if v.Epoch == epoch && v.Verdict == VerdictPass {
+			n = v.Failed
+		}
+	}
+	return n
 }
 
 // newFailures says whether a process reports more failed picks of a watched epoch than the record holds, or a loss shows that the record does not name.
@@ -195,7 +212,14 @@ func witnessCandidate(s State, in Inputs) bool {
 func oracle(s State, in Inputs) Action {
 	// A freeze for want of evidence waits for a person, and an abort is one.
 	over := s.Phase == PhaseRolledBack || s.Phase == PhaseCompleted || (s.Phase == PhaseFrozen && !s.RollbackDue && !in.Abort)
-	if over || in.Now.Before(s.Since) {
+	if over || (in.Now.Before(s.Since) && s.Phase == PhaseFrozen) {
+		return ActionWait
+	}
+	// A clock behind the record decides nothing, and what the look witnessed is still written.
+	if in.Now.Before(s.Since) {
+		if unwitnessed(s, in) || newFailures(s, in) {
+			return ActionWitness
+		}
 		return ActionWait
 	}
 	read := allAnswered(in) && nothingLost(s, in)
@@ -262,7 +286,17 @@ func unwitnessed(s State, in Inputs) bool {
 		on[id] = true
 	}
 	for _, id := range in.Gateways {
-		if !on[id] {
+		if on[id] {
+			continue
+		}
+		// A replica that gave no answer is known when the record names a process of its Pod.
+		known := false
+		if pod, unread := strings.CutSuffix(id, "@unread"); unread {
+			for w := range on {
+				known = known || strings.HasPrefix(w, pod+"@")
+			}
+		}
+		if !known {
 			return true
 		}
 	}
@@ -604,7 +638,8 @@ func TestModelCheckAgainstTheOracle(t *testing.T) {
 				fail("a release that was over moved")
 			}
 			// An abort never raises a weight, and without a failure beside it the record names it as the cause.
-			if in.Abort && d.Action != ActionWait && s.Phase != PhaseRolledBack && s.Phase != PhaseCompleted && !s.RollbackDue {
+			// With the clock behind the record nothing is decided, an abort neither, and only the witnesses of the look are written.
+			if in.Abort && d.Action != ActionWait && s.Phase != PhaseRolledBack && s.Phase != PhaseCompleted && !s.RollbackDue && !in.Now.Before(s.Since) {
 				if n.Weight() > s.Weight() || (n.Phase != PhaseRolledBack && !n.RollbackDue) || (!witnessFail(s, in) && n.Cause != ReasonAborted) {
 					fail("an abort did something else than roll back or owe a rollback")
 				}
