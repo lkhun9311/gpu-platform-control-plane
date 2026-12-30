@@ -54,6 +54,42 @@ func TestMeterReplacesCumulativeUsage(t *testing.T) {
 	}
 }
 
+// A running count is the whole request's only when the request has one choice and nothing failed after it.
+// vLLM counts each choice by itself on its own chunks, and it can end a failed stream with an error event and [DONE].
+// A stream that ended either way without the usage chunk keeps the count as the lower bound it is.
+// Mutations that turn this red: call the running count of two choices final, or that of a stream that failed.
+func TestMeterRunningCountIsFinalOnlyForAWholeRequest(t *testing.T) {
+	chunk := func(index, n int, finish string) string {
+		return fmt.Sprintf("data: {\"choices\":[{\"index\":%d,\"delta\":{\"content\":\"x\"},\"finish_reason\":%s}],"+
+			"\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":%d}}\n\n", index, finish, n)
+	}
+	const done = "data: [DONE]\n\n"
+	const failed = "data: {\"error\":{\"message\":\"engine died\"}}\n\n"
+	const whole = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":9}}\n\n"
+	const stop = `"stop"`
+	for name, c := range map[string]struct {
+		choices  int
+		stream   string
+		accuracy string
+		output   int64
+	}{
+		"one choice, cut after its finish":       {1, chunk(0, 1, "null") + chunk(0, 2, stop), AccuracyEngineFinal, 2},
+		"one choice, cut before its finish":      {1, chunk(0, 1, "null") + chunk(0, 2, "null"), AccuracyEnginePartial, 2},
+		"one choice, failed and then ended":      {1, chunk(0, 1, "null") + failed + done, AccuracyEnginePartial, 1},
+		"two choices, cut after both finished":   {2, chunk(0, 5, stop) + chunk(1, 4, stop), AccuracyEnginePartial, 4},
+		"two choices, ended without a total":     {2, chunk(0, 5, stop) + chunk(1, 4, stop) + done, AccuracyEnginePartial, 4},
+		"two choices, ended with the total":      {2, chunk(0, 5, stop) + chunk(1, 4, stop) + whole + done, AccuracyEngineFinal, 9},
+		"unknown choices, ended without a total": {0, chunk(0, 5, stop) + done, AccuracyEnginePartial, 5},
+	} {
+		var m Meter
+		m.ExpectChoices(c.choices)
+		m.Write([]byte(c.stream))
+		if got := m.Reading(); got.Accuracy != c.accuracy || got.OutputTokens != c.output || got.InputTokens != 10 {
+			t.Errorf("%s: got %+v, want %s of %d", name, got, c.accuracy, c.output)
+		}
+	}
+}
+
 // A stream cut before its usage chunk reports the complete content events the client got, and no tokens.
 // Mutations that turn this red: count an event before its blank line arrives, or report the events as tokens.
 func TestMeterCutStreamCountsCompleteEventsNotTokens(t *testing.T) {
