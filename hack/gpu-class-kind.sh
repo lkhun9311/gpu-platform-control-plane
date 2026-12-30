@@ -36,7 +36,9 @@ cd "$(dirname "$0")/.." || exit 2
 CONTEXT=kind-$CLUSTER
 SYS=gpu-platform-control-plane-system
 TAG=gpuclass
-WORK_IMG=busybox:1.36
+# busybox rebuilt as a local image of one platform: kind imports every platform an image names, and a pull leaves only one.
+WORK_BASE=busybox:1.36
+WORK_IMG=gpuclass-job:busybox
 CERT_MANAGER_VERSION=v1.21.1
 CLASS_KEY=platform.lkhun9311.github.io/gpu-class
 NS=classes
@@ -107,7 +109,7 @@ log "cluster $CLUSTER, evidence in $OUT"
 log "== images"
 make docker-build IMG=controller:$TAG >>"$LOG" 2>&1 || die "operator image"
 make docker-build-gpu-simulator GPU_SIMULATOR_IMG=gpu-simulator:$TAG >>"$LOG" 2>&1 || die "simulator image"
-docker pull -q "$WORK_IMG" >>"$LOG" 2>&1 || die "pull $WORK_IMG"
+printf 'FROM %s\nLABEL io.gpuclass.role=job\n' "$WORK_BASE" | docker build -q -t "$WORK_IMG" - >>"$LOG" 2>&1 || die "build $WORK_IMG"
 
 log "== cluster"
 ko_create "$CLUSTER" "$KO_MARK" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
