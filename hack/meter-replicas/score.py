@@ -14,7 +14,7 @@ What the platform cannot account for is counted and explained beside each verdic
 no row anywhere, whose client got no answer or only a part of one.
 
 On EKS (--target eks) three more cells close the node of one replica, so its Pod has to come back on another one.
-Every cell there also needs each replica's node and volume and a bound on how far the runner's clock and the cluster's are
+Every cell there also needs the same two nodes at both of its ends, each replica's node and volume, and a bound on how far the runner's clock and the cluster's are
 apart, and four registered predictions are judged beside the cells.
 docs/superpowers/specs/2026-12-28-kind-studies-eks-registration.md says what would refute each of them.
 
@@ -178,6 +178,18 @@ def check_clock(cell_dir):
         need(-MAX_OFFSET_S <= bounds[0] and bounds[1] <= MAX_OFFSET_S, f"the runner's clock may be {bounds} s from the cluster's")
 
 
+def check_nodes(cell_dir):
+    """NO RESULT unless the same two nodes were there, Ready and open without a break from before the cell until after it.
+
+    A Spot node can be taken away at any time, and a cell that lost one was disturbed by that and not by its own fault.
+    """
+    looks = [load(os.path.join(cell_dir, f"nodes-{end}.json")) for end in ("open", "close")]
+    for nodes in looks:
+        need(isinstance(nodes, list) and len(nodes) == 2 and all(isinstance(n, dict) and n.get("uid") and n.get("ready_since") and n.get("open") is True for n in nodes),
+             f"there were not two nodes Ready and open at both ends of the cell: {nodes}")
+    need(looks[0] == looks[1], "a node was replaced or was not Ready while the cell ran")
+
+
 def move_times(cell_dir, before, after):
     """How long a moved replica took, from the API server's and the kubelet's own times, which are in whole seconds.
 
@@ -308,6 +320,7 @@ def score_cell(cell_dir, name, where="kind", moved=None, seen=((), (), ())):
     if where == "eks":
         check_seal(cell_dir)
         check_clock(cell_dir)
+        check_nodes(cell_dir)
     if moves(name) and fault.get("returned") is False:
         # A volume that never follows its replica is what the cell asks about, so it is an answer and not missing evidence.
         # It counts only when the other node was open and Ready and nothing but the volume kept the Pod from it.

@@ -390,14 +390,23 @@ cell_kill() {
 # The session deletes a volume that was left only when it is on such a record.
 note_volumes() {
   local pvs
-  if ! pvs=$(k get pv -o json 2>>"$LOG") ||
+  if ! pvs=$(k get pv -o json --request-timeout=15s 2>>"$LOG") ||
     ! jq -r '.items[] | select(.spec.csi.driver == "ebs.csi.aws.com") | [.spec.csi.volumeHandle, .metadata.name] | @tsv' <<<"$pvs" >>"$OUT/volumes.tsv" 2>>"$LOG"; then
     log "could not read the volumes"
   fi
 }
+# note_nodes FILE: every node, whether it takes Pods, and since when it is Ready.
+# A Spot node can be taken away, and one that came or went while a cell ran is not what the cell asks about.
+note_nodes() {
+  k get nodes -o json --request-timeout=15s 2>>"$LOG" | jq '[.items[] | {name: .metadata.name, uid: .metadata.uid, open: (.spec.unschedulable != true),
+    ready_since: ([.status.conditions[] | select(.type == "Ready" and .status == "True") | .lastTransitionTime][0])}] | sort_by(.name)' >"$1" 2>>"$LOG" ||
+    log "could not record the nodes in $1"
+}
 # bounded_cell NAME: the cell in a process group of its own, ended at its registered limit, and its files kept either way.
 bounded_cell() {
   local name=$1 rc=limit began sums
+  # Before the clock starts, so a slow answer takes nothing from the cell and the deadline is asked after it.
+  [ "$TARGET" = kind ] || note_nodes "$OUT/nodes-open.json"
   began=$(date +%s)
   CELL_LIMIT=$(awk -v c="$name" '$1 == c { print $2 }' <<<"$METER_LIMITS")
   [ -n "$CELL_LIMIT" ] || { log "$name has no registered limit"; return 1; }
@@ -426,7 +435,12 @@ bounded_cell() {
       >"$OUT/cells/$name/client-partial.jsonl" 2>>"$LOG" || log "could not keep the client's partial record of $name"
   fi
   reopen_node || log "could not open $(cat "$OUT/closed-node") again"
-  [ "$TARGET" = kind ] || note_volumes
+  if [ "$TARGET" != kind ]; then
+    note_volumes
+    # After the node of a move is open again, so both looks see the same nodes unless one was taken away.
+    mv "$OUT/nodes-open.json" "$OUT/cells/$name/" 2>>"$LOG"
+    note_nodes "$OUT/cells/$name/nodes-close.json"
+  fi
   # Sealed at once, so a later cell or a stop cannot change what this one left without it showing.
   # A cell without its whole seal has not ended well, or what it left could change unseen.
   if ! sums=$(set -o pipefail; cd "$OUT/cells/$name" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum) ||

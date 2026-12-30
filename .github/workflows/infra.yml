@@ -60,7 +60,8 @@ jobs:
     timeout-minutes: 45
     concurrency:
       group: infra-plan-${{ github.ref }}
-      cancel-in-progress: true
+      # The job runs for pull requests only, and the condition says so where hack/check-workflow-limits.py reads it.
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
       id-token: write

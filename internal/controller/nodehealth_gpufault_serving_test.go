@@ -524,3 +524,116 @@ func TestGPUFaultRollsAnEngineItFindsAfterTheFirstGrace(t *testing.T) {
 		t.Fatalf("an engine nothing had rolled yet was evicted on another engine's grace")
 	}
 }
+
+// The pass goes on after a Pod that cannot be moved, whichever call fails for it, and the error names every such Pod.
+// The Pod that failed is moved by a later pass once its call answers.
+//
+// Mutation that turns it red: leave the loop at the first error.
+func TestGPUFaultMovesTheOtherPodsWhenOneFails(t *testing.T) {
+	broken := func(name string) bool { return strings.HasPrefix(name, "a-") || strings.HasPrefix(name, "b-") }
+	failing := true
+	down := func(name string) error {
+		if failing && broken(name) {
+			return apierrors.NewInternalError(errors.New(name + " cannot be changed"))
+		}
+		return nil
+	}
+	cases := map[string]struct {
+		surge bool
+		funcs interceptor.Funcs
+	}{
+		"eviction": {false, interceptor.Funcs{SubResourceCreate: func(ctx context.Context, c client.Client, sub string, obj client.Object,
+			subObj client.Object, opts ...client.SubResourceCreateOption) error {
+			if err := down(obj.GetName()); err != nil {
+				return err
+			}
+			return c.SubResource(sub).Create(ctx, obj, subObj, opts...)
+		}}},
+		"owner read": {false, interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object,
+			opts ...client.GetOption) error {
+			if _, ok := obj.(*appsv1.ReplicaSet); ok {
+				if err := down(key.Name); err != nil {
+					return err
+				}
+			}
+			return c.Get(ctx, key, obj, opts...)
+		}}},
+		"deployment patch": {true, interceptor.Funcs{Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch,
+			opts ...client.PatchOption) error {
+			if _, ok := obj.(*appsv1.Deployment); ok {
+				if err := down(obj.GetName() + "-"); err != nil {
+					return err
+				}
+			}
+			return c.Patch(ctx, obj, patch, opts...)
+		}}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			failing = true
+			g := servingRig(t, &tc.funcs, objs(engine("a", "gpu-1", tc.surge, "1"), engine("b", "gpu-1", tc.surge, "1"), engine("z", "gpu-1", tc.surge, "1"))...)
+			moved := func(eng string) bool {
+				if tc.surge {
+					return g.deployment(eng).Spec.Template.Annotations[annServingFailover] != ""
+				}
+				_, there := g.pod(eng + "-pod")
+				return !there
+			}
+			g.scrape(faultAssessment(79, 0))
+			_, err := g.r.Reconcile(context.Background(), ctrl.Request{Name: "nh-1"})
+			if err == nil || !strings.Contains(err.Error(), "a-") || !strings.Contains(err.Error(), "b-") {
+				t.Errorf("the error does not name both Pods that failed: %v", err)
+			}
+			if moved("a") || moved("b") || !moved("z") {
+				t.Fatalf("moved a=%v b=%v z=%v, want only z", moved("a"), moved("b"), moved("z"))
+			}
+			failing = false
+			g.reconcileResult()
+			if !moved("a") || !moved("b") {
+				t.Errorf("moved a=%v b=%v once the calls answer, want both", moved("a"), moved("b"))
+			}
+		})
+	}
+}
+
+// A Workload that cannot be stopped keeps neither the next training job nor an engine on the faulted card.
+//
+// Mutations that turn it red: return from displaceGPUWork at the first error; return its error before displaceServing.
+func TestGPUFaultMovesTheRestWhenOneWorkloadFails(t *testing.T) {
+	failing := true
+	funcs := &interceptor.Funcs{Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch,
+		opts ...client.PatchOption) error {
+		if _, ok := obj.(*kueuev1beta1.Workload); ok && failing && obj.GetName() == "wl-a" {
+			return apierrors.NewInternalError(errors.New("the workload cannot be changed"))
+		}
+		return c.Patch(ctx, obj, patch, opts...)
+	}}
+	g := servingRig(t, funcs, append(engine("eng", "gpu-1", false, "1"),
+		gpuPod("a", "gpu-1", "uid-a", "1"), gpuPod("b", "gpu-1", "uid-b", "1"),
+		workload("wl-a", "uid-a"), workload("wl-b", "uid-b"))...)
+	g.r.GPUFault.EvictWorkloads = true
+	stopped := func(name string) bool {
+		var wl kueuev1beta1.Workload
+		if err := g.c.Get(context.Background(), types.NamespacedName{Namespace: "t", Name: name}, &wl); err != nil {
+			t.Fatal(err)
+		}
+		return wl.Spec.Active != nil && !*wl.Spec.Active
+	}
+	g.scrape(faultAssessment(79, 0))
+	if _, err := g.r.Reconcile(context.Background(), ctrl.Request{Name: "nh-1"}); err == nil || !strings.Contains(err.Error(), "wl-a") {
+		t.Errorf("the Workload that failed is not reported: %v", err)
+	}
+	if stopped("wl-a") || !stopped("wl-b") {
+		t.Errorf("stopped wl-a=%v wl-b=%v, want only wl-b", stopped("wl-a"), stopped("wl-b"))
+	}
+	if _, there := g.pod("eng-pod"); there {
+		t.Errorf("the engine stayed on the faulted card because a training job could not be stopped")
+	}
+	failing = false
+	if _, err := g.r.Reconcile(context.Background(), ctrl.Request{Name: "nh-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if !stopped("wl-a") {
+		t.Errorf("wl-a was not stopped once it could be changed")
+	}
+}

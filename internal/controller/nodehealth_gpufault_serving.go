@@ -163,8 +163,9 @@ func (r *NodeHealthReconciler) displaceServing(ctx context.Context, nh *platform
 	}
 	value := servingFailoverValue(nh)
 	waiting, acted := false, false
-	// An error ends the pass, but only after the start of whatever this pass did is recorded below.
-	// A roll whose start is lost has a grace that never ends, and the Pod that failed may fail on every pass.
+	// An error on one Pod is kept and the others are still moved, because the Pod that failed may fail on every pass.
+	// The errors are returned only after the start of whatever this pass did is recorded below.
+	// A roll whose start is lost has a grace that never ends.
 	var failed error
 	for i := range pods.Items {
 		p := &pods.Items[i]
@@ -181,8 +182,8 @@ func (r *NodeHealthReconciler) displaceServing(ctx context.Context, nh *platform
 		}
 		dep, err := r.deploymentOf(ctx, p)
 		if err != nil {
-			failed = err
-			break
+			failed = errors.Join(failed, fmt.Errorf("find the deployment of pod %s/%s: %w", p.Namespace, p.Name, err))
+			continue
 		}
 		if dep == nil {
 			cfg.event(nh, corev1.EventTypeWarning, "GPUFaultPodNotDisplaced", "Displace",
@@ -213,8 +214,8 @@ func (r *NodeHealthReconciler) displaceServing(ctx context.Context, nh *platform
 			dep.Spec.Template.Annotations[annServingRolledAt] = now.UTC().Format(time.RFC3339Nano)
 			// Optimistic, so a Deployment another controller changed since the read is read again rather than overwritten.
 			if err := r.Patch(ctx, dep, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
-				failed = fmt.Errorf("roll deployment %s/%s off faulted node: %w", dep.Namespace, dep.Name, err)
-				break
+				failed = errors.Join(failed, fmt.Errorf("roll deployment %s/%s off faulted node: %w", dep.Namespace, dep.Name, err))
+				continue
 			}
 			acted = true
 			gpuFaultWorkloadActionsTotal.WithLabelValues("serving-surged").Inc()
@@ -241,10 +242,8 @@ func (r *NodeHealthReconciler) displaceServing(ctx context.Context, nh *platform
 			waiting = true
 			continue
 		case err != nil:
-			failed = fmt.Errorf("evict pod %s/%s from faulted node: %w", p.Namespace, p.Name, err)
-		}
-		if failed != nil {
-			break
+			failed = errors.Join(failed, fmt.Errorf("evict pod %s/%s from faulted node: %w", p.Namespace, p.Name, err))
+			continue
 		}
 		acted = true
 		gpuFaultWorkloadActionsTotal.WithLabelValues("serving-evicted").Inc()
