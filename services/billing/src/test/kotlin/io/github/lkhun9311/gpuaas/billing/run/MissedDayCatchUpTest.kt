@@ -35,6 +35,7 @@ import org.springframework.boot.DefaultApplicationArguments
  * Mutation that turns the eighth red: let `refuse_later_billing_start` accept any update.
  * Mutation that turns the ninth red: drop the `invoices_key_is_fixed` trigger from V6.
  * Mutation that turns the tenth red: insert the configured day without `LEAST` in `InvoiceStore.ensureBillingStart`.
+ * Mutation that turns the eleventh red: drop the configured start day from the filter of `planned` in `RateCommand.run`.
  */
 class MissedDayCatchUpTest : PostgresTest() {
 
@@ -262,5 +263,39 @@ class MissedDayCatchUpTest : PostgresTest() {
         store.open(InvoiceKey(t, oct(28).first.plusSeconds(12 * 3600), oct(28).first.plusSeconds(18 * 3600)), 1)
 
         assertThat(store.ensureBillingStart(t, date(30))).isEqualTo(date(28))
+    }
+
+    @Test
+    fun `a start day that could not be stored keeps a day before it from being rated`() {
+        val early = "unstored-early"
+        val due = "unstored-due"
+        fake.set(early, rows(oct(29).first, 2))
+        fake.set(due, rows(oct(29).first, 2))
+        seedRates(1111, 29)
+        // The command's own reads and writes fail, while the jobs it launches use the real database.
+        val broken = org.springframework.jdbc.core.JdbcTemplate(
+            org.springframework.jdbc.datasource.SingleConnectionDataSource("jdbc:postgresql://localhost:1/none", true),
+        )
+        fun night(tenant: String, start: LocalDate) = RateCommand(
+            rateLauncher,
+            BillingProperties(
+                controlApi = BillingProperties.ControlApi("dns:///x:1", "u", "p"),
+                run = BillingProperties.Run(enabled = true, tenants = listOf(tenant), priceVersion = 1, startDay = start),
+            ),
+            Clock.fixed(oct(29).second.plus(Duration.ofMinutes(150)), ZoneOffset.UTC),
+            InvoiceStore(org.springframework.jdbc.core.simple.JdbcClient.create(broken), broken),
+        )
+
+        // The tenant starts on the 30th, and the night rates the 29th.
+        val tooEarly = night(early, date(30))
+        tooEarly.run(DefaultApplicationArguments())
+        val onTime = night(due, date(29))
+        onTime.run(DefaultApplicationArguments())
+
+        assertThat(tooEarly.exitCode).isEqualTo(1)
+        assertThat(invoicedWindows(early)).isEmpty()
+        // A day on or after the configured start is still rated when the start could not be stored.
+        assertThat(onTime.exitCode).isEqualTo(1)
+        assertThat(invoicedWindows(due)).containsExactly(oct(29).first)
     }
 }

@@ -107,8 +107,8 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
     }
 
     /**
-     * Moves an invoice that holds no line, of tokens or of GPU time, and is not final to another price version.
-     * Nothing was rated at the old version then, so no figure changes its price.
+     * Moves an invoice that holds no token line and is not final to another price version, without its GPU lines.
+     * Nothing rated at the old version is left then, so no figure changes its price.
      *
      * The invoice row is locked first, in a statement of its own, and the caller's transaction holds that lock.
      * A run that is writing lines at the old version holds the row too ([upsertLinesAt]), so this waits for its chunk
@@ -119,15 +119,23 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
     fun repin(key: InvoiceKey, from: Long, to: Long): Boolean {
         jdbc.sql("SELECT 1 FROM invoices WHERE tenant_id = ? AND window_from = ? AND window_to = ? FOR UPDATE")
             .params(key.tenant, utc(key.from), utc(key.to)).query(Int::class.java).optional()
-        return jdbc.sql(
+        val moved = jdbc.sql(
             """
             UPDATE invoices i SET price_version = ?
             WHERE i.tenant_id = ? AND i.window_from = ? AND i.window_to = ? AND i.price_version = ? AND NOT i.final
               AND NOT EXISTS (SELECT 1 FROM invoice_lines l WHERE l.tenant_id = i.tenant_id
-                  AND l.window_from = i.window_from AND l.window_to = i.window_to)
-              AND NOT EXISTS (SELECT 1 FROM invoice_gpu_lines g WHERE g.tenant_id = i.tenant_id
-                  AND g.window_from = i.window_from AND g.window_to = i.window_to)""",
+                  AND l.window_from = i.window_from AND l.window_to = i.window_to)""",
         ).params(to, key.tenant, utc(key.from), utc(key.to), from).update() == 1
+        if (moved) {
+            // GPU lines do not hold the invoice at its version, because unlike token lines they are rated whole on every
+            // attempt; holding it would strand an invoice whose version prices its GPUs and not its first model.
+            // They are removed with the move, so the invoice never carries a line priced at a version it left.
+            for (table in listOf("invoice_gpu_lines", "invoice_gpu_ratings")) {
+                jdbc.sql("DELETE FROM $table WHERE tenant_id = ? AND window_from = ? AND window_to = ?")
+                    .params(key.tenant, utc(key.from), utc(key.to)).update()
+            }
+        }
+        return moved
     }
 
     /** The first UTC day [tenant] is billed for, or null when none is stored. */

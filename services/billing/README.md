@@ -138,6 +138,8 @@ window, as there is for token rows that were lost.
 The GPU class is the resource name the meter counts (`nvidia.com/gpu`), which is all the ledger supplies today.
 Without the URL no GPU time is rated: the invoice's GPU figures are NULL and `gpu` is null, which is not zero.
 An invoice that was final before the URL was set stays as it is.
+An open invoice that holds GPU lines of an earlier attempt is not made final by a run without the URL.
+GPU lines do not hold an invoice at its price version: a run at another version removes them and rates them again.
 
 | Rule | Where it is enforced |
 |---|---|
@@ -151,7 +153,7 @@ An invoice that was final before the URL was set stays as it is.
 
 ## Tests
 
-113 tests: `GpuInvoiceTest` (10, GPU lines, refusals and frozen rows against Postgres), `GpuRatingTest` (8, the rating rules), `GpuMeterContractTest` (4, the operator's golden page and the HTTP source), `MissedDayCatchUpTest` (10, a night that never ran and the billing start day), `SettledWindowTest` (7, a window closed by an administrator's decision), `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (17), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
+115 tests: `GpuInvoiceTest` (11, GPU lines, refusals and frozen rows against Postgres), `GpuRatingTest` (8, the rating rules), `GpuMeterContractTest` (4, the operator's golden page and the HTTP source), `MissedDayCatchUpTest` (11, a night that never ran and the billing start day), `SettledWindowTest` (7, a window closed by an administrator's decision), `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (17), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
 `InvoiceApiTest` (9), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
 `StaleAfterDeadlineTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.

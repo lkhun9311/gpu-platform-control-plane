@@ -36,7 +36,8 @@ import org.springframework.test.web.servlet.get
  * Mutation that turns the second red: do not fail the step on a refusal in `rateGpuTime`.
  * Mutation that turns the fourth red: run `rateUsage` before `rateGpuTime` in `rateUsageJob`.
  * Mutation that turns the fifth red: drop the `invoice_gpu_lines_frozen_when_final` trigger from V7.
- * Mutation that turns the seventh red: drop the GPU `NOT EXISTS` from `InvoiceStore.repin`.
+ * Mutation that turns the seventh red: leave the GPU rows in place in `InvoiceStore.repin`.
+ * Mutation that turns the last red: drop the check for GPU lines of an earlier attempt from `rateGpuTime`.
  * Mutation that turns the eighth red: drop the `invoices_gpu_figures_match_lines` trigger from V7.
  * Mutation that turns the ninth red: drop the coverage CHECK from `invoice_gpu_ratings` in V7.
  * Mutation that turns the tenth red: finalize without asking whether a meter is configured in `reconcileInvoice`.
@@ -92,14 +93,14 @@ class GpuInvoiceTest : PostgresTest() {
     }
 
     /** A price version with version 1's token prices and, unless [gpu] is false, a price for the GPU class. */
-    private fun version(v: Long, gpu: Boolean = true) {
+    private fun version(v: Long, gpu: Boolean = true, gpuPriceNanoUsd: Long = priceNanoUsd) {
         jdbc.sql("INSERT INTO token_price_versions (version, description) VALUES (?, 'with a gpu price')").param(v).update()
         for ((model, p) in PRICE_MICROS) {
             jdbc.sql("INSERT INTO token_prices VALUES (?, ?, ?, ?)")
                 .params(v, model, BigDecimal.valueOf(p.first, 6), BigDecimal.valueOf(p.second, 6)).update()
         }
         if (gpu) {
-            jdbc.sql("INSERT INTO gpu_prices VALUES (?, ?, ?)").params(v, gpuClass, BigDecimal.valueOf(priceNanoUsd, 9)).update()
+            jdbc.sql("INSERT INTO gpu_prices VALUES (?, ?, ?)").params(v, gpuClass, BigDecimal.valueOf(gpuPriceNanoUsd, 9)).update()
         }
     }
 
@@ -296,22 +297,52 @@ class GpuInvoiceTest : PostgresTest() {
     }
 
     @Test
-    fun `an invoice that holds only GPU lines keeps its price version`() {
+    fun `an invoice that holds only GPU lines moves to another price version without them and is rated again there`() {
         val (from, to) = noRateDay(3)
-        val key = InvoiceKey("gpu-pinned", from, to)
+        val key = InvoiceKey("gpu-moved", from, to)
         version(2007)
-        version(2008)
-        // No token row at all, and no exchange rate, so the first attempt fails after the GPU lines are written.
+        version(2008, gpuPriceNanoUsd = 500_000L)
+        // No token row at all, and no exchange rate, so every attempt fails after the GPU lines are written.
         fake.set(key.tenant, emptyList())
         meter.set(key.tenant) { page(it, listOf(held("pod-uid-7", 1, from.plusSeconds(100), 50))) }
         assertThat(run(key, 2007).status).isEqualTo(BatchStatus.FAILED)
         assertThat(gpuLines(key.tenant)).hasSize(1)
 
-        val e = run(key, 2008)
+        // The move itself leaves no line priced at the version the invoice left.
+        assertThat(store.repin(key, 2007, 2008)).isTrue()
+        assertThat(gpuLines(key.tenant)).isEmpty()
+        assertThat(store.gpuRating(key)).isNull()
+        assertThat(store.repin(key, 2008, 2007)).isTrue()
+        assertThat(run(key, 2007).status).isEqualTo(BatchStatus.FAILED)
+        assertThat(gpuLines(key.tenant)).hasSize(1)
+
+        // A run at the other version moves the invoice and rates its GPU time at that version's price.
+        run(key, 2008)
+
+        assertThat(store.find(key)!!.priceVersion).isEqualTo(2008)
+        // 50 s of one GPU at 0.0005 USD per GPU-second.
+        assertThat(store.gpuRating(key)!!.usdExact).isEqualByComparingTo(BigDecimal("0.025"))
+    }
+
+    @Test
+    fun `GPU lines of an earlier attempt are not made final once no meter is configured`() {
+        val (from, to) = noRateDay(9)
+        val key = InvoiceKey("gpu-stale", from, to)
+        version(2011)
+        fake.set(key.tenant, rows(from, 2))
+        meter.set(key.tenant) { page(it, listOf(held("pod-uid-11", 1, from.plusSeconds(100), 50))) }
+        // No exchange rate, so the first attempt fails with its GPU lines written.
+        assertThat(run(key, 2011).status).isEqualTo(BatchStatus.FAILED)
+        assertThat(gpuLines(key.tenant)).hasSize(1)
+        seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 2011, "1400")
+        // The meter is no longer configured, and the ledger may have learned more since the lines were written.
+        meter.reset()
+
+        val e = run(key, 2011)
 
         assertThat(e.status).isEqualTo(BatchStatus.FAILED)
-        assertThat(e.allFailureExceptions.joinToString { it.toString() }).contains("is rated with price version 2007, not 2008")
-        assertThat(store.find(key)!!.priceVersion).isEqualTo(2007)
+        assertThat(e.allFailureExceptions.joinToString { it.toString() }).contains("no GPU meter is configured to rate them again")
+        assertThat(store.find(key)!!.final).isFalse()
     }
 
     @Test

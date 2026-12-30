@@ -177,6 +177,12 @@ class RateUsageJobConfig(
                         throw GpuLedgerIncompleteException("invoice ${p.key} left open: $reason")
                     }
                 }
+            } else {
+                // GPU lines of an earlier attempt were rated from a ledger that may have learned more since.
+                // Without a meter they cannot be rated again, and the invoice is not made final on them.
+                check(store.gpuRating(p.key) == null) {
+                    "invoice ${p.key} holds GPU lines of an earlier attempt and no GPU meter is configured to rate them again"
+                }
             }
             RepeatStatus.FINISHED
         }, tx)

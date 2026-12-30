@@ -41,7 +41,7 @@ The work is two parts, and the first is finished before the second starts.
 - **Rating.** A new step `rateGpuTime` runs before the token rows are rated. It refuses, and leaves the invoice OPEN with an INCOMPLETE record committed on its own that names every reason, unless one coverage span holds the whole window and no row is refused. Otherwise it replaces the invoice's GPU lines with one line per pod: `gpus × nanoseconds held inside the window × price`.
 - **Evidence per line.** `observed` (kubelet start and finish), `running_at_window_end` (listed not terminal at or after the window's end), `list_time` (ended at an unknown moment, billed to the last list that saw it running). An open row last seen before the window's end, and a row with no end and no sighting, are refused by name. Each line keeps the ledger state it was billed on, and two flags of its own: `start_incomplete` (the time is a lower bound) and `policy_changed`.
 - **Money.** The price is USD per GPU-second with at most nine decimal places. A line is `gpu_nanos × price / 10^9`, a shift of the decimal point, so it is exact at scale 18. The invoice total is the exact sum of token lines, GPU lines and adjustments, rounded once, half-even, to the cent. The invoice response gains a `gpu` part, null when GPU time was not rated.
-- **Pinning.** GPU lines count as lines wherever the price version is pinned: an invoice that holds any is not moved to another version. A trigger lets an invoice become final only when its GPU figures equal the sum of its GPU lines.
+- **Pinning.** GPU lines are rated whole on every attempt, so they do not hold an invoice at its price version: a move to another version removes them in the same transaction and the next step rates them at the new price. GPU lines of an earlier attempt are not made final when no meter is configured to rate them again. A trigger lets an invoice become final only when its GPU figures equal the sum of its GPU lines.
 - **Not configured.** With no meter URL the step does nothing and the invoice's GPU figures stay NULL, which reads "not rated", not zero. With a URL, an invoice becomes final only with a GPU rating record. An invoice that was final before the URL was set stays as it is.
 - **Manifests.** `config/gpu-meter` turns the meter and its export on; `billing-kind.yaml` gives the rating Job the URL and token.
 
@@ -101,6 +101,20 @@ An independent read-only review (codex, sol grade, medium) gave twelve findings;
 | A gap record written in the step's transaction rolls back; token lines exist before an unpriced class is found | True. Own transaction, and the GPU step runs first. |
 | The page does not echo its tenant and bounds; an empty tenant returns everyone | True. Echoed and refused. |
 | A version 2 ledger cannot be opened | True. Migrated in place. |
+
+## Review of the code, 2026-12-30
+
+The same reviewer read the branch's diff, without running tests, and gave seven findings; each was checked against the code.
+
+| Finding | Verdict |
+|---|---|
+| A terminal row with no finish and no sighting that started before the window is left out of the export | True. The export adds such a row when it started within the largest list gap before the window. |
+| A retry without a meter makes GPU lines of an earlier attempt final | True. The GPU step refuses it. |
+| An unplaced record outlives a later interval for the same pod | True. Writing the interval removes the record. |
+| GPU lines hold an invoice at a version that lacks a token price | True. A move removes them, see Pinning. |
+| A start day that could not be stored lets a day before the configured start be rated | True. The run leaves such a day out. |
+| A list with a refused row is bridged by the next list | Intended. The span says how far apart lists were; the refused pod's row keeps its last sighting and is billed to it as `list_time`. |
+| A day's GPU-nanoseconds can exceed 64 bits | True above about 106,700 GPUs held all day by one tenant (2^63 GPU-nanoseconds over 86,400 s). It is refused by an overflow error, not billed wrong. |
 
 ## Limits
 
