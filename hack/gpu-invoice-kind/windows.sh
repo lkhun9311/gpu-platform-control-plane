@@ -173,6 +173,9 @@ before=$(invoice_rows) && [ -n "$before" ] || die "read the invoice rows"
 st=$(rate_window "gpu-held-again-$RUN_ID" "$H_FROM" "$H_TO")
 after=$(invoice_rows) && [ -n "$after" ] || die "read the invoice rows again"
 log "held again: rating Job: $st, rows $before before and $after after"
+# Unchanged rows alone would also be what a Job that never reached billing leaves, so the Job must have ended.
+# Whether it ends succeeded or failed is not asserted: the repository's tests hold what a second run of a final window does.
+case $st in 1/* | */[1-9]*) check ok "the second run's Job ended ($st)" ;; *) check no "the second run's Job did not end: '$st'" ;; esac
 if [ "$before" = "$after" ]; then check ok "a second run left every invoice and GPU row as it was"
 else check no "a second run changed the invoice or GPU rows"; fi
 
@@ -206,4 +209,5 @@ jq -n --argjson checks "$CHECKS" --argjson fails "$FAILS" --arg held "$H_FROM/$H
   '{checks: $checks, fails: $fails, held: $held, dropped: $dropped}' >"$OUT/gpu-invoice-verdict.json"
 log "GPU invoice rehearsal: $CHECKS checks, $FAILS failed; output in $OUT"
 # The caller exits with this file's last status, and its own trap deletes the cluster.
-[ "$FAILS" = 0 ] && [ "$CHECKS" = 10 ]
+# Nine checks are written above; any other count means one of them was not reached.
+[ "$FAILS" = 0 ] && [ "$CHECKS" = 9 ]
