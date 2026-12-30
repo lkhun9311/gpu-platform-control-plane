@@ -398,7 +398,14 @@ func (s *Store) migrateV2(ctx context.Context, tx *sql.Tx) (bool, error) {
 			return false, fmt.Errorf("migrate gpu meter ledger %s to version 3: %w", s.path, err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations VALUES (3, ?)`, time.Now().UnixNano()); err != nil {
+	now := time.Now().UnixNano()
+	// Version 2 kept no list for an end that nothing bounds, and that end came before this file was opened.
+	// A guess from the start of the pod would leave a pod that ran past midnight out of the new day.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ended_by SELECT uid, ? FROM gpu_intervals
+		WHERE state IN ('unobserved_end', 'end_unknown') AND last_seen_running_unix_nanos IS NULL`, now); err != nil {
+		return false, fmt.Errorf("bound the unknown ends of gpu meter ledger %s: %w", s.path, err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations VALUES (3, ?)`, now); err != nil {
 		return false, fmt.Errorf("record gpu meter ledger %s migration: %w", s.path, err)
 	}
 	return true, nil
@@ -762,10 +769,9 @@ func (s *Store) intervals(ctx context.Context, q rowQueryer, from, to time.Time,
 			OR (state = 'observed' AND ended_at_unix_nanos > ?)
 			OR (state IN ('unobserved_end', 'end_unknown') AND last_seen_running_unix_nanos > ?)
 			OR (? AND state IN ('unobserved_end', 'end_unknown') AND last_seen_running_unix_nanos IS NULL
-				AND COALESCE((SELECT listed_unix_nanos FROM ended_by WHERE ended_by.uid = gpu_intervals.uid),
-					started_at_unix_nanos + ?) > ?))
+				AND NOT EXISTS (SELECT 1 FROM ended_by WHERE ended_by.uid = gpu_intervals.uid AND listed_unix_nanos <= ?)))
 		AND (? = '' OR tenant = ?)
-		ORDER BY uid LIMIT ?`, t, f, f, f, withUnbounded, int64(s.maxListGap), f, tenant, tenant, limit)
+		ORDER BY uid LIMIT ?`, t, f, f, f, withUnbounded, f, tenant, tenant, limit)
 	if err != nil {
 		return nil, fmt.Errorf("read gpu intervals from %s: %w", s.path, err)
 	}

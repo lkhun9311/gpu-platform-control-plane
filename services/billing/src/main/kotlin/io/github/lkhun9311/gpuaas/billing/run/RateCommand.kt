@@ -47,7 +47,7 @@ class RateCommand(
     private val log = LoggerFactory.getLogger(javaClass)
     private var failed = 0
 
-    /** The tenants a scheduled run did not rate because no start day is stored or configured for them. */
+    /** The tenants a scheduled run did not rate because no start day is known for them. */
     val refused = mutableListOf<String>()
 
     /** The days a scheduled run could not rate whole because an invoice covers a part of them. */
@@ -58,7 +58,7 @@ class RateCommand(
         var planned = plan(args, props, clock)
         val starts = if (scheduled) billingStarts(planned.map { it.key.tenant }) else emptyMap()
         // Only a tenant known to have no start day is left out.
-        // One whose start day could not be read keeps its own day, which the database still refuses if it is too early.
+        // One whose start day could not be read goes by the configured day, and is left out when there is none.
         // A day before the start is not owed, and the database would refuse it and fail every night until the first billed day.
         // The database knows no start day when it was the write of the first one that failed, so the configured start
         // stands in for it here; the next run that stores the day rates what was skipped.
@@ -112,6 +112,10 @@ class RateCommand(
             } catch (e: Exception) {
                 log.error("the billing start day of tenant {} could not be read", tenant, e)
                 failed++
+                // With no configured day either, nothing says that the day is owed, and an invoice for it would become the tenant's first day.
+                if (props.run.startDay == null) {
+                    refused += tenant
+                }
             }
         }
         return starts

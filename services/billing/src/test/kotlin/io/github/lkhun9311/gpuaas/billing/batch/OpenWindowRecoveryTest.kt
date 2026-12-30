@@ -311,7 +311,7 @@ class OpenWindowRecoveryTest : PostgresTest() {
             rateLauncher,
             BillingProperties(
                 controlApi = BillingProperties.ControlApi("dns:///x:1", "u", "p"),
-                run = BillingProperties.Run(enabled = true, tenants = listOf("backlog"), priceVersion = 1),
+                run = BillingProperties.Run(enabled = true, tenants = listOf("backlog"), priceVersion = 1, startDay = LocalDate.ofInstant(from, ZoneOffset.UTC)),
             ),
             Clock.fixed(to.plus(Duration.ofMinutes(150)), ZoneOffset.UTC),
             InvoiceStore(JdbcClient.create(broken), broken),

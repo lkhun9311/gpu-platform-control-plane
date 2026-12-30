@@ -264,11 +264,11 @@ func TestAnUnboundedEndReachesToTheListThatSawIt(t *testing.T) {
 			t.Errorf("a period from %d was sent %d rows, want %d", from, len(page.Intervals), want)
 		}
 	}
-	// A row written before the ledger kept that list falls back to the setting.
+	// Without that list nothing says when the pod had ended, so every later period is told of it.
 	if _, err := s.db.Exec(`DELETE FROM ended_by`); err != nil {
 		t.Fatal(err)
 	}
-	for from, want := range map[int]int{114: 1, 115: 0} {
+	for from, want := range map[int]int{114: 1, 390: 1} {
 		if page, _ := s.Export(context.Background(), "team-a", at(from), at(400)); len(page.Intervals) != want {
 			t.Errorf("without the list a period from %d was sent %d rows, want %d", from, len(page.Intervals), want)
 		}
@@ -481,7 +481,7 @@ func TestExportWireFormatMatchesGolden(t *testing.T) {
 }
 
 // A ledger written by the previous layout keeps its rows and gains no coverage, so its past is not vouched for.
-// Mutation that turns this red: insert a span from the oldest interval to now in Store.migrateV2.
+// Mutations that turn this red: insert a span from the oldest interval to now in Store.migrateV2, or no bound for the unknown ends.
 func TestAVersion2LedgerIsMigratedInPlaceWithNoCoverage(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "v2.db")
 	db, err := sql.Open("sqlite", fileURI(path))
@@ -497,6 +497,7 @@ func TestAVersion2LedgerIsMigratedInPlaceWithNoCoverage(t *testing.T) {
 		`INSERT INTO schema_migrations VALUES (2, 1)`,
 		`INSERT INTO meter_meta VALUES ('kind', 'gpu-second-meter'), ('resource', 'nvidia.com/gpu')`,
 		`INSERT INTO gpu_intervals VALUES ('u-old', 'ns-a', 'old', 'team-a', '', 1, 'observed', 1000, 2000, NULL, 0, 0)`,
+		`INSERT INTO gpu_intervals VALUES ('u-noend', 'ns-a', 'noend', 'team-b', '', 1, 'end_unknown', 1000, NULL, NULL, 0, 0)`,
 	} {
 		if _, err := db.Exec(stmt); err != nil {
 			t.Fatal(err)
@@ -519,6 +520,16 @@ func TestAVersion2LedgerIsMigratedInPlaceWithNoCoverage(t *testing.T) {
 	}
 	if len(page.Intervals) != 1 || len(page.Coverage) != 0 {
 		t.Fatalf("page = %+v, want the old row and no coverage", page)
+	}
+	// An end version 2 did not bound may be as late as the migration and no later.
+	for from, want := range map[time.Time]int{time.Unix(0, 1000).Add(24 * time.Hour): 1, time.Now().Add(-time.Minute): 1, time.Now().Add(time.Second): 0} {
+		page, err := s.Export(context.Background(), "team-b", from, from.Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Intervals) != want {
+			t.Errorf("a period from %s was sent %d rows, want %d", from, len(page.Intervals), want)
+		}
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)

@@ -288,6 +288,8 @@ class MissedDayCatchUpTest : PostgresTest() {
     fun `a start day that could not be stored keeps a day before it from being rated`() {
         val early = "unstored-early"
         val due = "unstored-due"
+        val unknown = "unstored-unknown"
+        fake.set(unknown, rows(oct(29).first, 2))
         fake.set(early, rows(oct(29).first, 2))
         fake.set(due, rows(oct(29).first, 2))
         seedRates(1111, 29)
@@ -295,7 +297,7 @@ class MissedDayCatchUpTest : PostgresTest() {
         val broken = org.springframework.jdbc.core.JdbcTemplate(
             org.springframework.jdbc.datasource.SingleConnectionDataSource("jdbc:postgresql://localhost:1/none", true),
         )
-        fun night(tenant: String, start: LocalDate) = RateCommand(
+        fun night(tenant: String, start: LocalDate?) = RateCommand(
             rateLauncher,
             BillingProperties(
                 controlApi = BillingProperties.ControlApi("dns:///x:1", "u", "p"),
@@ -316,5 +318,12 @@ class MissedDayCatchUpTest : PostgresTest() {
         // A day on or after the configured start is still rated when the start could not be stored.
         assertThat(onTime.exitCode).isEqualTo(1)
         assertThat(invoicedWindows(due)).containsExactly(oct(29).first)
+
+        // With neither a stored nor a configured start the day is left alone.
+        val unknownStart = night(unknown, null)
+        unknownStart.run(DefaultApplicationArguments())
+        assertThat(unknownStart.exitCode).isEqualTo(1)
+        assertThat(unknownStart.refused).containsExactly(unknown)
+        assertThat(invoicedWindows(unknown)).isEmpty()
     }
 }
