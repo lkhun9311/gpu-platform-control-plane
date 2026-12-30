@@ -1,0 +1,6 @@
+commit=1209707f3f48d3f6b0ceb7d905142b6fee2ced2e
+dirty_files=0
+kueue=v0.18.3
+cert_manager=v1.21.1
+hold=60
+a10g_node=gpuclass-worker l40s_node=gpuclass-worker2
