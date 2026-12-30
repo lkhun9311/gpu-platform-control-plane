@@ -201,6 +201,32 @@ class MissedDayCatchUpTest : PostgresTest() {
     }
 
     @Test
+    fun `the run's own day is skipped when other invoices hold all of it and named when they hold a part`() {
+        val whole = "own-day-whole"
+        val part = "own-day-part"
+        seedRates(1112, 16)
+        val (from, to) = oct(16)
+        val noon = from.plusSeconds(12 * 3600)
+        for (t in listOf(whole, part)) {
+            fake.set(t, rows(from, 2))
+            store.ensureBillingStart(t, date(16))
+            store.open(InvoiceKey(t, from, noon), 1)
+        }
+        store.open(InvoiceKey(whole, noon, to), 1)
+
+        val covered = nightAfter(16, whole)
+        covered.run(DefaultApplicationArguments())
+        assertThat(covered.exitCode).isEqualTo(0)
+        assertThat(store.find(InvoiceKey(whole, from, to))).isNull()
+
+        val short = nightAfter(16, part)
+        short.run(DefaultApplicationArguments())
+        assertThat(short.exitCode).isEqualTo(1)
+        assertThat(short.partlyCovered).containsExactly(part to date(16))
+        assertThat(store.find(InvoiceKey(part, from, to))).isNull()
+    }
+
+    @Test
     fun `two runs catching up the same days at once leave one invoice a day`() {
         val t = "twins"
         fake.set(t, (17..20).flatMap { rows(oct(it).first, 3) })

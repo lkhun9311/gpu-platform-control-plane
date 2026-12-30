@@ -68,7 +68,7 @@ class RateCommand(
         }
         // The run's own day goes first, so a backlog of earlier windows cannot use up the Pod's deadline before it, and a
         // failure to read that backlog cannot keep the day from being rated.
-        launch(planned)
+        launch(if (scheduled) planned.filterNot(::heldByOthers) else planned)
         if (planned.isEmpty()) {
             return
         }
@@ -122,6 +122,33 @@ class RateCommand(
     }
 
     /**
+     * Whether invoices of other windows already hold all or a part of the run's own day, which then cannot be rated whole.
+     * A day they hold in full needs nothing, and a day they hold in part is named and fails the run.
+     * When the invoices cannot be read the day is tried, because the database refuses it if it overlaps.
+     */
+    private fun heldByOthers(params: RateParams): Boolean {
+        val key = params.key
+        val windows = try {
+            store.windowsMeeting(key.tenant, key.from, key.to)
+        } catch (e: Exception) {
+            log.error("the invoices that meet the day of {} could not be read", key.tenant, e)
+            return false
+        }
+        // An invoice of the day itself is the one this run opens or finishes.
+        if (windows.isEmpty() || (key.from to key.to) in windows) {
+            return false
+        }
+        owedDays(key.from, key.to, windows).partlyCovered.forEach { namePartlyCovered(key.tenant, it) }
+        return true
+    }
+
+    private fun namePartlyCovered(tenant: String, day: LocalDate) {
+        log.error("day {} of tenant {} is covered by an invoice only in part; rate the rest of it with --from and --to", day, tenant)
+        partlyCovered += tenant to day
+        failed++
+    }
+
+    /**
      * The closed UTC days from each tenant's start day up to the run's own day that no invoice meets, oldest first.
      * A day that invoices cover only in part is named and fails the run, and is not rated.
      */
@@ -135,14 +162,7 @@ class RateCommand(
                 continue
             }
             val owed = owedDays(from, until, store.windowsMeeting(tenant, from, until))
-            for (day in owed.partlyCovered) {
-                log.error(
-                    "day {} of tenant {} is covered by an invoice only in part; rate the rest of it with --from and --to",
-                    day, tenant,
-                )
-                partlyCovered += tenant to day
-                failed++
-            }
+            owed.partlyCovered.forEach { namePartlyCovered(tenant, it) }
             out += owed.missing.map { day ->
                 val start = day.atStartOfDay().toInstant(ZoneOffset.UTC)
                 RateParams(InvoiceKey(tenant, start, start.plus(DAY)), props.run.priceVersion)

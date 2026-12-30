@@ -107,20 +107,25 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
     }
 
     /**
-     * Moves an invoice that holds no token line and is not final to another price version, without its GPU lines.
-     * Nothing rated at the old version is left then, so no figure changes its price.
+     * Moves an invoice that holds no token line and is not final to another price version.
+     * GPU lines stay as they were rated until [replaceGpuRating] puts the ones of the new version in their place.
      *
      * The invoice row is locked first, in a statement of its own, and the caller's transaction holds that lock.
      * A run that is writing lines at the old version holds the row too ([upsertLinesAt]), so this waits for its chunk
      * and then sees the lines; an update alone would wait and then go on with what it saw before the wait.
      *
-     * @return false when the invoice has a token line, has GPU lines that [dropGpuLines] does not let go, is final, or
+     * @return false when the invoice has a token line, has GPU lines that nothing will rate again, is final, or
      *   is not at [from] any more
      */
-    fun repin(key: InvoiceKey, from: Long, to: Long, dropGpuLines: Boolean = false): Boolean {
+    fun repin(key: InvoiceKey, from: Long, to: Long, gpuRatedAgain: Boolean = false): Boolean {
         jdbc.sql("SELECT 1 FROM invoices WHERE tenant_id = ? AND window_from = ? AND window_to = ? FOR UPDATE")
             .params(key.tenant, utc(key.from), utc(key.to)).query(Int::class.java).optional()
-        val moved = jdbc.sql(
+        // GPU lines do not hold the invoice at its version, because unlike token lines they are rated whole on every
+        // attempt; holding it would strand an invoice whose version prices its GPUs and not its first model.
+        // The caller passes [gpuRatedAgain] only when a meter will rate them again in the same run.
+        // They are kept until that rating succeeds: if the meter could not be read, a later run without one would otherwise
+        // find no sign of the GPU time and make the invoice final without it.
+        return jdbc.sql(
             """
             UPDATE invoices i SET price_version = ?
             WHERE i.tenant_id = ? AND i.window_from = ? AND i.window_to = ? AND i.price_version = ? AND NOT i.final
@@ -128,19 +133,7 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
                   AND l.window_from = i.window_from AND l.window_to = i.window_to)
               AND (? OR NOT EXISTS (SELECT 1 FROM invoice_gpu_lines g WHERE g.tenant_id = i.tenant_id
                   AND g.window_from = i.window_from AND g.window_to = i.window_to))""",
-        ).params(to, key.tenant, utc(key.from), utc(key.to), from, dropGpuLines).update() == 1
-        if (moved) {
-            // GPU lines do not hold the invoice at its version, because unlike token lines they are rated whole on every
-            // attempt; holding it would strand an invoice whose version prices its GPUs and not its first model.
-            // They are removed with the move, so the invoice never carries a line priced at a version it left.
-            // The caller passes [dropGpuLines] only when a meter will rate them again in the same run: without one the
-            // move would erase GPU time an earlier attempt found, and the invoice could become final without it.
-            for (table in listOf("invoice_gpu_lines", "invoice_gpu_ratings")) {
-                jdbc.sql("DELETE FROM $table WHERE tenant_id = ? AND window_from = ? AND window_to = ?")
-                    .params(key.tenant, utc(key.from), utc(key.to)).update()
-            }
-        }
-        return moved
+        ).params(to, key.tenant, utc(key.from), utc(key.to), from, gpuRatedAgain).update() == 1
     }
 
     /** The first UTC day [tenant] is billed for, or null when none is stored. */

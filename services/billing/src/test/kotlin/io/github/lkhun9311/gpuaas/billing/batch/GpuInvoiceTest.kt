@@ -299,7 +299,7 @@ class GpuInvoiceTest : PostgresTest() {
     }
 
     @Test
-    fun `an invoice that holds only GPU lines moves to another price version without them and is rated again there`() {
+    fun `an invoice that holds only GPU lines moves to another price version and is rated again there`() {
         val (from, to) = noRateDay(3)
         val key = InvoiceKey("gpu-moved", from, to)
         version(2007)
@@ -321,13 +321,15 @@ class GpuInvoiceTest : PostgresTest() {
         assertThat(gpuLines(key.tenant)).hasSize(1)
         meter.set(key.tenant) { page(it, listOf(held("pod-uid-7", 1, from.plusSeconds(100), 50))) }
 
-        // The move itself leaves no line priced at the version the invoice left.
-        assertThat(store.repin(key, 2007, 2008, dropGpuLines = true)).isTrue()
-        assertThat(gpuLines(key.tenant)).isEmpty()
-        assertThat(store.gpuRating(key)).isNull()
-        assertThat(store.repin(key, 2008, 2007)).isTrue()
-        assertThat(run(key, 2007).status).isEqualTo(BatchStatus.FAILED)
+        // A move whose meter then cannot be read keeps the old lines, so a run without a meter still sees that GPU time is owed.
+        meter.set(key.tenant) { error("the meter is down") }
+        assertThat(run(key, 2008).status).isEqualTo(BatchStatus.FAILED)
+        assertThat(store.find(key)!!.priceVersion).isEqualTo(2008)
         assertThat(gpuLines(key.tenant)).hasSize(1)
+        meter.reset()
+        val afterMove = run(key, 2008)
+        assertThat(afterMove.allFailureExceptions.joinToString { it.toString() }).contains("no GPU meter is configured to rate them again")
+        meter.set(key.tenant) { page(it, listOf(held("pod-uid-7", 1, from.plusSeconds(100), 50))) }
 
         // A run at the other version moves the invoice and rates its GPU time at that version's price.
         run(key, 2008)

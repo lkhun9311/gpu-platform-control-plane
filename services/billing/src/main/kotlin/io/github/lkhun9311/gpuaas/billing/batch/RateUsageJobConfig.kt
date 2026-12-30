@@ -201,9 +201,9 @@ class RateUsageJobConfig(
             // that met a model the version does not list, leaves the window bound to a version nothing was rated at.
             // That version can no longer gain the price and no other version would be accepted, so an invoice with no
             // line follows the version asked for; one with a line keeps its version, because its lines are priced by it.
-            // GPU lines go with the move only when the meter is there to rate them again in the next step.
+            // An invoice with GPU lines moves only when the meter is there to rate them again in the next step.
             if (inv.priceVersion != p.priceVersion &&
-                store.repin(p.key, inv.priceVersion, p.priceVersion, dropGpuLines = meter.configured)
+                store.repin(p.key, inv.priceVersion, p.priceVersion, gpuRatedAgain = meter.configured)
             ) {
                 inv = store.find(p.key) ?: error("invoice ${p.key} vanished after it was moved to version ${p.priceVersion}")
             }
