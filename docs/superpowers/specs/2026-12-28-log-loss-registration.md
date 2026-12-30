@@ -234,7 +234,7 @@ The shipped store and collector were run alone on full log files, three times ea
 | 320,000 | none | 500 to 509 MiB | 3 of 3 |
 | 320,000 | 1 | 119 to 152 MiB | 0 of 3 |
 
-Smaller batches from the collector and an earlier garbage collection in the store were tried first and changed nothing.
+Smaller batches from the collector and an earlier garbage collection in the store were tried first, and neither brought it below 380 MiB.
 
 | Changed | From | To |
 |---|---|---|
