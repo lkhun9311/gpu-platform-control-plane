@@ -249,7 +249,7 @@ The demo and session namespaces this page's runs used are not enrolled, so for t
 
 ```
 gpuaas_gateway_requests_total{tenant,model,code}
-gpuaas_gateway_request_duration_seconds_bucket{tenant,model}
+gpuaas_gateway_request_duration_seconds_bucket{model}
 gpuaas_gateway_rate_limited_total{tenant}
 gpuaas_gateway_upstream_errors_total{tenant,model}
 ```
@@ -258,11 +258,17 @@ M5 adds the guard series (`gpuaas_gateway_admission_decisions_total`, backend pr
 Every series this component exposes carries the `gpuaas_gateway_` prefix (`internal/gateway/metrics.go`); this
 line named it `admission_guard_decisions_total`, which matches nothing a scrape would return.
 
+The four latency histograms (`request_duration_seconds`, `time_to_first_byte_seconds`, `time_to_first_content_seconds`, `inter_chunk_gap_seconds`) are labelled by model only.
+They carried a `tenant` label before, which made 61 series for every tenant and model on every replica, and no rule, panel or console query in this repository read it.
+A query that selects one `tenant` in these four finds nothing from a gateway with this change, and one that groups by `tenant` returns a single total, so a private dashboard that does either must change before the upgrade.
+A tenant's total latency is still in the request lines, as `duration_ms` on the finished line with its `tenant`; per-tenant first-content time and chunk gap are no longer exposed as series.
+The counters (`requests_total`, `rate_limited_total`, `upstream_errors_total`, `stream_outcomes_total`) and `admission_wait_seconds` keep their `tenant` label.
+
 `request_duration_seconds` and `time_to_first_byte_seconds` start at the handler's entry, before authentication, the policy lookup, the rate-limit decision, the body read and routing, and the first byte is stamped after the first flush to the client returned without error, or just before the handler returns for a response never flushed (issue #709); before that both started at admission.
 The first byte is gateway-side: a flush that returned means the bytes left for the client's socket, not that the client read them, and for a response never flushed it is an estimate taken at the handler's return.
 Both metric names were kept across this change rather than versioned, so a panel or alert spanning it sees a step up by the pre-proxy time; compare only windows on one side of the deploy.
-`gpuaas_gateway_time_to_first_content_seconds{tenant,model}` starts at the same entry and ends at the successful flush of the first server-sent event that carries generated content: a non-empty string in a `content` or `text` key, so the role-only first chunk, a `null` or tool-call-only delta, a usage-only chunk and `[DONE]` do not count, and neither does `reasoning_content` (`internal/gateway/streamtiming.go`).
-`gpuaas_gateway_inter_chunk_gap_seconds{tenant,model}` is the time between the flushes of consecutive content-bearing events of one response; events one flush sent together are observed at zero, and one event may carry several tokens, so it is not time per output token.
+`gpuaas_gateway_time_to_first_content_seconds{model}` starts at the same entry and ends at the successful flush of the first server-sent event that carries generated content: a non-empty string in a `content` or `text` key, so the role-only first chunk, a `null` or tool-call-only delta, a usage-only chunk and `[DONE]` do not count, and neither does `reasoning_content` (`internal/gateway/streamtiming.go`).
+`gpuaas_gateway_inter_chunk_gap_seconds{model}` is the time between the flushes of consecutive content-bearing events of one response; events one flush sent together are observed at zero, and one event may carry several tokens, so it is not time per output token.
 Both are observed only for a 2xx `text/event-stream` response without a `Content-Encoding`, so a non-streaming completion, an upstream error, a compressed stream a client asked for with its own `Accept-Encoding`, and a client that left before a flush succeeded add nothing; the body is scanned as it passes, with no buffering, and an event counts only once the blank line that ends it has been flushed.
 They are the gateway's view, not the engine's TTFT and TPOT: the gateway's own pre-proxy time is in the first, the network to the client is in neither, and against a CPU stub they measure the stub's configured delay, not model latency.
 Each of those earlier steps is observed on its own in `gpuaas_gateway_pre_proxy_seconds{stage}`, with `stage` one of `auth`, `policy`, `rate_limit`, `body`, `request_record`, `backend_lookup` and `routing`; admission's hold is `admission_wait_seconds`.

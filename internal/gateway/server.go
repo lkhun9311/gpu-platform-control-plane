@@ -1058,7 +1058,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	defer stopLeaseWatch()
 	tw := &eventTailWriter{ResponseWriter: w, stall: wc}
 	rec := &statusRecorder{ResponseWriter: ut.clientWriter(tw), code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onActivity: idle.touch,
-		stream: newStreamTiming(entry, tenant, meta.Model)}
+		stream: newStreamTiming(entry, meta.Model)}
 	// A request is pending prefill on its backend until its first content reaches the client, or until it ends
 	// without any, which the deferred done above covers.
 	rec.stream.onFirst = routed.firstContent
@@ -1129,7 +1129,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	requests.WithLabelValues(tenant, meta.Model, strconv.Itoa(rec.code)).Inc()
 	// Set here, so only a request handed to a backend is observed, the population backend_attempts_total counts.
-	lat.rec, lat.tenant, lat.model = rec, tenant, meta.Model
+	lat.rec, lat.model = rec, meta.Model
 }
 
 // returnLatency observes request_duration_seconds and time_to_first_byte_seconds when the handler returns.
@@ -1137,9 +1137,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 // Observing them at the end of the proxy stage, as the handler once did, left out the deferred steps after it.
 // With request recording on, the done line's write can wait behind another request's sync, and a response never flushed is still sitting in net/http's buffer through that wait, so a first byte stamped before it was early (review of 232f86a).
 type returnLatency struct {
-	entry         time.Time
-	rec           *statusRecorder
-	tenant, model string
+	entry time.Time
+	rec   *statusRecorder
+	model string
 }
 
 func (l *returnLatency) observe() {
@@ -1150,7 +1150,7 @@ func (l *returnLatency) observe() {
 	end := time.Now()
 	// The handler returning means the response finished sending, for a stream that the stream closed.
 	// This therefore measures the whole request rather than time-to-first-byte.
-	requestDuration.WithLabelValues(l.tenant, l.model).Observe(end.Sub(l.entry).Seconds())
+	requestDuration.WithLabelValues(l.model).Observe(end.Sub(l.entry).Seconds())
 	// A response never flushed is sent by net/http as the handler returns, so it is stamped at the same instant.
 	l.rec.settleFirstByte(end)
 	// The same instant settles content written and never flushed, so the histograms never see it before the first byte.
@@ -1169,7 +1169,7 @@ func (l *returnLatency) observe() {
 	// the connection took no byte and there is no first-byte latency to report.
 	// A future ErrorHandler that declines to write a body would reach it too, through statusRecorder.answered.
 	if !l.rec.firstByteAt.IsZero() {
-		timeToFirstByte.WithLabelValues(l.tenant, l.model).Observe(l.rec.firstByteAt.Sub(l.entry).Seconds())
+		timeToFirstByte.WithLabelValues(l.model).Observe(l.rec.firstByteAt.Sub(l.entry).Seconds())
 	}
 }
 
@@ -1433,6 +1433,10 @@ func NewCache(ctx context.Context, cfg *rest.Config, scheme *runtime.Scheme, nam
 		return []string{o.(*platformv1.InferenceDeployment).Spec.Model.Name}
 	}); err != nil {
 		return nil, nil, fmt.Errorf("index %s: %w", ModelNameIndex, err)
+	}
+	// Index GPUQuotaPolicy by tenant, so a request reads its tenant's policies and not every policy.
+	if err := ca.IndexField(ctx, &platformv1.GPUQuotaPolicy{}, PolicyTenantIndex, PolicyTenantIndexer); err != nil {
+		return nil, nil, fmt.Errorf("index %s: %w", PolicyTenantIndex, err)
 	}
 	// Every kind the request path reads is registered here, before Start, so it starts with the cache and
 	// WaitForCacheSync, which flips readiness, waits for it.

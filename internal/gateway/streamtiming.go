@@ -250,11 +250,11 @@ type streamTiming struct {
 	onFirst func()
 }
 
-func newStreamTiming(entry time.Time, tenant, model string) *streamTiming {
+func newStreamTiming(entry time.Time, model string) *streamTiming {
 	return &streamTiming{
 		entry: entry,
-		first: timeToFirstContent.WithLabelValues(tenant, model),
-		gaps:  interChunkGap.WithLabelValues(tenant, model),
+		first: timeToFirstContent.WithLabelValues(model),
+		gaps:  interChunkGap.WithLabelValues(model),
 	}
 }
 
