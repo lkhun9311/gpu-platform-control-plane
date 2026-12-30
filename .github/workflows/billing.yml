@@ -2,18 +2,12 @@ name: Billing
 
 # Billing compiles its gRPC stubs from the control API's .proto, so a change to that file runs this suite too: its
 # ProtoContractTest is the check that a field billing reads was not removed or renumbered.
+# The path filter spares a pull request that touches nothing here; a push to dev or main runs everything.
+# So a file this filter forgets is caught at the merge and not never.
 on:
   push:
     # dev and main only: a feature branch is checked through its pull request, once for each commit.
     branches: [dev, main]
-    paths:
-      - .github/workflows/billing.yml
-      - services/billing/**
-      - services/control-api/src/main/proto/**
-      # StaleAfterDeadlineTest reads the CronJob manifest, and SessionRecordingTest runs the session script's function.
-      - services/control-api/deploy/billing-kind.yaml
-      - hack/eks-gitops-session.sh
-      - hack/check-control-api-test-count.py
   pull_request:
     paths:
       - .github/workflows/billing.yml

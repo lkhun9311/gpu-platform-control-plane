@@ -1,0 +1,53 @@
+# Findings accepted for now, each with the reason and the day the acceptance ends.
+# An entry past its expired_at stops applying, so the finding fails the scan again.
+#
+# The first five are in Spring Framework 6.2, whose fixes are released on the 7.0 line only.
+# Each is in a feature neither JVM service has, and hack/check-component-gates.py fails when one of those features appears in their sources.
+# They leave this file when the services move to the Spring Boot line that carries Framework 7.
+vulnerabilities:
+  - id: CVE-2026-47884
+    statement: In XsltView. Both services answer JSON only and resolve no view.
+    expired_at: 2027-03-31
+  - id: CVE-2026-47889
+    statement: In WebFlux cookies on Jetty. Both services run Spring MVC on Tomcat.
+    expired_at: 2027-03-31
+  - id: CVE-2026-47890
+    statement: In Server-Sent Events with view fragments. Neither service sends an event stream.
+    expired_at: 2027-03-31
+  - id: CVE-2026-59313
+    statement: In Server-Sent Events. Neither service sends an event stream.
+    expired_at: 2027-03-31
+  - id: CVE-2026-59282
+    statement: In data binding of request fields to an object. Every handler reads its body as JSON and its other inputs as single values.
+    expired_at: 2027-03-31
+
+  # The seven below are in the JVM images' base, eclipse-temurin:21-jre, at the digest its tag holds today.
+  # They leave this file with the base digest that carries the fixed packages, which Dependabot proposes.
+  - id: CVE-2026-136270
+    statement: In glibc, for a local user who starts a set-uid program. The image runs the JVM alone, as an unprivileged user.
+    expired_at: 2027-01-31
+  - id: CVE-2026-150246
+    statement: In shadow-utils, through the AccountsService daemon. The image has no such daemon and adds no account at run time.
+    expired_at: 2027-01-31
+  # The base ships a Go program of its own, which no process of the image starts.
+  # The paths keep these five from being accepted in a binary this repository builds.
+  - id: CVE-2026-97044
+    paths: ["usr/bin/pebble"]
+    statement: In the base's own usr/bin/pebble, which the image never runs.
+    expired_at: 2027-01-31
+  - id: CVE-2026-97048
+    paths: ["usr/bin/pebble"]
+    statement: In the base's own usr/bin/pebble, which the image never runs.
+    expired_at: 2027-01-31
+  - id: CVE-2026-97049
+    paths: ["usr/bin/pebble"]
+    statement: In the base's own usr/bin/pebble, which the image never runs.
+    expired_at: 2027-01-31
+  - id: CVE-2026-97050
+    paths: ["usr/bin/pebble"]
+    statement: In the base's own usr/bin/pebble, which the image never runs.
+    expired_at: 2027-01-31
+  - id: CVE-2026-97053
+    paths: ["usr/bin/pebble"]
+    statement: In the base's own usr/bin/pebble, which the image never runs.
+    expired_at: 2027-01-31
