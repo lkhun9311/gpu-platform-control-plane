@@ -113,7 +113,7 @@ The same reviewer read the branch's diff, without running tests, and gave seven 
 |---|---|
 | A terminal row with no finish and no sighting that started before the window is left out of the export | True. The export adds such a row when the list that first saw it ended was taken after the window began. |
 | A retry without a meter makes GPU lines of an earlier attempt final | True. The GPU step refuses it. |
-| An unplaced record outlives a later interval for the same pod | True. Writing an interval that lost no run removes the record. |
+| An unplaced record outlives a later interval for the same pod | True. The record is removed once the stored interval holds every run, and until then it ends just before the stored start. |
 | GPU lines hold an invoice at a version that lacks a token price | True. A move removes them, see Pinning. |
 | A start day that could not be stored lets a day before the configured start be rated | True. The run leaves such a day out. |
 | A list with a refused row is bridged by the next list | Half true. A refused pod that has a row keeps its last sighting and is billed to it as `list_time`, as intended. One with no row left nothing behind; it is now recorded as unplaced with the reason `refused`. |
@@ -141,6 +141,7 @@ A second read of the fixed branch gave eight findings.
 - Unattributed GPU time and idle capacity are not billed.
 - Without a persistent volume the ledger dies with the operator Pod, and the days before the restart cannot be finalized.
 - The catch-up has no bound on how far back it goes; a start day set years back is rated day by day.
+- A row whose end is known keeps its start, so a start that comes back after that leaves the pod unplaced and the earlier day OPEN.
 - A GPU gap or an unplaced pod has no administrator settlement yet, so such an invoice stays OPEN.
 - A `list_time` line is a lower bound pinned when the invoice became final; a finish the ledger learns later is not billed.
 - The meter export is plain HTTP inside the cluster behind a bearer token, as the gateway's usage export is.

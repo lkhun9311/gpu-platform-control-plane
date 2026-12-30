@@ -322,11 +322,56 @@ func TestALostRunStaysUnresolvedUpToTheNextKnownStart(t *testing.T) {
 					t.Errorf("window %v holds %d unplaced pods, want %d", w, got, want)
 				}
 			}
-			// A status that shows every run again settles the pod.
-			later.Start, later.StartIncomplete = at(50), false
-			listAt(t, s, 175, later)
-			if got := unplaced(0, 120); got != 0 {
-				t.Errorf("a pod whose lost start came back is still unplaced")
+		})
+	}
+}
+
+// A row that is still open takes the start that came back, so nothing of the pod is left without a time.
+// Mutation that turns this red: bound the record even when every run is on the row.
+func TestAStartTheRowTookSettlesThePod(t *testing.T) {
+	pod := Observation{UID: "u-1", Namespace: "ns-a", Name: "p", Attribution: teamA, GPUs: 1, Created: at(40), StartIncomplete: true}
+	waiting, open := pod, pod
+	waiting.Unplaceable = UnplacedStartLost
+	open.Start = at(130)
+	back := open
+	back.Start, back.StartIncomplete = at(50), false
+	s := openLedger(t)
+	listAt(t, s, 100, waiting)
+	listAt(t, s, 145, open)
+	listAt(t, s, 160, back)
+	p, err := s.Export(context.Background(), "team-a", at(0), at(120))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Unplaced) != 0 || len(p.Intervals) != 1 {
+		t.Fatalf("page = %+v, want the interval from the start that came back and no unplaced pod", p)
+	}
+}
+
+// A row whose end is known keeps its start, so a start that comes back later is on no row and the record must still hold it.
+// Second 120 stands for midnight here, and the stored start is at 130.
+// Mutations that turn this red: settle the record by the observation's start, or delete it whatever start the row holds.
+func TestAStartTheRowDidNotTakeKeepsThePodUnplaced(t *testing.T) {
+	pod := Observation{UID: "u-1", Namespace: "ns-a", Name: "p", Attribution: teamA, GPUs: 1, Created: at(40), StartIncomplete: true}
+	for name, incomplete := range map[string]bool{"every run is back": false, "a run is still lost": true} {
+		t.Run(name, func(t *testing.T) {
+			s := openLedger(t)
+			waiting, ended := pod, pod
+			waiting.Unplaceable = UnplacedStartLost
+			ended.Start, ended.End, ended.Terminal = at(130), at(140), true
+			listAt(t, s, 100, waiting)
+			listAt(t, s, 145, ended)
+			corrected := ended
+			corrected.Start, corrected.StartIncomplete = at(110), incomplete
+			listAt(t, s, 160, corrected)
+			for w, want := range map[[2]int]int{{0, 120}: 1, {112, 120}: 1, {130, 200}: 0} {
+				p, err := s.Export(context.Background(), "team-a", at(w[0]), at(w[1]))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(p.Unplaced) != want {
+					t.Errorf("window %v holds %d unplaced pods, want %d", w, len(p.Unplaced), want)
+				}
 			}
 		})
 	}
