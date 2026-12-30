@@ -274,7 +274,7 @@ func TestAnUnplacedPodThatEndsWithAnEmptyStatusGetsItsEnd(t *testing.T) {
 }
 
 // A status that is corrected after the pod was recorded as unplaced gives the pod an interval.
-// Mutation that turns this red: drop the DELETE FROM unplaced_pods in Store.Apply.
+// Mutation that turns this red: drop the DELETE FROM unplaced_pods in place.
 func TestAnUnplacedPodThatIsLaterTimedIsNoLongerUnplaced(t *testing.T) {
 	s := openLedger(t)
 	listAt(t, s, 100, Observation{UID: "u-back", Namespace: "ns-a", Name: "back", Attribution: teamA, GPUs: 1, Created: at(42),
@@ -287,6 +287,48 @@ func TestAnUnplacedPodThatIsLaterTimedIsNoLongerUnplaced(t *testing.T) {
 	}
 	if len(page.Unplaced) != 0 || len(page.Intervals) != 1 || page.Intervals[0].State != StateObserved {
 		t.Fatalf("page = %+v, want one observed interval and no unplaced pod", page)
+	}
+}
+
+// A start that comes after a lost run says nothing of the time before it.
+// Second 120 stands for midnight here, and the known start is at 130.
+// Mutations that turn this red: delete the record whatever the observation lost, or bound it by the start itself.
+func TestALostRunStaysUnresolvedUpToTheNextKnownStart(t *testing.T) {
+	pod := Observation{UID: "u-1", Namespace: "ns-a", Name: "p", Attribution: teamA, GPUs: 1, Created: at(40), StartIncomplete: true}
+	waiting, open, ended, unknownEnd := pod, pod, pod, pod
+	waiting.Unplaceable = UnplacedStartLost
+	open.Start = at(130)
+	ended.Start, ended.End, ended.Terminal = at(130), at(140), true
+	unknownEnd.Start, unknownEnd.Terminal = at(130), true
+	for name, next := range map[string]Observation{"running": open, "ended": ended, "ended without a finish": unknownEnd} {
+		t.Run(name, func(t *testing.T) {
+			s := openLedger(t)
+			unplaced := func(from, to int) int {
+				t.Helper()
+				p, err := s.Export(context.Background(), "team-a", at(from), at(to))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return len(p.Unplaced)
+			}
+			listAt(t, s, 100, waiting)
+			listAt(t, s, 145, next)
+			// A later restart shows a later start, which must not stretch the span.
+			later := next
+			later.Start, later.End, later.Terminal = at(150), at(155), true
+			listAt(t, s, 160, later)
+			for w, want := range map[[2]int]int{{0, 120}: 1, {120, 200}: 1, {130, 200}: 0} {
+				if got := unplaced(w[0], w[1]); got != want {
+					t.Errorf("window %v holds %d unplaced pods, want %d", w, got, want)
+				}
+			}
+			// A status that shows every run again settles the pod.
+			later.Start, later.StartIncomplete = at(50), false
+			listAt(t, s, 175, later)
+			if got := unplaced(0, 120); got != 0 {
+				t.Errorf("a pod whose lost start came back is still unplaced")
+			}
+		})
 	}
 }
 

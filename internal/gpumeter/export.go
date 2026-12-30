@@ -70,7 +70,8 @@ type ExportedInterval struct {
 }
 
 // ExportedUnplaced is a pod the meter saw and could give no time.
-// It held devices at some moment from CreatedAt to FirstSeenAt, and the ledger does not know when or for how long.
+// It held devices at some moment since CreatedAt, and the ledger does not know when or for how long.
+// It can stand beside an interval of the same pod, which then begins after the run that was lost.
 type ExportedUnplaced struct {
 	UID         string `json:"uid"`
 	Namespace   string `json:"namespace"`

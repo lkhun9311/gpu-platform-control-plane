@@ -118,6 +118,8 @@ var schema = []string{
 // Such a pod held devices at some moment between its creation and ended_by, and without this row a complete list
 // would vouch for that time while a pod was left out of it.
 // ended_by is a moment no earlier than its end, and NULL while the pod is still there.
+// A pod that later shows a start while an earlier run is still lost keeps its row, which then ends just before that
+// start.
 //
 // ended_by holds, for a pod first listed as ended without a finish, a moment no earlier than the answer that showed it.
 // Nothing else bounds such an end: the largest list gap is a setting, and a later one says nothing about an earlier list.
@@ -470,6 +472,10 @@ const recordUnplaced = `INSERT INTO unplaced_pods (uid, namespace, name, tenant,
 // endUnplaced bounds the end of an unplaced pod by the first list that showed it ended or did not show it at all.
 const endUnplaced = `UPDATE unplaced_pods SET ended_by_unix_nanos = ? WHERE uid = ? AND ended_by_unix_nanos IS NULL`
 
+// boundUnplaced ends the unresolved span of a pod just before the earliest start it has shown since.
+// The nanosecond keeps a window that begins at that start free of the record, because the interval covers it whole.
+const boundUnplaced = `UPDATE unplaced_pods SET ended_by_unix_nanos = MIN(COALESCE(ended_by_unix_nanos, ?1), ?1) WHERE uid = ?2`
+
 const insertColumns = `INSERT INTO gpu_intervals (uid, namespace, name, tenant, unattributed, gpus, state,
 		started_at_unix_nanos, ended_at_unix_nanos, last_seen_running_unix_nanos, start_incomplete, policy_changed)`
 
@@ -532,10 +538,15 @@ func place(ctx context.Context, tx *sql.Tx, o *Observation, seen, answeredBy int
 			_, err = tx.ExecContext(ctx, `INSERT INTO ended_by VALUES (?, ?) ON CONFLICT (uid) DO NOTHING`, o.UID, answeredBy)
 		}
 	}
-	// A pod the ledger could not time and now can has its time on its row.
-	// Its unplaced record would otherwise refuse the pod's windows for good beside a complete interval.
 	if err == nil && unplaced == "" && !o.Start.IsZero() {
-		_, err = tx.ExecContext(ctx, `DELETE FROM unplaced_pods WHERE uid = ?`, o.UID)
+		if o.StartIncomplete {
+			// The interval begins at the start still shown, and an earlier run is somewhere before it.
+			// Without the record a day that ended before this start would read as one without GPU time.
+			_, err = tx.ExecContext(ctx, boundUnplaced, o.Start.UnixNano()-1, o.UID)
+		} else {
+			// Every run is on the row now, and the record would refuse the pod's windows for good beside it.
+			_, err = tx.ExecContext(ctx, `DELETE FROM unplaced_pods WHERE uid = ?`, o.UID)
+		}
 	}
 	if err == nil && unplaced != "" {
 		var r sql.Result
