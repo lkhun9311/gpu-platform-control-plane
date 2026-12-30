@@ -7,8 +7,9 @@
 #   KEEP=1 bash hack/platform-metered-kind.sh                 leaves the cluster up to look at
 #
 # What it installs, in this order:
-#   1. Kueue, the CRDs and the operator, from config/kueue-controller, config/crd and config/operator, which are what the
-#      Argo CD root's Applications of the same names deploy, except that the operator runs without its admission webhook;
+#   1. Kueue, the CRDs and the operator, from config/kueue-controller, config/crd and config/operator;
+#      the Argo CD root deploys the first two from the same directories and the operator from config/operator-webhook,
+#      so the operator here runs without its admission webhook;
 #   2. the Secrets hack/platform-metered/secrets.tsv lists, made by hack/platform-metered/create-secrets.sh;
 #   3. config/platform-metered-kind, wave by wave, through hack/platform-metered/apply.sh: both databases and the shared
 #      rate-limit store, then the control API, then three metered gateway replicas and billing.
