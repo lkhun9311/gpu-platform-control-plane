@@ -15,13 +15,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: rehearse (promote r2, then roll back r3) or release (one candidate against the committed stable)
+        description: rehearse (promote r2, then roll back r3), release (one candidate against the committed stable) or grpc-gate (a good and a bad candidate through the control API's gate)
         required: true
         default: rehearse
         type: choice
         options:
           - rehearse
           - release
+          - grpc-gate
       candidate:
         description: model reference file for mode release
         required: false
@@ -29,9 +30,10 @@ on:
 
 permissions: {}
 
+# A run a person started is never cancelled by a later one, because a release cut in the middle is not followed to its end.
 concurrency:
   group: model-release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   KIND_VERSION: v0.33.0
@@ -62,7 +64,7 @@ jobs:
           bash hack/model-release/test-grpc-rehearse-checks.sh
 
   release:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.mode != 'grpc-gate'
     name: Release on kind
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -101,3 +103,52 @@ jobs:
           path: |
             ${{ runner.temp }}/model-release
             !${{ runner.temp }}/model-release/kubeconfig.*
+
+  # One release that passes and one that fails, each made by the gate alone through the authenticated gRPC API.
+  # The gate's process has no kubeconfig; docs/superpowers/specs/2026-12-29-release-gate-design.md gives its exit codes.
+  grpc-gate:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'grpc-gate'
+    name: Release gate through gRPC on kind
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install kind
+        run: |
+          curl -fsSLo ./kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
+          chmod +x ./kind
+          sudo mv ./kind /usr/local/bin/kind
+      - name: Run the gate
+        env:
+          STEPS: gate
+          # A hosted runner has less memory than the script asks for beside other clusters, and runs nothing else.
+          MIN_FREE_GIB: "6"
+        run: bash hack/model-release/grpc-rehearse-kind.sh
+      # Records of earlier runs are committed beside this one's, and only what this run wrote is its record.
+      - name: Collect this run's record
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/grpc-gate"
+          git ls-files --others --exclude-standard -z hack/model-release/grpc-runs \
+            | xargs -0 -r cp --parents -t "$RUNNER_TEMP/grpc-gate"
+      - name: Upload the record
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: model-release-grpc-gate
+          path: ${{ runner.temp }}/grpc-gate
+          if-no-files-found: error

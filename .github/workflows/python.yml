@@ -4,6 +4,8 @@ name: Python
 # The read list was measured with strace on 2026-11-29, not only read from the code; a suite added to the script needs its paths here.
 on:
   push:
+    # dev and main only: a feature branch is checked through its pull request, once for each commit.
+    branches: [dev, main]
     paths:
       - .github/workflows/python.yml
       - hack/python-ci.sh
@@ -26,6 +28,7 @@ on:
       - hack/eks-serve/release-study/**
       - hack/gie-epp/**
       - hack/e2e-kind/**
+      - hack/incident-kind/**
       - hack/eks-serve/gpu-case/**
       - hack/eks-serve/pool-study/**
       - hack/eks-serve/rollback-case/**
@@ -75,6 +78,7 @@ on:
       - hack/eks-serve/release-study/**
       - hack/gie-epp/**
       - hack/e2e-kind/**
+      - hack/incident-kind/**
       - hack/eks-serve/gpu-case/**
       - hack/eks-serve/pool-study/**
       - hack/eks-serve/rollback-case/**
@@ -110,11 +114,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # One leg for the unit suites and one for each mutant suite, which ran one after the other and took a median of 25 minutes.
+  # hack/python-ci.sh names the parts, and hack/test/check-ci-triggers.sh fails unless this matrix runs every one of them.
   python:
     permissions:
       contents: read
-    name: Ruff and unit tests
+    name: Python (${{ matrix.part }})
     runs-on: ubuntu-latest
+    # The serial job, which ran every part, took at most 38 minutes over the 26 runs of 2026-12-28 and 29.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [units, a10g-mutants, e2e-mutants, wrong-answers-mutants, log-loss-mutants, triton-rollout-mutants]
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -130,5 +142,7 @@ jobs:
       - name: Install ruff
         run: python -m pip install --no-deps --require-hashes -r hack/python-ci-requirements.txt
 
-      - name: Ruff, unit tests and the A10G mutants
-        run: bash hack/python-ci.sh
+      - name: Run this part of the Python checks
+        env:
+          PART: ${{ matrix.part }}
+        run: bash hack/python-ci.sh "$PART"

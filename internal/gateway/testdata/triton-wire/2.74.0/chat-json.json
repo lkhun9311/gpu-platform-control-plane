@@ -1,0 +1,15 @@
+{
+ "name": "chat-json",
+ "request": "POST /v1/chat/completions HTTP/1.1\r\nHost: triton-wire\r\nContent-Type: application/json\r\nContent-Length: 78\r\n\r\n{\"model\":\"qwen\",\"messages\":[{\"role\":\"user\",\"content\":\"Say something short.\"}]}",
+ "response": [
+  {
+   "at_ms": 1.5,
+   "bytes": "HTTP/1.1 200 OK\r\ndate: Tue, 29 Dec 2026 11:18:17 GMT\r\nserver: uvicorn\r\ncontent-length: 385\r\ncontent-type: application/json\r\nvary: Origin\r\n\r\n"
+  },
+  {
+   "at_ms": 1.5,
+   "bytes": "{\"id\":\"cmpl-8c4cf660-0379-11f2-8c04-a1af8d8086ca\",\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"Triton answers in small pieces.\",\"tool_calls\":null,\"role\":\"assistant\",\"function_call\":null},\"logprobs\":null}],\"created\":1798543098,\"model\":\"qwen\",\"system_fingerprint\":null,\"object\":\"chat.completion\",\"usage\":{\"prompt_tokens\":18,\"total_tokens\":24,\"completion_tokens\":6}}"
+  }
+ ],
+ "end": "complete"
+}

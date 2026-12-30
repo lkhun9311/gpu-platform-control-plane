@@ -1,0 +1,7 @@
+[
+  {
+    "pod": "chat-rh-5599dcfff-7ts72",
+    "image": "benchharness:absent-20261229105248-7665",
+    "waiting": "ErrImagePull"
+  }
+]

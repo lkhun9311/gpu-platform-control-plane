@@ -847,15 +847,19 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// From here a request that asked for a stream is counted once by how it ended, refusals included (slo.go).
 	so, w := traceStream(w, r, entry, tenant, meta.Stream)
 	defer so.finish()
+	tr.streamed(meta.Stream, so)
 	tr.correlate(meta.Correlation)
 	// The factory reads from a buffer already in memory, so it has no failure mode and there is no error path to take here.
 	r.Body, _ = r.GetBody()
 	// The correlation field is the gateway's, so the engine never sees it, whether or not diagnostics are on.
 	if meta.HasCorrelation {
 		if err := stripCorrelation(r); err != nil {
-			s.fail(w, tenant, meta.Model, http.StatusBadRequest)
+			s.fail(w, tenant, unresolvedModelLabel, http.StatusBadRequest)
 			return
 		}
+		// The body a held request keeps is the rewritten one, so that is the length the hold budget is charged.
+		// The field's text has been read by now, and is dropped so that the request keeps nothing the charge leaves out.
+		meta.BodyBytes, meta.Correlation = r.ContentLength, ""
 	}
 	// The arrival record is synced before admission, so a request the gateway goes on to admit always has one.
 	// A record that cannot be written refuses the request: serving it would leave work the measurement cannot see.
@@ -864,7 +868,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	tr.observeRecordStage(began)
 	if err != nil {
 		log.FromContext(ctx).Error(err, "cannot write the request record")
-		s.fail(w, tenant, meta.Model, http.StatusServiceUnavailable)
+		// The model has not been resolved yet, so its name is not a label value (unresolvedModelLabel).
+		s.fail(w, tenant, unresolvedModelLabel, http.StatusServiceUnavailable)
 		return
 	}
 
@@ -1028,23 +1033,29 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	clientCtx := r.Context()
 	// Derived from ctx rather than from the client's context directly, so the upstream span is a child of the request span.
 	// ctx is itself derived from the client's context, so a client that leaves still cancels the attempt.
-	attemptCtx, cancelAttempt := context.WithCancel(ctx)
+	// The cause says which of the gateway's own endings it was, for an attempt that had not been answered yet.
+	attemptCtx, endAttempt := context.WithCancelCause(ctx)
+	cancelAttempt := func() { endAttempt(nil) }
 	defer cancelAttempt()
 	r = r.WithContext(attemptCtx)
 	// Logged, because the client then sees its stream end with the 200 it already had, and nothing else says why.
 	// Flagged too, so a response it cut can be told apart from one its client or upstream cut.
 	var idleExpired atomic.Bool
+	// Either ending below also bounds the write to the client, so a client that is not reading cannot keep the handler.
+	wc := newClientWriteCut(w)
+	defer wc.stop()
 	idle := newIdleWatch(s.bodyIdleBound(), func() {
 		log.FromContext(ctx).Info("ending a response its upstream left silent past the idle bound",
 			"bound", s.bodyIdleBound().String())
 		idleExpired.Store(true)
 		so.end(endCut)
+		wc.cut()
 		cancelAttempt()
 	})
 	defer idle.stop()
-	leaseLost, stopLeaseWatch := watchLeaseLoss(lease, func() { so.end(endCut); cancelAttempt() })
+	leaseLost, stopLeaseWatch := watchLeaseLoss(lease, func() { so.end(endCut); wc.cut(); endAttempt(errLeaseLost) })
 	defer stopLeaseWatch()
-	tw := &eventTailWriter{ResponseWriter: w}
+	tw := &eventTailWriter{ResponseWriter: w, stall: wc}
 	rec := &statusRecorder{ResponseWriter: ut.clientWriter(tw), code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onActivity: idle.touch,
 		stream: newStreamTiming(entry, tenant, meta.Model)}
 	// A request is pending prefill on its backend until its first content reaches the client, or until it ends
@@ -1097,9 +1108,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		}, re)
 	}, clientCtx, &idleExpired, leaseLost)
 	pl.grant.giveBack(admitter, meta, reason, start)
-	// Before the closing event below, whose write can wait two seconds for a client that may leave meanwhile.
-	so.stopped(cut)
-	ut.endStream()
+	cut = endLastEvent(ut, so, cut, func() string { return cutShortBy(clientCtx, &idleExpired, leaseLost, cutShortClient) })
+	wc.settle(cut)
 	endEventStreamWithError(tw, rec, cut)
 	defer abortIfCutShort(cut)
 	tr.cutShort(cut)

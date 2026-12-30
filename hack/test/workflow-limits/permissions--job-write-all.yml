@@ -1,0 +1,15 @@
+# A fixture of hack/test/check-workflow-limits.sh, not a workflow GitHub runs.
+name: write-all on one job
+
+on:
+  pull_request:
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: write-all
+    steps:
+      - run: "true"

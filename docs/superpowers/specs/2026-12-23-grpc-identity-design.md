@@ -203,6 +203,7 @@ A person's token reaches the gRPC port only from a client that has one, and the 
 | Decision of 2026-12-25 | Covered by |
 |---|---|
 | Another repository, environment or branch of the CI platform is nobody | `GrpcTokenTest.aPipelineIsServedOnlyForItsRepositoryEnvironmentAndBranch` |
+| Mutation: not comparing the bound `repository_id` claim turns a test red | run on 2026-12-29 at `4d7fbc985`: `TokenCallers.authenticate` made to skip that one claim; `GrpcTokenTest` went from 21 passed to 20 passed and 1 failed, `aPipelineIsServedOnlyForItsRepositoryEnvironmentAndBranch`, on the case "a repository made anew under the old name", which was answered OK; restored, 21 passed |
 | A ServiceAccount of another namespace is nobody | `aServiceAccountOfAnotherNamespaceIsDenied` |
 | An issuer speaks for its own kind of caller only | `anIssuerCannotSpeakForAnothersCallers`, `TokenCallersTest.anIssuerMayNameOneKindOfCallerOnly` |
 | A person is known by subject and never by email | `aPersonIsKnownBySubjectAndNeverByEmail` |

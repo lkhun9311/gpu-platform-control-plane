@@ -1,0 +1,11 @@
+{
+ "name": "models",
+ "request": "GET /v1/models HTTP/1.1\r\nHost: triton-wire\r\n\r\n",
+ "response": [
+  {
+   "at_ms": 1.3,
+   "bytes": "HTTP/1.1 200 OK\r\ndate: Tue, 29 Dec 2026 11:18:16 GMT\r\nserver: uvicorn\r\ncontent-length: 115\r\ncontent-type: application/json\r\nvary: Origin\r\n\r\n{\"object\":\"list\",\"data\":[{\"id\":\"qwen\",\"created\":1798543095,\"object\":\"model\",\"owned_by\":\"Triton Inference Server\"}]}"
+  }
+ ],
+ "end": "complete"
+}

@@ -48,7 +48,7 @@ var _ = Describe("the shared stores against a Redis that speaks TLS only", Order
 		file := func(content []byte, path string) testcontainers.ContainerFile {
 			return testcontainers.ContainerFile{Reader: bytes.NewReader(content), ContainerFilePath: path, FileMode: 0o644}
 		}
-		c, err := testcontainers.Run(ctx, redisTestImage,
+		c, err := startRedis(ctx,
 			testcontainers.WithFiles(file(cert, "/tls.crt"), file(key, "/tls.key")),
 			testcontainers.WithCmd("redis-server", "--save", "", "--appendonly", "no", "--port", "0", "--tls-port", "6379",
 				"--tls-cert-file", "/tls.crt", "--tls-key-file", "/tls.key", "--tls-ca-cert-file", "/tls.crt", "--tls-auth-clients", "no"),

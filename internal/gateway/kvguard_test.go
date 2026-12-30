@@ -511,13 +511,30 @@ func (h *switchableHandler) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 // the snapshot came to be.
 func managerWithSnapshot(key string, snap *backendSnapshot) *scraperManager {
 	m := newScraperManager(scraperConfig{clock: time.Now})
-	b := &backendScraper{}
-	b.snap.Store(snap)
+	DeferCleanup(m.Stop)
 	m.mu.Lock()
-	m.scrapers[key] = b
+	m.scrapers[key] = idleScraper(snap)
 	m.mu.Unlock()
 	return m
 }
+
+// idleScraper returns a scraper that publishes snap and runs nothing, and that can be stopped like a real one.
+// The manager's janitor stops what nobody routed to, and in a slow run it comes round while the specs are still going.
+func idleScraper(snap *backendSnapshot) *backendScraper {
+	b := &backendScraper{stop: make(chan struct{}), done: make(chan struct{})}
+	close(b.done)
+	b.snap.Store(snap)
+	return b
+}
+
+var _ = Describe("a manager that holds a published snapshot", func() {
+	// Mutation that turns this red: leave stop and done out of idleScraper.
+	It("survives a sweep of its janitor", func() {
+		m := managerWithSnapshot("k", &backendSnapshot{})
+		m.sweep()
+		Expect(scraperCount(m)).To(BeZero())
+	})
+})
 
 // scraperCount reads the manager's map under its lock: the janitor that newScraperManager starts sweeps it from its
 // own goroutine, and the unlocked reads these specs made raced it under -race in about one run in three.
