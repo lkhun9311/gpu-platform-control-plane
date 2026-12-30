@@ -104,7 +104,8 @@ got = [d["spec"]["replicas"] for d in yaml.safe_load_all(open(sys.argv[1])) if d
 print(got[0] if len(got) == 1 else "")' "$WORK/platform-metered-kind.yaml") && [[ $REPLICAS =~ ^[1-9][0-9]*$ ]] ||
   { rm -rf "$WORK"; die_early "the render holds no single gateway StatefulSet with a replica count"; }
 
-mkdir -p "$OUT" || { rm -rf "$WORK"; die_early "cannot create $OUT"; }
+# mkdir without -p fails when another run made the directory since it was looked for, so two runs never share one.
+mkdir -p "$(dirname "$OUT")" && mkdir "$OUT" || { rm -rf "$WORK"; die_early "cannot create $OUT as a new directory"; }
 LOG=$OUT/log.txt
 CREATED=""
 now() { date -u +%Y-%m-%dT%H:%M:%S.%3NZ; }

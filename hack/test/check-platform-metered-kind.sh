@@ -82,6 +82,16 @@ no() { REASON=$*; return 1; }
 # fresh: a new directory D for one run; the tests run side by side, so its name is not a counter.
 fresh() { D=$(mktemp -d "$W/run-XXXXXX"); }
 
+# raced DIR TOOL TARGET: a PATH on which TOOL makes the directory TARGET before it does its work.
+# Each script calls that tool before it makes TARGET itself, and after its look for it if it has one.
+raced() {
+  mkdir -p "$1/bin" || return 1
+  printf '%s\n' '#!/usr/bin/env bash' "mkdir -p '$3'" "exec $(command -v "$2") \"\$@\"" >"$1/bin/$2" && chmod +x "$1/bin/$2"
+  RACED="$1/bin:$FAKES:$PATH"
+}
+# empty DIR: the directory is there and nothing was written into it.
+empty() { [ -d "$1" ] && [ -z "$(ls -A "$1")" ]; }
+
 # --- create-secrets.sh ------------------------------------------------------------------------------------------------
 # t_secrets_made TREE: every listed object is created, from files, and no value is on a command line or in the output.
 t_secrets_made() {
@@ -128,6 +138,13 @@ t_secrets_new_dir() {
   fresh
   in_fake "$D" pass env -u REPLICAS bash "$1/hack/platform-metered/create-secrets.sh" ctx "$D/private"
   [ "$RC" = 2 ] && [ ! -s "$D/calls" ] || { no "exit $RC, or a call, without REPLICAS"; return 1; }
+}
+# t_secrets_raced TREE: a directory another run makes meanwhile is that run's, so no value goes into it.
+t_secrets_raced() {
+  fresh
+  raced "$D" awk "$D/private"
+  in_fake "$D" pass env PATH="$RACED" REPLICAS=3 bash "$1/hack/platform-metered/create-secrets.sh" ctx "$D/private"
+  [ "$RC" = 2 ] && empty "$D/private" && ! grep -q ' create ' "$D/calls" || { no "exit $RC, or it shared another run's directory"; return 1; }
 }
 
 # --- apply.sh ---------------------------------------------------------------------------------------------------------
@@ -239,6 +256,13 @@ t_follow_not_vouched() {
 t_follow_not_kind() { none "$1" not-kind && ! grep -qE ' (apply|create|run|exec) ' "$D/calls" || { REASON=${REASON:-"it changed a cluster that is not kind"}; return 1; }; }
 t_follow_engine_down() { none "$1" engine-down; }
 t_follow_no_platform() { none "$1" no-platform; }
+# t_follow_raced TREE: a record another check makes meanwhile is that check's.
+t_follow_raced() {
+  fresh
+  raced "$D" cat "$D/record"
+  in_fake "$D" pass env PATH="$RACED" bash "$1/hack/platform-metered/follow-request.sh" ctx "$D/record"
+  [ "$RC" = 2 ] && empty "$D/record" && [ ! -s "$D/calls" ] || { no "exit $RC, or it shared another check's record"; return 1; }
+}
 # t_follow_keeps_records TREE: a record that exists is not written over.
 t_follow_keeps_records() {
   fresh
@@ -319,6 +343,13 @@ t_kind_undeleted() {
   [ "$RC" = 1 ] || { no "exit $RC although the run passed and could not remove its cluster"; return 1; }
 }
 # t_kind_no_verdict TREE: a check that exits 0 and leaves no verdict is no result.
+t_kind_raced() {
+  fresh
+  raced "$D" mktemp "$D/record"
+  mkdir -p "$D/state"
+  in_fake "$D" pass env PATH="$RACED" MIN_AVAIL_GIB=0 MAX_SECONDS=300 OUT="$D/record" bash "$1/hack/platform-metered-kind.sh"
+  [ "$RC" = 2 ] && empty "$D/record" && ! built || { no "exit $RC, or it shared another run's record"; return 1; }
+}
 t_kind_no_verdict() {
   local t
   t=$(mktemp -u "$W/noverdict-XXXXXX")
@@ -337,14 +368,14 @@ t_kind_bad_render() {
   [ "$RC" = 2 ] && ! built && grep -q 'breaks a rule' "$D/out.txt" || { no "exit $RC, or a build, with an overlay that breaks a rule"; return 1; }
 }
 
-SECRETS="t_secrets_made t_secrets_keep_existing t_secrets_lookup t_secrets_new_dir"
+SECRETS="t_secrets_made t_secrets_keep_existing t_secrets_lookup t_secrets_new_dir t_secrets_raced"
 APPLY="t_apply_order t_apply_stops t_apply_needs_waves"
 FOLLOW="t_follow_pass t_follow_no_invoice t_follow_open_invoice t_follow_wrong_amount t_follow_missing_line t_follow_replica_not_read
   t_follow_job_failed t_follow_client_refused t_follow_ledger_down t_follow_ledger_down_late t_follow_no_key t_follow_engine_down t_follow_no_platform t_follow_keeps_records
   t_follow_tenant_objects t_follow_tenants_there t_follow_no_count t_follow_billing_used t_follow_not_kind t_follow_namespace_there t_follow_tenant_joins
-  t_follow_not_vouched"
+  t_follow_not_vouched t_follow_raced"
 KIND="t_kind_pass t_kind_fail_is_one t_kind_setup_is_two t_kind_name_taken t_kind_other_cluster t_kind_dirty t_kind_memory
-  t_kind_create_fails t_kind_keep t_kind_undeleted t_kind_no_verdict t_kind_bad_render"
+  t_kind_create_fails t_kind_keep t_kind_undeleted t_kind_no_verdict t_kind_bad_render t_kind_raced"
 case ${ONLY:-all} in
   all) TESTS="$SECRETS $APPLY $FOLLOW $KIND" ;;
   secrets) TESTS=$SECRETS ;; apply) TESTS=$APPLY ;; follow) TESTS=$FOLLOW ;; kind) TESTS=$KIND ;;
@@ -406,6 +437,9 @@ mutant t_secrets_made "$CS" $'make "Secret $BNS/billing-db" -n "$BNS" create sec
 mutant t_secrets_made "$CS" 'secret_file() { (umask 077 && random >"$DIR/$1")' 'secret_file() { (umask 022 && random >"$DIR/$1")'
 mutant t_secrets_new_dir "$CS" '[ ! -e "$DIR" ] || refuse' 'true || refuse'
 mutant t_secrets_new_dir "$CS" '[[ $REPLICAS =~ ^[1-9][0-9]?$ ]] || refuse' 'REPLICAS=${REPLICAS:-3}; true || refuse'
+mutant t_secrets_raced "$CS" '&& mkdir "$DIR")' '&& mkdir -p "$DIR")'
+mutant t_follow_raced "$FR" '&& mkdir "$OUT" ||' '&& mkdir -p "$OUT" ||'
+mutant t_kind_raced "$KS" '&& mkdir "$OUT" ||' '&& mkdir -p "$OUT" ||'
 mutant t_apply_order "$AP" 'kwait -n "$ns" rollout status "$kind/$name"' 'true -n "$ns" rollout status "$kind/$name"'
 mutant t_apply_stops "$AP" $'did not roll out within ${ROLLOUT_WAIT}s" >&2; exit 1; }' $'did not roll out within ${ROLLOUT_WAIT}s" >&2; }'
 mutant t_apply_needs_waves "$AP" '|| refuse "the render could not be split into waves, or holds none"' '|| true'
@@ -427,7 +461,7 @@ mutant t_follow_not_kind "$FR" 'length > 0 and all then' 'length > 0 and any the
 mutant t_follow_pass "$FR" 'select(.tenant == $t) | ' ''
 mutant t_follow_pass "$FR" $'umask 077\n' ''
 mutant t_follow_pass "$FR" 'wget_as "Bearer $USAGE_TOKEN" -q' 'wget_as "" --header "Authorization: Bearer $USAGE_TOKEN" -q'
-mutant t_follow_keeps_records "$FR" '[ ! -e "$OUT" ] || refuse' 'true || refuse'
+mutant t_follow_keeps_records "$FR" '&& mkdir "$OUT" ||' '&& mkdir -p "$OUT" ||'
 mutant t_follow_pass "$FR" $'  rm -rf "$WORK"\n  if [ -n "$OWN_NS" ]; then' $'  rm -rf "$WORK"\n  if false; then'
 mutant t_kind_name_taken "$KS" 'if grep -qxF -- "$CLUSTER" <<<"$listed"; then' 'if false; then'
 mutant t_kind_other_cluster "$KS" 'if [ -n "$listed" ] && [ "$ALLOW_OTHER_KIND" != 1 ]; then' 'if false; then'

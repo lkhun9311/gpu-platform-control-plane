@@ -57,7 +57,8 @@ for line in "${WANT[@]}"; do
   [ -z "$found" ] || refuse "$kind $ns/$name already exists; this script never replaces a value"
 done
 
-(umask 077 && mkdir -p "$DIR") || refuse "cannot create $DIR"
+# mkdir without -p fails when another run made the directory since it was looked for, so two runs never share one.
+(umask 077 && mkdir -p "$(dirname "$DIR")" && mkdir "$DIR") || refuse "cannot create $DIR as a new directory"
 random() { head -c 24 /dev/urandom | base64 | tr -d '/+=\n'; }
 # secret_file NAME: a new random value in DIR/NAME, with no newline, because a Secret keeps the bytes it is given.
 secret_file() { (umask 077 && random >"$DIR/$1") && [ -s "$DIR/$1" ]; }

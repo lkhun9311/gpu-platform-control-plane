@@ -69,12 +69,12 @@ done
 for tool in kubectl jq python3 base64 tar git; do
   command -v "$tool" >/dev/null || refuse "missing $tool"
 done
-[ ! -e "$OUT" ] || refuse "$OUT exists; a record is never written over another"
 LOAD_SH=$(cat "$REPO/hack/billing-e2e-kind/load.sh") && [ -n "$LOAD_SH" ] || refuse "cannot read hack/billing-e2e-kind/load.sh, the client's load"
 [ -f "$REPO/hack/billing-e2e-kind/score.py" ] || refuse "hack/billing-e2e-kind/score.py, the judge, is missing"
 # The record holds the tenant's usage, so nobody else on this host reads it.
 umask 077
-mkdir -p "$OUT" || refuse "cannot create $OUT"
+# mkdir without -p fails on a directory that is there, so a record is never written over another or shared with one.
+mkdir -p "$(dirname "$OUT")" && mkdir "$OUT" || refuse "cannot create $OUT as a new directory; a record is never written over another"
 OUT=$(cd "$OUT" && pwd) || exit 2
 LOG=$OUT/log.txt
 WORK=$(mktemp -d) || refuse "no scratch directory"
