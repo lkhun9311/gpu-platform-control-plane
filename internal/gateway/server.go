@@ -848,6 +848,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// From here a request that asked for a stream is counted once by how it ended, refusals included (slo.go).
 	so, w := traceStream(w, r, entry, tenant, meta.Stream)
 	defer so.finish()
+	tr.streamed(meta.Stream, so)
 	tr.correlate(meta.Correlation)
 	// The factory reads from a buffer already in memory, so it has no failure mode and there is no error path to take here.
 	r.Body, _ = r.GetBody()

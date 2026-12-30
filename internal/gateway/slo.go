@@ -312,6 +312,13 @@ func statusOutcome(code int) string {
 	}
 }
 
+// endedWhen is when the stream ended for the client, zero when nothing ended it.
+func (t *streamTrace) endedWhen() time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.endedAt
+}
+
 // finish counts the request; it runs on every way out of the handler, a panic included.
 func (t *streamTrace) finish() {
 	if t == nil {

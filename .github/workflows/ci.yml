@@ -1,14 +1,18 @@
 name: CI
 
+# A push runs this on dev and main only: a feature branch is checked through its pull request, once for each commit.
 on:
   push:
+    branches: [dev, main]
   pull_request:
 
 permissions: {}
 
+# A newer commit of a pull request makes the older run's result moot, so that run stops and frees its runners.
+# A run for a push is never stopped: on main it pushes images and then records them, and it must not be cut between the two.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   AWS_REGION: ap-northeast-2
@@ -16,9 +20,19 @@ env:
   ECR_GATEWAY_REPOSITORY: gpu-platform-gateway
 
 jobs:
+  # make infra-validate as parallel legs, because one runner took a median of 96 minutes to run it serially.
+  # hack/infra-shards.tsv says which leg runs what, and hack/test/check-infra-shards.sh, in the static leg, fails unless
+  # the legs named here together run every command and harness of make infra-validate exactly once.
+  # fail-fast is off so that a failing check turns only its own leg red and the other legs still report.
   infra-validate:
-    name: Infra validate
+    name: Infra validate (${{ matrix.shard }})
     runs-on: ubuntu-latest
+    # The longest leg is estimated at 18 minutes from the serial job's log; no leg has been measured on its own yet.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [static, scorers, docs-and-sessions, spot-lifecycle, harness-1, harness-2, harness-3, harness-4]
     permissions:
       contents: read
     steps:
@@ -32,8 +46,10 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Validate infra, manifests, and workflows
-        run: make infra-validate
+      - name: Run this shard of make infra-validate
+        env:
+          LEG: ${{ matrix.shard }}
+        run: make infra-shard INFRA_SHARD="$LEG"
 
   # Every image this repository publishes, scanned before anything can push it.
   #
@@ -44,6 +60,8 @@ jobs:
   image-scan:
     name: Image scan
     runs-on: ubuntu-latest
+    # The longest of the 33 runs of 2026-12-28 and 29 took 7.3 minutes.
+    timeout-minutes: 25
     permissions:
       contents: read
     env:
