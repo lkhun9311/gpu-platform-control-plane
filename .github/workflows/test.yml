@@ -1,7 +1,9 @@
 name: Tests
 
+# A push runs this on dev and main only: a feature branch is checked through its pull request, once for each commit.
 on:
   push:
+    branches: [dev, main]
   pull_request:
 
 permissions: {}

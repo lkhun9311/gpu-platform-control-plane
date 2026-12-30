@@ -4,6 +4,8 @@ name: Reclaim oracle
 # The oracle's own fixtures and mutations run with every other Go test.
 on:
   push:
+    # dev and main only: a feature branch is checked through its pull request, once for each commit.
+    branches: [dev, main]
     paths:
       - .github/workflows/reclaim-oracle.yml
       - cmd/reclaimoracle/**

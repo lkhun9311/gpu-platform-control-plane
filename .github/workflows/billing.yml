@@ -4,6 +4,8 @@ name: Billing
 # ProtoContractTest is the check that a field billing reads was not removed or renumbered.
 on:
   push:
+    # dev and main only: a feature branch is checked through its pull request, once for each commit.
+    branches: [dev, main]
     paths:
       - .github/workflows/billing.yml
       - services/billing/**
@@ -35,6 +37,8 @@ jobs:
       contents: read
     name: Gradle test (Testcontainers Postgres, in-process gRPC)
     runs-on: ubuntu-latest
+    # The longest of the 22 runs of 2026-12-28 and 29 took 2.1 minutes.
+    timeout-minutes: 10
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

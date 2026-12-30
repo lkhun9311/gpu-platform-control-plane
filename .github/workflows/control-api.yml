@@ -4,6 +4,8 @@ name: Control API
 # there runs this suite too.
 on:
   push:
+    # dev and main only: a feature branch is checked through its pull request, once for each commit.
+    branches: [dev, main]
     paths:
       - .github/workflows/control-api.yml
       - services/control-api/**
@@ -29,6 +31,8 @@ jobs:
       contents: read
     name: Gradle test (Testcontainers Postgres)
     runs-on: ubuntu-latest
+    # The longest of the 18 runs of 2026-12-28 and 29 took 8.5 minutes.
+    timeout-minutes: 25
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

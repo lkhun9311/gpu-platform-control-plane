@@ -617,6 +617,9 @@ spot-lifecycle: kustomize ## Replay every paid runner against recording stubs an
 	@# This runs the queuelab runner's repointing block against the committed kustomization and renders the result.
 	KUSTOMIZE="$(KUSTOMIZE)" bash hack/test/check-queuelab-repoint.sh
 
+HARNESS_SHARD := $(if $(filter command line,$(origin SHARD)),$(SHARD))
+HARNESS_LIST := $(if $(filter command line,$(origin LIST)),$(LIST))
+
 .PHONY: harness-check
 harness-check: terraform kustomize ## Run the self-contained test harnesses under hack/test/ that need no cluster.
 	@# Seven harnesses live under hack/test/ and, until now, nothing ran any of them but the spot-lifecycle
@@ -670,10 +673,15 @@ harness-check: terraform kustomize ## Run the self-contained test harnesses unde
 	@# ten seconds, and renders the real manifests with the kustomize this target provisions.
 	@# check-tenant-boundary.sh re-scores the archived kind run of the tenant boundary and turns each of its checks into the
 	@# opposite outcome once; the run itself needs a cluster and is hack/tenant-boundary/run.sh, outside any gate.
+	@#
+	@# The loop below only collects the list, and hack/infra-shards.py runs it, so the list line stays the one place a harness is added.
+	@# The runner prints each script's wall time, because one serial loop of 92 scripts hid which of them were slow.
+	@# SHARD=i/n runs one share of the list, split by the seconds in hack/harness-weights.tsv, and LIST=1 names the share and runs nothing.
+	@# Both are read from the command line only, so a SHARD left in the environment cannot make a workstation run a part and call it the whole.
 	@fail=0; for t in hack/test/check-phase-supervisor.sh hack/test/check-restart-session.sh hack/test/check-restart-kind-driver.sh hack/test/check-restart-directed-kind.sh hack/test/capture-evidence-test.sh hack/test/plot-device-observation-test.sh hack/test/check-matrix-plan-refusals.sh hack/test/check-token-unit-labels.sh hack/test/check-published-spreads.sh hack/test/check-cell-timing-record.sh hack/test/check-engine-metrics-scrape.sh hack/test/check-prefix-sampler.sh hack/test/check-prefix-runner-evidence.sh hack/test/check-triton-phase.sh hack/test/check-triton-score.sh hack/test/check-gpucase-owui-wait.sh hack/test/check-gpucase-pool-phase.sh hack/test/check-pool-runner.sh hack/test/check-collector-export.sh hack/test/check-bounded-calls.sh hack/test/check-harness-bin.sh hack/test/check-deploy-launch-gate.sh hack/test/check-instrument-validation-harness.sh hack/test/check-tail-crossing-self-tests.sh hack/test/check-gpu-max-nodes-validation.sh hack/test/check-train-session-lib.sh hack/test/check-ddp-arms-lib.sh hack/test/check-allreduce-arms-lib.sh hack/test/check-train-session-refusals.sh hack/test/check-serve-sync.sh hack/test/check-fragmentation-collector.sh hack/test/check-stranded-v2-order.sh hack/test/check-mps-journal.sh hack/test/check-mps-capability-lib.sh hack/test/check-mps-capability-session.sh hack/test/check-mig-probe-instance.sh hack/test/check-mig-probe-session.sh hack/test/check-mps-overlay.sh hack/test/check-gpu-fault-session.sh hack/test/check-holdcap-conformance-dryrun.sh hack/test/check-holdcap-run-lib.sh hack/test/check-holdcap-session-budget.sh hack/test/check-integration-only-session.sh hack/test/check-holdcap-sampler.sh hack/test/check-gpu-ttl.sh hack/test/check-cni-eni-sweep.sh hack/test/check-session-teardown.sh hack/test/check-session-lease.sh hack/test/check-rank-command-pid1.sh hack/test/check-webhook-live-logs.sh hack/test/check-slurm-lab-host.sh hack/test/check-linux-diag.sh hack/test/check-alert-receipts.sh hack/test/check-dcgm-diag-inspect-image.sh hack/test/check-spot-run-guards.sh hack/test/check-scp-eval.sh hack/test/teardown-replay/replay.sh hack/test/teardown-replay/tagcheck-replay.sh hack/test/check-net-diag.sh hack/test/check-tenant-boundary.sh hack/test/check-slurm-ec2-session.sh hack/test/check-slurm-ec2-score.sh hack/test/check-slurm-ec2-signals.sh hack/test/check-llmd-kv-lab-guards.sh hack/test/check-serving-release-cluster.sh hack/test/check-kube-list.sh hack/test/check-e2e-session-refusals.sh hack/test/check-evidence-identifiers.sh hack/test/check-lab-env.sh hack/test/check-ci-lab-env.sh hack/test/check-otel-load-push.sh hack/test/check-billing-e2e-kind.sh hack/test/check-grpc-tls-deployers.sh hack/test/check-gateway-ha-session.sh hack/test/check-gateway-metered.sh hack/test/check-argo-revert-drill.sh hack/test/check-eks-integration-phase-runner.sh hack/test/check-release-study.sh hack/test/check-failover-session-refusals.sh hack/test/check-sched-session.sh hack/test/check-late-session.sh hack/test/check-wrong-session.sh hack/test/check-studies-session.sh hack/test/check-record-deployment.sh hack/test/check-gitops-apply-revision.sh hack/test/check-observe-session.sh hack/test/check-kind-teardown-status.sh hack/test/check-e2e-cluster-ownership.sh hack/test/check-quota-comments.sh hack/test/check-documented-applies.sh hack/test/check-fallback-values.sh hack/test/check-eks-rehearsal-node.sh; do \
-		TERRAFORM="$(TERRAFORM)" KUSTOMIZE="$(KUSTOMIZE)" bash "$$t" || { echo "harness-check: $$t failed" >&2; fail=1; }; \
+		set -- "$$@" "$$t"; \
 	done; \
-	if [ "$$fail" != "0" ]; then exit 1; fi
+	HARNESS_SHARD="$(HARNESS_SHARD)" HARNESS_LIST="$(HARNESS_LIST)" TERRAFORM="$(TERRAFORM)" KUSTOMIZE="$(KUSTOMIZE)" python3 hack/infra-shards.py harness "$$@"
 
 .PHONY: infra-offline
 infra-offline: terraform ## Check that the Terraform validation step needs no AWS access.
@@ -686,6 +694,14 @@ infra-offline: terraform ## Check that the Terraform validation step needs no AW
 
 .PHONY: infra-validate
 infra-validate: terraform kustomize actionlint shell-check gateway-monitoring gitops-monitoring scorer-tests w2-control sweeper-tests workload-tests session-refusals session-manifest docs-check spot-lifecycle harness-check infra-offline ## Validate Terraform (offline), Argo manifests, shell, workflow YAML, the session refusals, the campaign manifest, the published docs' names, every paid runner's recorded behaviour, and the self-contained test harnesses.
+
+# The three targets below were this target's own recipe.
+# They are targets so that a CI shard can run each by name, and so that hack/test/check-infra-shards.sh can account for them.
+# They are a further prerequisite line for the reason monitoring is: open pull requests change the long one.
+infra-validate: terraform-validate kustomize-builds workflow-checks
+
+.PHONY: terraform-validate
+terraform-validate: terraform ## Validate every Terraform root offline, and run the tests of each root that has them.
 	@# Each root is validated in a throwaway TF_DATA_DIR, and the loop stops at the first failure.
 	@#
 	@# Two defects lived in the previous three lines. The first: `-backend=false` does not mean "no backend".
@@ -718,6 +734,9 @@ infra-validate: terraform kustomize actionlint shell-check gateway-monitoring gi
 			rm -rf "$$tfdata"; \
 		fi; \
 	done
+
+.PHONY: kustomize-builds
+kustomize-builds: kustomize ## Render every kustomization in the tree.
 	@# Every kustomization in the tree, and a failure in any of them stops this target.
 	@#
 	@# Two defects were fixed here on 2026-09-30, both found by an external audit of the repository's own
@@ -744,10 +763,32 @@ infra-validate: terraform kustomize actionlint shell-check gateway-monitoring gi
 		"$(KUSTOMIZE)" build "$$k" >/dev/null || { echo "infra-validate: kustomize build $$k failed" >&2; fail=1; }; \
 	done; \
 	if [ "$$fail" != "0" ]; then exit 1; fi
+
+.PHONY: workflow-checks
+workflow-checks: actionlint ## Lint the workflows, and run the checks that read them and the CI shard table.
 	"$(ACTIONLINT)" -color
 	@# The image build's lookup before it pushes an immutable tag, against stubs, and the push role's grant for it.
 	@# actionlint reads the workflow's syntax; this runs the two build steps it holds.
 	bash hack/test/check-ci-image-lookup.sh
+	@# The CI job runs this validation as parallel shards, and a check that no shard runs is a check that was dropped.
+	@# This compares what the shards would run with what infra-validate would run, command by command and harness by harness.
+	bash hack/test/check-infra-shards.sh
+	@# A push starts a workflow on dev and main only, and the two checks main requires must report on every pull request.
+	bash hack/test/check-ci-triggers.sh
+	@# The secret scan reads a pull request's own commits, and this runs that choice and the scan on scratch repositories.
+	bash hack/test/check-secret-scan-range.sh
+	@# Timeouts, token scope, checkout credentials, pinning, privileged triggers and cancellation were kept by habit in each file.
+	@# This reads every workflow, and each of its rules is failed once by a fixture.
+	bash hack/test/check-workflow-limits.sh
+
+# The recipe is one line and its comments are up here, so that a dry run prints one line the shard check can tell from a check's commands.
+# The lookup refuses an unknown name, and make is never started without targets, where it would build the default goal.
+# The name is read from the command line only, as SHARD is.
+# make also exports it to every recipe, and a recipe that started this target again would otherwise run the same shard inside itself.
+INFRA_SHARD_NAME := $(if $(filter command line,$(origin INFRA_SHARD)),$(INFRA_SHARD))
+.PHONY: infra-shard
+infra-shard: ## Run the share of infra-validate that hack/infra-shards.tsv gives to the shard named by INFRA_SHARD.
+	@args=$$(python3 hack/infra-shards.py targets "$(INFRA_SHARD_NAME)") && [ -n "$$args" ] && $(MAKE) --no-print-directory $$args
 
 .PHONY: docs-check
 docs-check: ## Check that every name the published docs put in backticks and every path they link to exists in this repository, and that no tracked file holds the lab's identifiers beyond hack/lab-identifiers.allow.

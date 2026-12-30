@@ -176,7 +176,9 @@ func startPicker(decide func(ctx context.Context, n int, ask pickAsk) *extprocv3
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	Expect(err).NotTo(HaveOccurred())
 	p := &fakePicker{addr: lis.Addr().String(), decide: decide,
-		srv: grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{selfSigned()}, NextProtos: []string{"h2"}})))}
+		// Stop then waits for the answers under way, which read variables that the next spec writes.
+		srv: grpc.NewServer(grpc.WaitForHandlers(true),
+			grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{selfSigned()}, NextProtos: []string{"h2"}})))}
 	extprocv3.RegisterExternalProcessorServer(p.srv, p)
 	go func() { _ = p.srv.Serve(lis) }()
 	DeferCleanup(p.srv.Stop)

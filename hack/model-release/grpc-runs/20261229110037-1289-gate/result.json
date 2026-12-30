@@ -1,0 +1,15 @@
+{
+  "target": "throwaway",
+  "commit": "37891948188d857548943f230c307f6491ed75e4",
+  "webhooks_answer": true,
+  "pods_readable_in_the_tenants_namespace_only": true,
+  "gate_pass_exit": 0,
+  "gate_pass_ready_at_generation": 2,
+  "gate_pass_messages": 8,
+  "candidate_pod_could_not_pull_its_image": true,
+  "gate_fail_exit": 10,
+  "gate_fail_restored_at_generation": 4,
+  "gate_fail_messages": 6,
+  "audit_has_the_three_guarded_writes": true,
+  "no_kubectl_write_after_the_gate_started": true
+}

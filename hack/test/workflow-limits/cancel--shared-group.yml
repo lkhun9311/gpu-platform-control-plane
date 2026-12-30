@@ -1,0 +1,22 @@
+# A fixture of hack/test/check-workflow-limits.sh, not a workflow GitHub runs.
+name: a pull request that can cancel a push
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: publish
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - run: "true"

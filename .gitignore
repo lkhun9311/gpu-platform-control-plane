@@ -58,6 +58,10 @@ docs/superpowers/*
 !/hack/prefix-route/*/README.md
 # The rollback harness's CPU runs say which harness ran, on which image, and what a CPU stub cannot show.
 !/hack/eks-serve/rollback-case/runs/*/README.md
+# The Triton wire capture's README says what in a capture is the pinned image's own and what is not.
+!/hack/triton-wire/README.md
+# The engine mutual TLS run's README says which files are raw and what was replaced in them.
+!/hack/engine-mtls/runs/*/README.md
 # The GPU release gate's registration, committed before its paid run so the run cannot move what it claims.
 !/hack/eks-serve/release-study/README.md
 # The kind rehearsal of the restart runner says what it substituted and what it does not show beside its evidence.
