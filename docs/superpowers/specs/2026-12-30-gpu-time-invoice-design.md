@@ -34,13 +34,15 @@ The work is two parts, and the first is finished before the second starts.
 
 ### Part 2: GPU-seconds as a line of their own
 
-- **Coverage.** The meter ledger gains `meter_coverage` spans (schema version 3). A complete list extends the latest span when it comes within `--gpu-meter-max-list-gap` (default four intervals) of that span's end, and starts a new span otherwise. Time outside every span is time the ledger cannot vouch for.
-- **Export.** The operator serves `GET /gpu-meter/intervals?tenant=&from=&to=` on its own listener behind a bearer token file, as the gateway serves its usage ledger. The answer carries the metered resource, the coverage spans that meet the window and the tenant's intervals that meet it. More rows than the page limit is an error, never a truncated page. A golden file pins the JSON for both the Go writer and the Kotlin reader.
-- **Class.** The GPU class of a row is the resource name the ledger meters, which is all the ledger can supply today. A class with no price at the invoice's price version fails the job before a line is written. Issue #1191 adds finer classes on another branch and is not relied on.
-- **Rating.** A new step `rateGpuTime` runs between rating tokens and reconciling. It refuses, and leaves the invoice OPEN with an INCOMPLETE record that names each uncovered span, unless the coverage holds the whole window. Otherwise it replaces the invoice's GPU lines with one line per pod: `gpus × nanoseconds held inside the window × price`.
-- **Evidence per line.** `observed` (kubelet start and finish), `start_incomplete` (a lower bound), `running_at_window_end` (listed not terminal at or after the window's end), `list_time` (ended at an unknown moment, billed to the last list that saw it running). An open row last seen before the window's end is refused by name.
-- **Money.** The price is USD per GPU-second with at most nine decimal places. A line is `gpu_nanos × price / 10^9`, a shift of the decimal point, so it is exact at scale 18. The invoice total stays the exact sum of every line and adjustment, rounded once, half-even, to the cent.
-- **Not configured.** With no meter URL the step does nothing and the invoice's GPU figures stay NULL, which reads "not rated", not zero. With a URL, an invoice becomes final only with a GPU rating record.
+- **Coverage.** The meter ledger gains `meter_coverage` spans (schema version 3, and a version 2 file is migrated in place with no span, so its past is uncovered). A complete list extends the latest span when it comes within `--gpu-meter-max-list-gap` (default four intervals) of that span's end, and starts a new span otherwise. Time outside every span is time the ledger cannot vouch for. A pause shorter than the gap is not a gap: a pod alive at either list is still recorded with kubelet times, and a pod that lived wholly inside the pause is the blind spot listing always had.
+- **Pods the meter saw and could not time.** A terminal GPU pod whose runs lost every start, or whose finish precedes its start, has no row today. It is written to `unplaced_pods` with its creation time and first sighting, and it blocks every window that meets that span.
+- **Export.** The operator serves `GET /gpu-meter/intervals?tenant=&from=&to=` on its own listener behind a bearer token file, as the gateway serves its usage ledger. An empty tenant is refused. The answer echoes the tenant and bounds and carries the metered resource, the coverage spans, the tenant's intervals and its unplaced pods that meet the window, all read in one snapshot. More rows than the limit is an error, never a truncated page. A golden file pins the JSON for both the Go writer and the Kotlin reader.
+- **Class.** The GPU class of a row is the resource name the ledger meters, which is all the ledger can supply today. A class with no price at the invoice's price version is a refusal. Issue #1191 adds finer classes on another branch and is not relied on.
+- **Rating.** A new step `rateGpuTime` runs before the token rows are rated. It refuses, and leaves the invoice OPEN with an INCOMPLETE record committed on its own that names every reason, unless one coverage span holds the whole window and no row is refused. Otherwise it replaces the invoice's GPU lines with one line per pod: `gpus × nanoseconds held inside the window × price`.
+- **Evidence per line.** `observed` (kubelet start and finish), `start_incomplete` (a lower bound), `running_at_window_end` (listed not terminal at or after the window's end), `list_time` (ended at an unknown moment, billed to the last list that saw it running). An open row last seen before the window's end, and a row with no end and no sighting, are refused by name. Each line keeps the ledger state it was billed on.
+- **Money.** The price is USD per GPU-second with at most nine decimal places. A line is `gpu_nanos × price / 10^9`, a shift of the decimal point, so it is exact at scale 18. The invoice total is the exact sum of token lines, GPU lines and adjustments, rounded once, half-even, to the cent. The invoice response gains a `gpu` part, null when GPU time was not rated.
+- **Pinning.** GPU lines count as lines wherever the price version is pinned: an invoice that holds any is not moved to another version. A trigger lets an invoice become final only when its GPU figures equal the sum of its GPU lines.
+- **Not configured.** With no meter URL the step does nothing and the invoice's GPU figures stay NULL, which reads "not rated", not zero. With a URL, an invoice becomes final only with a GPU rating record. An invoice that was final before the URL was set stays as it is.
 - **Manifests.** `config/gpu-meter` turns the meter and its export on; `billing-kind.yaml` gives the rating Job the URL and token.
 
 ## Rejected alternatives
@@ -81,6 +83,25 @@ The work is two parts, and the first is finished before the second starts.
 - One mutation per new guard, run and seen caught.
 - Kind check `hack/gpu-invoice-kind.sh`: one simulated GPU held for a known time gives a line of that time times the price. Written, not run in this round.
 
+## Review of this design, 2026-12-30
+
+An independent read-only review (codex, sol grade, medium) gave twelve findings; each was checked against the code.
+
+| Finding | Verdict |
+|---|---|
+| A complete list can vouch for a day while a terminal pod with lost starts has no row | True. `unplaced_pods` added. |
+| A failed catch-up of an old day falls out of both finders | True. The retry also reads by creation time. |
+| A start taken from the first night that runs hides earlier missed nights; a noon window seeds the next day | True. The start day is explicit, and the seed takes the day whole. |
+| A token-only invoice finalized before the URL was set never gets GPU time | Intended, and now stated: a final invoice does not change. |
+| The ledger can improve a row after the invoice froze; an end-unknown row with no sighting counts zero | Partly. The zero case is refused. A later improvement is a stated limit. |
+| The price pin ignores GPU lines | True. They count as lines. |
+| The total and the response would disagree | True. The response gains `gpu`. |
+| The start trigger can be passed by a concurrent insert, and a window can be updated | True. Advisory lock and a key trigger added. |
+| A pause shorter than the gap is not recorded | By construction. The wording now says what a gap is. |
+| A gap record written in the step's transaction rolls back; token lines exist before an unpriced class is found | True. Own transaction, and the GPU step runs first. |
+| The page does not echo its tenant and bounds; an empty tenant returns everyone | True. Echoed and refused. |
+| A version 2 ledger cannot be opened | True. Migrated in place. |
+
 ## Limits
 
 - A pod that lives wholly between two lists is not metered; the list gap bounds how long it can have run.
@@ -89,4 +110,6 @@ The work is two parts, and the first is finished before the second starts.
 - Unattributed GPU time and idle capacity are not billed.
 - Without a persistent volume the ledger dies with the operator Pod, and the days before the restart cannot be finalized.
 - The catch-up has no bound on how far back it goes; a start day set years back is rated day by day.
-- A GPU gap has no administrator settlement yet, so such an invoice stays OPEN.
+- A GPU gap or an unplaced pod has no administrator settlement yet, so such an invoice stays OPEN.
+- A `list_time` line is a lower bound pinned when the invoice became final; a finish the ledger learns later is not billed.
+- The meter export is plain HTTP inside the cluster behind a bearer token, as the gateway's usage export is.
