@@ -98,6 +98,9 @@ func TestInvestigateNamesLostLines(t *testing.T) {
 		{"another replica has only request lines, from before and after, and its numbers go on", whole + counted("gw-1", "2026-12-26T23:58:40Z", "2026-12-26T23:58:50Z", 8, 9, 2, 0) +
 			counted("gw-1", "00:01:12Z", "00:01:12Z", 10, 10, 1, 0), lived, Unknown,
 			`no line of gateway Pod "gw-1" is stored between 2026-12-26T23:59:00Z and 2026-12-27T00:01:02Z, although it ran then`},
+		{"another replica has its start from long ago too, and its numbers go on", whole + counted("gw-1", "2026-12-26T23:58:40Z", "2026-12-26T23:58:50Z", 8, 9, 2, 0) +
+			counted("gw-1", "00:01:12Z", "00:01:12Z", 10, 10, 1, 0), lived + counted("gw-1", "2026-12-26T00:00:00Z", "2026-12-26T00:00:00Z", 1, 1, 1, 0), Unknown,
+			`no line of gateway Pod "gw-1" is stored between 2026-12-26T23:59:00Z and 2026-12-27T00:01:02Z, although it ran then`},
 		{"another replica went silent shortly before", whole, lived + counted("gw-1", "2026-12-26T00:00:00Z", "2026-12-26T23:40:00Z", 1, 900, 9, 0), Unknown,
 			`gateway Pod "gw-1" has no stored line after 2026-12-26T23:40:00Z`},
 		{"another replica died long before", whole, lived + counted("gw-1", "2026-12-26T00:00:00Z", "2026-12-26T20:00:00Z", 1, 900, 9, 0), NotCharged, ""},
@@ -152,6 +155,21 @@ func TestInvestigateNamesLostLines(t *testing.T) {
 	}
 	if r := ask(f.serve(t), Ask{}); len(r.LeftOut) != mostNamed+1 || !strings.Contains(r.LeftOut[mostNamed], "more spans of lost gateway lines are not listed") {
 		t.Errorf("many gaps: %d left out, the last %q", len(r.LeftOut), r.LeftOut[len(r.LeftOut)-1])
+	}
+}
+
+// The process's last line is the latest of all it has, and not one of the span that began last.
+//
+// Mutation that turns this red: take the span that began last for the one that ended last.
+func TestSilentOverTakesTheLatestLine(t *testing.T) {
+	start := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
+	end := start.Add(2 * time.Minute)
+	at := func(since, until time.Time) []span {
+		return []span{{pod: "gw-0", writer: "w", first: 1, since: since, until: until}}
+	}
+	got := silentOver(at(start.Add(-time.Hour), end.Add(time.Hour)), at(start.Add(-20*time.Second), start.Add(-10*time.Second)), nil, start, end)
+	if want := (LineGap{Pod: "gw-0", Writer: "w", From: start, To: end}); len(got) != 1 || got[0] != want {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 

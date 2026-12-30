@@ -118,13 +118,16 @@ func (s Sources) spans(ctx context.Context, filter string, step time.Duration, e
 		}
 		out = append(out, sp)
 	}
-	slices.SortFunc(out, func(a, b span) int {
-		return cmp.Or(cmp.Compare(a.pod, b.pod), cmp.Compare(a.writer, b.writer), a.since.Compare(b.since))
-	})
+	slices.SortFunc(out, inOrder)
 	return out, asked, nil
 }
 
-// byProcess splits what spans returned, which is in the order of the processes, into one part for each.
+// inOrder puts the spans of one process together, the oldest first.
+func inOrder(a, b span) int {
+	return cmp.Or(cmp.Compare(a.pod, b.pod), cmp.Compare(a.writer, b.writer), a.since.Compare(b.since))
+}
+
+// byProcess splits spans that are inOrder into one part for each.
 func byProcess(all []span) [][]span {
 	var out [][]span
 	for _, sp := range all {
@@ -288,21 +291,16 @@ func stepsAround(from, to time.Time) (step time.Duration, start, end time.Time) 
 
 // silentOver finds the processes that lived, or may have lived, between start and end and have no stored line from then.
 // Each of lives covers a process as a whole, so its numbers say nothing about a gap.
-// A process that is in spans alone is judged by the spans it has.
+// A start, mark or end can be lost like any other line, so a process is taken to have lived from its first line in either of them to its last.
 //
 // The spans reach beyond that time, so a process can have lines on both sides of it and consecutive numbers.
 // It writes a mark every gateway.LogMarkEvery all the same, so its silence is a gap; named holds the ones that are found already.
 func silentOver(lives, spans []span, named []LineGap, start, end time.Time) []LineGap {
 	var out []LineGap
-	processes := byProcess(lives)
-	// One whose start, marks and end are all lost shows only by the lines of its requests, and it can have been silent like any other.
-	for _, of := range byProcess(spans) {
-		if !slices.ContainsFunc(lives, func(l span) bool { return l.writer == of[0].writer && l.pod == of[0].pod }) {
-			processes = append(processes, of)
-		}
-	}
-	for _, of := range processes {
-		first, last := of[0], of[len(of)-1]
+	all := slices.Concat(lives, spans)
+	slices.SortFunc(all, inOrder)
+	for _, of := range byProcess(all) {
+		first, last := of[0], slices.MaxFunc(of, func(a, b span) int { return a.until.Compare(b.until) })
 		closed := slices.ContainsFunc(of, func(l span) bool { return l.closed })
 		its := func(sp span) bool { return sp.writer == last.writer && sp.pod == last.pod }
 		within := func(sp span) bool { return its(sp) && !sp.since.After(end) && !sp.until.Before(start) }
