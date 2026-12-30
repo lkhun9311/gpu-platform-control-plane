@@ -54,6 +54,15 @@ STUDIES_LAST_S=600
 STUDY_1145_SETUP_S=2400
 STUDIES_SC=studies-gp3
 STUDIES_PROBE_NS=studies-probe
+# What a rehearsal vouches for: everything the images are built from, everything that is applied, and every script.
+# The module files, the ignore file and the Makefile are in it because the image builds read all four.
+STUDIES_SOURCE_PATHS=(cmd internal api config services Dockerfile Dockerfile.gateway Dockerfile.benchharness hack go.mod go.sum .dockerignore Makefile)
+# shellcheck source=hack/lib/argocd-children.sh
+. "$(dirname "${BASH_SOURCE[0]}")/argocd-children.sh"
+# The remote whose branches the session's Argo CD deploys.
+STUDIES_SEED_REMOTE=origin
+# Where hack/meter-replicas/rehearse-eks-path.sh leaves its records, which are committed.
+STUDIES_REHEARSALS=results/kind-studies-eks-rehearsal
 
 study_1145_seconds() {
   local limits
@@ -65,6 +74,258 @@ study_1145_run() {
   # exec, so the time limit's signal reaches the runner itself, which then still scores what it has.
   exec env -u CELLS -u KEEP CONTEXT="$CLUSTER" IMAGES_ENV="$STUDIES_DIR/images.env" DEADLINE="$2" OUT="$1/run" \
     bash "$STUDIES_SRC/hack/meter-replicas/run-eks.sh"
+}
+
+# studies_source_id: one digest of the rehearsed paths as HEAD holds them, or why there is none.
+# It names the content and not the commit, so the commit that adds a rehearsal's record does not undo the rehearsal.
+studies_source_id() {
+  local trees
+  trees="$(git ls-tree HEAD -- "${STUDIES_SOURCE_PATHS[@]}" 2>&1)" || { echo "could not read the trees of HEAD: ${trees:0:200}"; return 1; }
+  [[ -n "$trees" ]] || { echo "HEAD holds none of the rehearsed paths"; return 1; }
+  sha256sum <<<"$trees" | cut -d' ' -f1
+}
+
+# studies_seed_apps COMMIT DIR: one line for each Application that COMMIT's config/argocd declares, rendered from a copy in DIR.
+# It is rendered because Argo CD renders it: a file that the kustomization does not list declares nothing.
+# The fields are its name, a file in DIR that holds it alone, cascade or orphan, automated or manual, the branch and the path
+# it deploys from this repository, its namespace, whether Argo CD makes that namespace, and how it applies what it deploys.
+# The last is "server-side" when the rehearsal does the same thing, else what it cannot do, and a digest of the whole
+# Application.
+# An Application deploys from this repository only when its repoURL and the remote's configured URL name the same one, so a
+# fork or a chart repository with a similar name does not count.
+# A field that nobody has taught the rehearsal, such as images set in the Application, counts as what it cannot do.
+# An orphan has no cascade finalizer, so what it deployed stays on the cluster when the Application is deleted.
+# Three things that the rehearsal cannot reproduce are refused: an object of another kind, which the root would deploy by
+# itself; a cascade finalizer that names how it deletes, because the session waits for and strips only the plain one; and
+# automation that is written down and switched off, because the runbook would wait for that Application to sync.
+# A fourth is an Application that says itself how the root applies it: a hook can be gone before the runbook looks for it.
+studies_seed_apps() {
+  local url
+  url="$(git config --get "remote.$STUDIES_SEED_REMOTE.url")" || { echo "the remote $STUDIES_SEED_REMOTE has no URL" >&2; return 1; }
+  mkdir -p "$2/apps" && git archive -o "$2/argocd.tar" "$1" config/argocd && tar -x -f "$2/argocd.tar" -C "$2" || return 1
+  kubectl kustomize "$2/config/argocd" >"$2/argocd.yaml" || return 1
+  python3 -I - "$2/argocd.yaml" "$2/apps" "$url" <<'EOF'
+import hashlib, json, os, re, sys, yaml
+
+
+def repository(url):
+    """What a repository's URL names, whichever way it is written: https, ssh, or git@host:path."""
+    url = re.sub(r"^[a-z][a-z0-9+.-]*://", "", url.strip())
+    url = re.sub(r"^[^/@]*@", "", url)
+    host, _, path = re.sub(r"^([^/:]+):(?!\d+/)", r"\1/", url).partition("/")
+    return host.lower() + "/" + re.sub(r"(\.git)?/*$", "", path)
+
+
+# The options that the rehearsal reproduces, or that change nothing about the objects a first sync leaves.
+plain = {"CreateNamespace=true", "ServerSideApply=true", "RespectIgnoreDifferences=true", "Prune=false", "Replace=false"}
+known = {"project", "source", "destination", "syncPolicy", "ignoreDifferences", "revisionHistoryLimit"}
+rendered = {"repoURL", "targetRevision", "path"}
+cascade = "resources-finalizer.argocd.argoproj.io"
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+for doc in docs:
+    what = f"{doc.get('kind')} {(doc.get('metadata') or {}).get('name')}"
+    if doc.get("kind") != "Application":
+        sys.exit(f"the root deploys {what} by itself, which the rehearsal does not reproduce")
+    for a in doc["metadata"].get("annotations") or {}:
+        if re.match(r"(argocd\.argoproj\.io|helm\.sh)/(sync-options|hook)", a):
+            sys.exit(f"{what} has the annotation {a}, which the rehearsal does not reproduce")
+    for f in doc["metadata"].get("finalizers") or []:
+        if f.startswith(cascade) and f != cascade:
+            sys.exit(f"{what} has the finalizer {f}, and the session knows only {cascade}")
+    if (((doc["spec"].get("syncPolicy") or {}).get("automated") or {}).get("enabled")) is False:
+        sys.exit(f"{what} has its automated sync switched off, and the runbook would wait for it; leave the block out")
+for doc in sorted(docs, key=lambda d: d["metadata"]["name"]):
+    spec, meta = doc["spec"], doc["metadata"]
+    path = os.path.join(sys.argv[2], meta["name"] + ".yaml")
+    with open(path, "x") as f:
+        yaml.safe_dump(doc, f)
+    source = spec.get("source") or {}
+    own = repository(source.get("repoURL", "")) == repository(sys.argv[3]) and source.get("path")
+    sync = spec.get("syncPolicy") or {}
+    options = sync.get("syncOptions") or []
+    other = sorted(spec.keys() - known) + ["source." + k for k in sorted(source.keys() - rendered)]
+    how = ",".join(other) or ("client-side" if "ServerSideApply=true" not in options else ",".join(sorted(set(options) - plain)) or "server-side")
+    print("\t".join([
+        meta["name"], path,
+        "cascade" if cascade in (meta.get("finalizers") or []) else "orphan",
+        "automated" if sync.get("automated") is not None else "manual",
+        source.get("targetRevision", "-") if own else "-", source.get("path", "-") if own else "-",
+        (spec.get("destination") or {}).get("namespace", "-"),
+        "makes-namespace" if "CreateNamespace=true" in options else "-",
+        how + ":" + hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()[:16]]))
+EOF
+}
+
+# studies_live_revisions: the root and each automated Application that leaves what it deployed, with the commit that the
+# cluster holds of it, or why that is not known.
+# Synced means that what is on the cluster is what the commit renders, so any other state is a refusal.
+studies_live_revisions() {
+  local apps
+  apps="$(kc -n argocd get applications -o json 2>&1)" || { echo "could not read the live Applications: ${apps:0:200}"; return 1; }
+  jq -er '[.items[] | select(.metadata.name == "gpu-platform-root" or .spec.syncPolicy.automated != null
+      and ((.metadata.finalizers // []) | index("resources-finalizer.argocd.argoproj.io") | not))]
+    | if length == 0 then error("there is no Application") else .[] end
+    | if .status.sync.status == "Synced" and ((.status.sync.revision // "") | test("^[0-9a-f]{40}$")) then [.metadata.name, .status.sync.revision] | @tsv
+      else error(.metadata.name + " is " + (.status.sync.status // "without a state") + " at " + (.status.sync.revision // "no commit")) end' <<<"$apps" 2>&1 ||
+    { echo "what the live Applications hold is not one commit each"; return 1; }
+}
+
+# studies_seed_lines DIR [fetch|live]: what studies_seed_id digests, one line for each Application and one for what each
+# automated orphan deployed, or one line that says why it could not be read.
+# DIR/revs gets each branch that was read and the commit it was read at, so a caller can seed from exactly those.
+# With live each commit is the one that the cluster holds, and not where the branches are.
+# A fetch names where the branch lands, because a clone that follows one branch would otherwise fetch another without
+# moving what this reads.
+studies_seed_lines() {
+  local tmp="$1" fetch="${2:-}" remote="$STUDIES_SEED_REMOTE" root apps name file cascade automated rev path ns makes how sha render why
+  local -A at live
+  if [[ "$fetch" == live ]]; then
+    why="$(studies_live_revisions)" || { echo "${why//$'\n'/; }"; return 1; }
+    while IFS=$'\t' read -r name sha; do
+      live[$name]="$sha"
+      git cat-file -e "$sha^{commit}" 2>/dev/null || why="$(git fetch -q "$remote" "$sha" 2>&1)" || { echo "could not fetch $sha from $remote: ${why:0:200}"; return 1; }
+    done <<<"$why"
+  fi
+  if [[ "$fetch" == fetch ]]; then
+    why="$(git fetch -q "$remote" "+refs/heads/main:refs/remotes/$remote/main" 2>&1)" || { echo "could not fetch main from $remote: ${why:0:200}"; return 1; }
+  fi
+  root="${live[gpu-platform-root]:-}"
+  [[ "$fetch" != live || -n "$root" ]] || { echo "there is no live gpu-platform-root"; return 1; }
+  [[ -n "$root" ]] || root="$(git rev-parse --verify -q "refs/remotes/$remote/main^{commit}")" || { echo "there is no $remote/main to read the Applications from"; return 1; }
+  at[main]="$root"
+  printf 'main\t%s\n' "$root" >"$tmp/revs" || { echo "could not note the commit of $remote/main"; return 1; }
+  apps="$(studies_seed_apps "$root" "$tmp/root" 2>&1)" || { echo "could not read the Applications of $remote/main: ${apps:0:200}"; return 1; }
+  [[ -n "$apps" ]] || { echo "$remote/main declares no Application"; return 1; }
+  why="$(cut -f1 <<<"$apps" | grep -cx gpu-platform-root)"
+  [[ "$why" == 1 ]] || { echo "$remote/main declares $why Applications named gpu-platform-root, and the runbook starts from one"; return 1; }
+  # The runbook waits for the Applications that this commit's files name, so one that main does not declare never comes.
+  # They are read from the directory, as the runbook reads them, because a file that git ignores is there too.
+  why="$(comm -3 <(argocd_children config/argocd) <(cut -f1 <<<"$apps" | grep -v '^gpu-platform-root$' | sort -u) | tr -d '\t' | paste -sd' ')"
+  [[ -z "$why" ]] || { echo "the files of config/argocd here and what $remote/main declares differ in these Applications, and the runbook waits for those in the files: $why"; return 1; }
+  while IFS=$'\t' read -r name file cascade automated rev path ns makes how; do
+    printf 'application\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$cascade" "$automated" "$rev" "$path" "$ns" "$makes" "$how"
+    # The root's own source decides which Applications there are, so it has to be what was rendered above.
+    if [[ "$name" == gpu-platform-root ]] && [[ "$rev" != main || "$path" != config/argocd || "$how" == *source* ]]; then
+      echo "$name does not deploy config/argocd of main as it is, so its Applications are not the ones that were read"
+      return 1
+    fi
+    # The runbook applies this commit's own copy of the root, and Argo CD then replaces it with main's.
+    # Were they not the same, the first sync would follow a root that was not read here.
+    if [[ "$name" == gpu-platform-root ]]; then
+      [[ -f config/argocd/root.yaml ]] || { echo "there is no config/argocd/root.yaml here, which the runbook applies"; return 1; }
+      python3 -I -c 'import sys, yaml; a, b = (yaml.safe_load(open(p)) for p in sys.argv[1:]); sys.exit(a != b)' config/argocd/root.yaml "$file" ||
+        { echo "config/argocd/root.yaml here is not the $name of $remote/main, so the session would start from another root"; return 1; }
+    fi
+    [[ "$cascade" == orphan && "$automated" == automated ]] || continue
+    [[ "$rev" != - ]] || { echo "$name leaves what it deployed and does not deploy a path of this repository, which the rehearsal does not reproduce"; return 1; }
+    # The rehearsal applies on the server's side, so what Argo CD applies in another way it has not rehearsed.
+    [[ "$how" == server-side:* ]] || { echo "$name is applied in a way the rehearsal does not reproduce (${how%:*}); teach hack/meter-replicas/rehearse-eks-path.sh to seed it so"; return 1; }
+    if [[ "$fetch" == live ]]; then
+      [[ -n "${live[$name]:-}" ]] || { echo "$name is declared, and the live one is not an automated Application that leaves what it deployed"; return 1; }
+      at[$rev]="${live[$name]}"
+    fi
+    # Each branch is read once, so the digest and the rehearsal's seed are of one commit even when the branch moves meanwhile.
+    if [[ -z "${at[$rev]:-}" ]]; then
+      if [[ "$fetch" == fetch ]]; then
+        why="$(git fetch -q "$remote" "+refs/heads/$rev:refs/remotes/$remote/$rev" 2>&1)" || { echo "could not fetch the branch $rev from $remote: ${why:0:200}"; return 1; }
+      fi
+      at[$rev]="$(git rev-parse --verify -q "refs/remotes/$remote/$rev^{commit}")" || { echo "$name deploys $rev, and there is no $remote/$rev"; return 1; }
+      printf '%s\t%s\n' "$rev" "${at[$rev]}" >>"$tmp/revs" || { echo "could not note the commit of $remote/$rev"; return 1; }
+    fi
+    sha="${at[$rev]}"
+    [[ "$path" == config/* ]] || { echo "$name deploys $path, which is not under config"; return 1; }
+    if [[ ! -d "$tmp/$sha" ]]; then
+      mkdir -p "$tmp/$sha" && git archive -o "$tmp/$sha.tar" "$sha" config && tar -x -f "$tmp/$sha.tar" -C "$tmp/$sha" ||
+        { echo "could not read config of $sha"; return 1; }
+    fi
+    render="$(kubectl kustomize "$tmp/$sha/$path" 2>&1)" || { echo "could not render $path of $rev: ${render:0:200}"; return 1; }
+    # Argo CD reads these from each object, over what the Application says, and the rehearsal applies every object alike.
+    # A sync wave is left alone: it orders the objects and does not change what is there afterwards.
+    why="$(grep -oE '^ +"?(argocd\.argoproj\.io|helm\.sh)/(sync-options|hook)[a-z-]*"?:.*' <<<"$render" | sort -u | head -n 3 | tr -s ' ' | paste -sd';')"
+    [[ -z "$why" ]] || { echo "$name deploys objects that say themselves how Argo CD applies them, which the rehearsal does not reproduce:$why"; return 1; }
+    printf 'deployed\t%s\t%s\n' "$name" "$(sha256sum <<<"$render" | cut -d' ' -f1)"
+  done <<<"$apps"
+}
+
+# studies_seed_id [fetch|live [FILE]]: one digest of what Argo CD leaves on the cluster when a study starts, or why there is none.
+# It covers the Applications that the main branch declares and the manifests of every automated orphan, rendered from the
+# branch that it names.
+# With fetch the branches are read from the remote first, because Argo CD deploys what the remote holds now and not what
+# this clone last saw.
+# With live they are read at the commits that the cluster holds.
+# FILE gets the commit of each branch that the digest was read from.
+studies_seed_id() {
+  local tmp lines rc=0
+  tmp="$(mktemp -d)" || { echo "no temporary directory"; return 1; }
+  lines="$(studies_seed_lines "$tmp" "${1:-}")" || rc=1
+  if ((rc == 0)) && [[ -n "${2:-}" ]]; then
+    cp "$tmp/revs" "$2" || { rc=1; lines="could not write the commits that were read to $2"; }
+  fi
+  rm -rf "$tmp"
+  # A failure's reason is its last line; the lines before it are what was read until then.
+  ((rc == 0)) || { echo "${lines##*$'\n'}"; return 1; }
+  sha256sum <<<"$lines" | cut -d' ' -f1
+}
+
+# studies_pack_cells DIR: every study's raw per-cell files under DIR become one cells.tar.xz beside its verdict.
+# A rehearsal's ten cells hold about 38 MB of ledgers and watches, which nobody opens and a public repository keeps for good.
+# The verdicts, the logs and the tables stay plain files, and the seal that is written afterwards covers the archive.
+# The directory goes only after the archive lists every file of it, so a pack that was cut loses nothing.
+studies_pack_cells() {
+  local run want got
+  for run in "$1"/studies/*/run; do
+    [[ -d "$run/cells" ]] || continue
+    want="$(cd "$run" && find cells -type f | LC_ALL=C sort)" || { echo "could not list the cells of $run"; return 1; }
+    tar -C "$run" -c cells | xz -6 >"$run/cells.tar.xz" || { echo "could not pack the cells of $run"; return 1; }
+    got="$(set -o pipefail; xz -dc "$run/cells.tar.xz" | tar -t | grep -v '/$' | LC_ALL=C sort)" || { echo "the archive of $run cannot be read back"; return 1; }
+    [[ "$want" == "$got" ]] || { echo "the archive of $run does not hold every file of its cells"; return 1; }
+    rm -rf "$run/cells" || { echo "could not remove the packed cells of $run"; return 1; }
+  done
+}
+
+# studies_rehearsed [live]: the committed record of a rehearsal that passed for this source and from this handover, or why there is none.
+# The paid run of 2026-12-29 ended at an apply that no rehearsal had met, because none started from what Argo CD leaves.
+# What Argo CD leaves comes from other branches, so a record counts only while those still deploy what it started from.
+# A record counts only as it was sealed, so one that was edited to say PASS does not.
+# The seal has to name every file of the record, the archive of the cells among them, and every file is read.
+# With live, what Argo CD leaves is what the cluster holds now.
+studies_rehearsed() {
+  local id seed rec dir seen="" stale=""
+  id="$(studies_source_id)" || { echo "$id"; return 1; }
+  seed="$(studies_seed_id "${1:-fetch}")" || { echo "what Argo CD would leave could not be read: $seed"; return 1; }
+  for rec in "$STUDIES_REHEARSALS"/*/rehearsal.txt; do
+    [[ -e "$rec" ]] || continue
+    grep -qxF -- "source=$id" "$rec" || continue
+    dir="${rec%/*}"
+    seen="$dir"
+    grep -qxF -- "result=PASS" "$rec" || continue
+    git ls-files --error-unmatch -- "$rec" "$dir/SHA256SUMS" >/dev/null 2>&1 || continue
+    [[ "$(cut -c67- "$dir/SHA256SUMS" | LC_ALL=C sort)" == "$(cd "$dir" && find . -type f ! -path ./SHA256SUMS | LC_ALL=C sort)" ]] || continue
+    (cd "$dir" && sha256sum --quiet -c SHA256SUMS) >/dev/null 2>&1 || continue
+    find "$dir" -name cells.tar.xz | grep -q . || continue
+    grep -qxF -- "seed=$seed" "$rec" || { stale="$dir"; continue; }
+    echo "the rehearsal in $dir passed for this source ($id) and from what Argo CD leaves now ($seed)"
+    return 0
+  done
+  if [[ -n "$stale" ]]; then
+    echo "$stale passed for this source, and what Argo CD leaves has changed since ($seed now); run hack/meter-replicas/rehearse-eks-path.sh again and commit its record"
+  else
+    echo "no committed rehearsal passed for this source ($id)${seen:+; $seen is of this source and did not pass, is not committed or is not as it was sealed}; run hack/meter-replicas/rehearse-eks-path.sh on this commit and commit its record"
+  fi
+  return 1
+}
+
+# studies_still_rehearsed [live]: studies_rehearsed again, for the branches can move while images build and a cluster starts.
+# It asks three times, because one fetch that fails is not a reason to give up a cluster that is paid for.
+studies_still_rehearsed() {
+  local why="" try
+  for try in 1 2 3; do
+    why="$(studies_rehearsed "${1:-fetch}")" && { echo "$why"; return 0; }
+    [[ "$why" == *"could not be read: could not "* ]] || break
+    ((try == 3)) || sleep 10
+  done
+  echo "$why"
+  return 1
 }
 
 # studies_below VALUE CEILING: a plain positive number no greater than CEILING.
@@ -104,6 +365,8 @@ studies_gates() {
   [[ -z "${STUDIES:-}" ]] ||
     die "STUDY=kindstudies runs ${STUDIES_BUILT[*]} and reads no STUDIES; ${STUDIES_LATER[*]} are not built, and each needs a kind result on dev first"
   [[ -z "${SERVE:-}${TRAIN:-}" ]] || die "STUDY=kindstudies buys no GPU and clears what Argo CD deployed; it does not combine with SERVE or TRAIN"
+  # The runbook applies the root of REPO, and everything below reads this commit's.
+  [[ -z "${REPO:-}" ]] || die "STUDY=kindstudies refuses REPO: the runbook would apply the root of $REPO, which was not rehearsed"
   [[ "${KEEP_UP:-}" != yes ]] || die "STUDY=kindstudies refuses KEEP_UP=yes: a cluster left up is one a later session would find"
   for v in CELLS METER_CELLS METER_LIMITS AFTER_SETUP; do
     [[ -z "${!v:-}" ]] || die "STUDY=kindstudies refuses $v: it belongs to the kind rehearsal, not to a paid run"
@@ -125,6 +388,9 @@ studies_gates() {
   [[ ! -e "$STUDIES_DIR" ]] || die "STUDY=kindstudies needs an EXDIR without an earlier attempt: $STUDIES_DIR exists"
   why="$(git status --porcelain -- . 2>&1)" || die "STUDY=kindstudies could not read the tree: ${why:0:200}"
   [[ -z "$why" ]] || die "STUDY=kindstudies: the working tree has uncommitted changes, and the studies run only a commit"
+  # Free, so it is asked before the credential and the registry are.
+  why="$(studies_rehearsed)" || die "STUDY=kindstudies: $why"
+  log "STUDY=kindstudies: $why"
   # shellcheck source=hack/lib/restart-session.sh
   . hack/lib/restart-session.sh || die "could not source hack/lib/restart-session.sh"
   why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=kindstudies: $why"
@@ -327,6 +593,14 @@ studies_volumes_gone() {
   return $left
 }
 
+# studies_start ISSUE DIR BUDGET: the study's runner within BUDGET seconds, with what it says in DIR/console.log; its status.
+# The kind rehearsal starts the study through this too, so that it rehearses the call a paid session makes.
+studies_start() {
+  local s="$1" dir="$2" budget="$3"
+  CLUSTER="$CLUSTER" STUDIES_DIR="$STUDIES_DIR" STUDIES_SRC="$STUDIES_SRC" timeout --signal=TERM --kill-after=60 "$budget" bash -c "$(declare -f "study_${s}_run"); study_${s}_run \"\$@\"" - "$dir" $(($(date +%s) + budget)) \
+    >"$dir/console.log" 2>&1
+}
+
 # studies_one ISSUE: one study within its own time, its evidence sealed, and its stack and volumes gone; 1 when the next
 # study would meet what this one left.
 studies_one() {
@@ -340,8 +614,7 @@ studies_one() {
   fi
   mkdir -p "$dir"
   log "study $s: at most $budget s"
-  CLUSTER="$CLUSTER" STUDIES_DIR="$STUDIES_DIR" STUDIES_SRC="$STUDIES_SRC" timeout --signal=TERM --kill-after=60 "$budget" bash -c "$(declare -f "study_${s}_run"); study_${s}_run \"\$@\"" - "$dir" $(($(date +%s) + budget)) \
-    >"$dir/console.log" 2>&1 || rc=$?
+  studies_start "$s" "$dir" "$budget" || rc=$?
   case $rc in
     0) ok "study $s: PASS; $(grep -c ': holds:' "$dir/run/verdict.txt" 2>/dev/null || true) predictions held" ;;
     1) bad "study $s: FAIL; see $dir/run/verdict.txt" ;;
@@ -367,6 +640,9 @@ studies_run() {
   STUDIES_STARTED="$(date -u +%Y-%m-%dT%H:%M:%S)"
   why="$(studies_storage)" || { bad "kindstudies: $why; nothing is measured"; return 1; }
   ok "kindstudies: $why"
+  # What Argo CD deployed is about to be handed over, and only a handover from what was rehearsed is one that is known.
+  # So the cluster itself is asked: a branch can have moved and come back since.
+  why="$(studies_still_rehearsed live)" || { bad "kindstudies: $why; nothing is measured"; return 1; }
   e2e_clear_gitops || { bad "kindstudies: Argo CD's applications or the GitOps Kueue did not clear; nothing is measured"; return 1; }
   ok "kindstudies: what Argo CD deployed is gone, and the studies install their own"
   for s in "${STUDIES_BUILT[@]}"; do

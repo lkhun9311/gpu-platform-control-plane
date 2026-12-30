@@ -1,0 +1,37 @@
+NAMESPACE                           NAME                                                                 READY   STATUS      RESTARTS   AGE     IP            NODE                        NOMINATED NODE   READINESS GATES
+billing-e2e-client                  pod/client                                                           1/1     Running     0          21m     <ip>   studies-eks-worker          <none>           <none>
+billing-e2e-client                  pod/killer                                                           1/1     Running     0          12m     <ip>   studies-eks-worker          <none>           <none>
+billing                             pod/billing-postgres-59b74bd7c8-l5gk6                                1/1     Running     0          22m     <ip>   studies-eks-worker          <none>           <none>
+billing                             pod/mr-a550f390-after-1-fdkwz                                        0/1     Completed   0          16s     <ip>   studies-eks-worker          <none>           <none>
+billing                             pod/mr-a550f390-kill-1-6d8nf                                         0/1     Error       0          11m     <ip>   studies-eks-worker          <none>           <none>
+billing                             pod/mr-a550f390-roll-1-9vpfb                                         0/1     Completed   0          4m30s   <ip>   studies-eks-worker          <none>           <none>
+billing                             pod/mr-a550f390-scale-down-1-6mg9c                                   0/1     Error       0          2m7s    <ip>   studies-eks-worker          <none>           <none>
+billing                             pod/mr-a550f390-scale-down-2-m2jjh                                   0/1     Completed   0          117s    <ip>   studies-eks-worker          <none>           <none>
+billing                             pod/mr-a550f390-volume-lost-1-m2bdv                                  0/1     Error       0          7m23s   <ip>   studies-eks-worker          <none>           <none>
+control-api                         pod/control-api-7f9b77bf67-lssbp                                     1/1     Running     0          2m46s   <ip>   studies-eks-control-plane   <none>           <none>
+control-api                         pod/postgres-5f59f66fcc-vl2rv                                        1/1     Running     0          22m     <ip>    studies-eks-control-plane   <none>           <none>
+gpu-platform-control-plane-system   pod/gateway-0                                                        1/1     Running     0          5m36s   <ip>   studies-eks-control-plane   <none>           <none>
+gpu-platform-control-plane-system   pod/gateway-1                                                        1/1     Running     0          5m55s   <ip>   studies-eks-worker          <none>           <none>
+gpu-platform-control-plane-system   pod/gateway-redis-5b94646587-nvvkj                                   1/1     Running     0          21m     <ip>   studies-eks-worker          <none>           <none>
+gpu-platform-control-plane-system   pod/gpu-platform-control-plane-controller-manager-678f8fbb59-8p4j2   1/1     Running     0          23m     <ip>    studies-eks-worker          <none>           <none>
+kube-system                         pod/coredns-7d764666f9-n6p82                                         1/1     Running     0          25m     <ip>    studies-eks-control-plane   <none>           <none>
+kube-system                         pod/coredns-7d764666f9-szf44                                         1/1     Running     0          25m     <ip>    studies-eks-control-plane   <none>           <none>
+kube-system                         pod/etcd-studies-eks-control-plane                                   1/1     Running     0          25m     <ip>    studies-eks-control-plane   <none>           <none>
+kube-system                         pod/kindnet-qckrq                                                    1/1     Running     0          25m     <ip>    studies-eks-worker          <none>           <none>
+kube-system                         pod/kindnet-t6n8x                                                    1/1     Running     0          25m     <ip>    studies-eks-control-plane   <none>           <none>
+kube-system                         pod/kube-apiserver-studies-eks-control-plane                         1/1     Running     0          25m     <ip>    studies-eks-control-plane   <none>           <none>
+kube-system                         pod/kube-controller-manager-studies-eks-control-plane                1/1     Running     0          25m     <ip>    studies-eks-control-plane   <none>           <none>
+kube-system                         pod/kube-proxy-7s4nc                                                 1/1     Running     0          25m     <ip>    studies-eks-worker          <none>           <none>
+kube-system                         pod/kube-proxy-xgvht                                                 1/1     Running     0          25m     <ip>    studies-eks-control-plane   <none>           <none>
+kube-system                         pod/kube-scheduler-studies-eks-control-plane                         1/1     Running     0          25m     <ip>    studies-eks-control-plane   <none>           <none>
+kueue-system                        pod/kueue-controller-manager-5759644bd8-bn6pp                        1/1     Running     0          23m     <ip>    studies-eks-worker          <none>           <none>
+load-ns                             pod/qwen-billing-7ddbdcd7d-d8tdz                                     1/1     Running     0          22m     <ip>   studies-eks-worker          <none>           <none>
+load-ns                             pod/qwen-long-6c5dcc5c74-kr7gr                                       1/1     Running     0          22m     <ip>   studies-eks-worker          <none>           <none>
+local-path-storage                  pod/local-path-provisioner-5ccdf6ffb9-snh8w                          1/1     Running     0          25m     <ip>    studies-eks-control-plane   <none>           <none>
+
+NAMESPACE                           NAME                                     STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE     VOLUMEMODE
+billing                             persistentvolumeclaim/billing-postgres   Bound    pvc-e3cb02f8-2fdf-4b0d-89d3-84c17183d0c2   1Gi        RWO            standard       <unset>                 22m     Filesystem
+control-api                         persistentvolumeclaim/postgres           Bound    pvc-9d25ef3b-e55e-402d-8eba-f4d12b7ca5f9   1Gi        RWO            standard       <unset>                 22m     Filesystem
+gpu-platform-control-plane-system   persistentvolumeclaim/usage-gateway-0    Bound    pvc-92b0d4c7-9c8a-4f98-8af8-62bb6afc6549   10Gi       RWO            standard       <unset>                 21m     Filesystem
+gpu-platform-control-plane-system   persistentvolumeclaim/usage-gateway-1    Bound    pvc-be09fb36-75fb-4aee-a581-676d3fa16fad   10Gi       RWO            standard       <unset>                 21m     Filesystem
+gpu-platform-control-plane-system   persistentvolumeclaim/usage-gateway-2    Bound    pvc-09af009b-3e50-43d0-a333-5dc53d4013e2   10Gi       RWO            standard       <unset>                 8m20s   Filesystem
