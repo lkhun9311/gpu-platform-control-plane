@@ -98,7 +98,7 @@ One key, `platform.lkhun9311.github.io/gpu-class`, in package `internal/gpuclass
 - Under a plain limit nothing changes: the class still does not place the job and four still means four of any kind.
 - Serving Pods get no class toleration here, so a namespace with class limits admits no serving Pods until inference deployments carry their class.
 - The taint is an admission key only; nodes are not tainted, so a Pod that bypasses Kueue is not kept off a class by this change.
-- No test here runs Kueue's quota arithmetic: that a full class waits and that classes do not share quota is shown only by the kind script.
+- No unit test runs Kueue's quota arithmetic: that a full class waits and that classes do not share quota is shown only by the kind script, which passed once with simulated cards (`results/2026-12-30-gpu-class-kind`).
 - Kueue v0.18.3 and v0.20.7 were compared by reading their flavor assigner, not by running both.
 - Nothing labels nodes: on EKS the node groups need the class label, which is a change to the infrastructure code and is not made here.
 - The policy controller does not watch flavors, so a Degraded policy recovers at its one minute requeue.
