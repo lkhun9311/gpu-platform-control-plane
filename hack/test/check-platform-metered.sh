@@ -63,6 +63,14 @@ else
   bad "config/argocd changed: it must deploy config/gateway and name nothing metered"
 fi
 
+# The class the claims name has to be the one the root's storage Application deploys.
+class=$(sed -n 's/^STORAGE_CLASS = "\(.*\)"$/\1/p' hack/platform-metered/render.py)
+if [ -n "$class" ] && grep -qxF "  name: $class" config/storage/storageclass.yaml && grep -q 'path: config/storage$' "$W/real/argocd-metered.yaml"; then
+  ok "the metered root deploys the StorageClass $class that the claims name"
+else
+  bad "the claims name the StorageClass '$class', which config/storage does not declare or the metered root does not deploy"
+fi
+
 # --- each rule, broken once in a copy.
 # broken NAME RULE: the copy in $W/m must be refused, and a line of the refusal must start with RULE.
 broken() {
@@ -130,6 +138,9 @@ fresh && printf '%s\n' 'patches:' '- target: {kind: StatefulSet, name: gateway}'
 
 fresh && edit config/argocd-metered/kustomization.yaml $'- patch: |-\n    $patch: delete\n    apiVersion: argoproj.io/v1alpha1\n    kind: Application\n    metadata:\n      name: gpu-platform-gateway\n      namespace: argocd\n' '' &&
   broken both-gateways-under-one-root roots
+
+fresh && edit "$PM" $'      path: /spec/volumeClaimTemplates/0/spec/storageClassName\n      value: queuelab-gp3' $'      path: /spec/volumeClaimTemplates/0/spec/storageClassName\n      value: gp2' &&
+  broken a-ledger-on-a-class-nobody-declares storage
 
 fresh && edit config/argocd/gateway.yaml 'path: config/gateway' 'path: config/platform-metered' && broken the-default-root-changed roots
 

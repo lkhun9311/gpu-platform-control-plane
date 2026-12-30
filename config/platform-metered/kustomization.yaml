@@ -89,6 +89,24 @@ patches:
       value: ClusterIP
     - op: remove
       path: /spec/ports/0/nodePort
+# --- the storage.
+# The EKS cluster marks no StorageClass as default, so a claim that names none waits there for ever.
+# config/storage declares this one, and the root's gpu-platform-storage deploys it before the platform.
+# Its reclaim policy is Delete, so whoever deletes a claim deletes the ledger or the database on it.
+- target:
+    kind: PersistentVolumeClaim
+    name: postgres|billing-postgres
+  patch: |-
+    - op: add
+      path: /spec/storageClassName
+      value: queuelab-gp3
+- target:
+    kind: StatefulSet
+    name: gateway
+  patch: |-
+    - op: add
+      path: /spec/volumeClaimTemplates/0/spec/storageClassName
+      value: queuelab-gp3
 # --- the order.
 - target:
     kind: Namespace

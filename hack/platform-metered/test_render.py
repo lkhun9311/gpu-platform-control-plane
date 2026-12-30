@@ -216,6 +216,21 @@ class Rules(unittest.TestCase):
         self.refused(docs + [twin], "unmetered")
 
 
+    def test_a_claim_names_the_class_of_the_cluster_and_none_on_kind(self):
+        def claiming(name):
+            spec = {"storageClassName": name} if name else {}
+            docs = platform() + [obj("PersistentVolumeClaim", "postgres", "control-api", -1, accessModes=["ReadWriteOnce"], **spec)]
+            by(docs, "StatefulSet", "gateway")["spec"]["volumeClaimTemplates"] = [{"metadata": {"name": "usage"}, "spec": dict(spec)}]
+            return docs
+        self.assertEqual(self.problems(claiming(render.STORAGE_CLASS)), [])
+        self.refused(claiming(None), "storage")
+        self.refused(claiming("another"), "storage")
+        self.assertEqual(len(render.check_storage(claiming(None), False)), 2)
+        self.assertEqual(render.check_storage(claiming(None), True), [])
+        self.assertEqual(len(render.check_storage(claiming(render.STORAGE_CLASS), True)), 2)
+        self.assertEqual(render.same(claiming(render.STORAGE_CLASS), claiming(None)), [])
+
+
 class Forms(unittest.TestCase):
     def test_the_kind_form_may_differ_in_images_only(self):
         base, kind = platform(), platform()

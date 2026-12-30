@@ -20,3 +20,17 @@ images:
 - name: pinned-on-deploy-branch.invalid/gpu-platform-billing
   newName: billing
   newTag: platform-metered
+# The base names the EBS class, and a kind node has no EBS: without a name the claims take the default class kind makes.
+patches:
+- target:
+    kind: PersistentVolumeClaim
+    name: postgres|billing-postgres
+  patch: |-
+    - op: remove
+      path: /spec/storageClassName
+- target:
+    kind: StatefulSet
+    name: gateway
+  patch: |-
+    - op: remove
+      path: /spec/volumeClaimTemplates/0/spec/storageClassName

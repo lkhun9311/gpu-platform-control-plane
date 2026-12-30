@@ -2,7 +2,7 @@
 """Reads what kustomize rendered for the metered platform and refuses a render that breaks one of its rules.
 
     render.py check RENDER [--kind]     the rules below, on config/platform-metered or its kind form
-    render.py same BASE KIND            the kind form differs from the base in image names only
+    render.py same BASE KIND            the kind form differs from the base in image names and storage classes only
     render.py roots DEFAULT METERED     the two Argo CD roots differ in exactly the gateway and the root itself
     render.py split RENDER DIR          writes DIR/wave-<n>.yaml and prints the waves in the order to apply them
     render.py rollouts FILE             prints kind, namespace and name of every workload whose rollout can be waited for
@@ -16,6 +16,7 @@ Every rule has a name, and a failure starts with it, so a test can tell which ru
   order           a namespace is not before what it holds, a store is not before what names it, or the gateway is not
                   after the control API
   image           an image is not pinned by digest, or in the kind form is not one of the locally built names
+  storage         a volume claim does not name the class config/storage declares, or in the kind form names one
   unmetered       a Deployment carries the gateway's labels, so it would serve behind the same Service with no ledger
   empty           the render holds no object, so nothing was checked
 
@@ -34,6 +35,8 @@ KIND_TAG = "platform-metered"
 KIND_IMAGES = {"gateway", "control-api", "billing"}
 DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
 PLACEHOLDER = "sha256:" + "0" * 64
+# The class config/storage declares; the EKS cluster has no default one, so a claim without a name waits for ever.
+STORAGE_CLASS = "queuelab-gp3"
 # A name that says its value is a credential.
 CREDENTIAL_NAME = re.compile(r"(?i)(password|passwd|token|secret|credential|private|api_?key)")
 # The variables whose name matches and whose value is a name or a switch, each with what the value is.
@@ -247,6 +250,21 @@ def check_images(docs, kind):
     return problems
 
 
+def claims(d):
+    """The specs of the volume claims an object makes: its own, or those of a StatefulSet's templates."""
+    if d["kind"] == "PersistentVolumeClaim":
+        return [d.get("spec") or {}]
+    if d["kind"] == "StatefulSet":
+        return [t.get("spec") or {} for t in (d.get("spec") or {}).get("volumeClaimTemplates") or []]
+    return []
+
+
+def check_storage(docs, kind):
+    want = None if kind else STORAGE_CLASS
+    return ["storage: %s claims a volume of class %s, not %s" % (ident(d), c.get("storageClassName"), want)
+            for d in docs for c in claims(d) if c.get("storageClassName") != want]
+
+
 def check_unmetered(docs):
     problems = []
     for d in docs:
@@ -260,16 +278,18 @@ def check(docs, tsv, kind=False):
     if not docs:
         return ["empty: the render holds no object"]
     return (check_secrets(docs) + check_secret_list(docs, tsv) + check_waves(docs) + check_order(docs)
-            + check_images(docs, kind) + check_unmetered(docs))
+            + check_images(docs, kind) + check_storage(docs, kind) + check_unmetered(docs))
 
 
 def without_images(docs):
-    """The objects as text with every container image blanked, keyed by identity."""
+    """The objects as text with every container image and storage class left out, keyed by identity."""
     out = {}
     for d in docs:
         copy = yaml.safe_load(yaml.safe_dump(d))
         for c in containers(pod_spec(copy) or {}):
             c["image"] = ""
+        for c in claims(copy):
+            c.pop("storageClassName", None)
         out[ident(d)] = yaml.safe_dump(copy, sort_keys=True)
     return out
 
@@ -277,7 +297,7 @@ def without_images(docs):
 def same(base, kind):
     a, b = without_images(base), without_images(kind)
     problems = ["same: %s is in one form only" % k for k in sorted(set(a) ^ set(b))]
-    problems += ["same: %s differs in more than its image" % k for k in sorted(set(a) & set(b)) if a[k] != b[k]]
+    problems += ["same: %s differs in more than its image and storage class" % k for k in sorted(set(a) & set(b)) if a[k] != b[k]]
     if not a:
         problems.append("same: the base holds no object")
     return problems

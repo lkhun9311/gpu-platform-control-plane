@@ -81,6 +81,10 @@ Argo CD honours waves with health only inside one Application, so the overlay is
 On kind, `hack/platform-metered/apply.sh` applies the same waves in the same order and waits for each rollout.
 The render check fails when an object has no wave, when a namespace comes after an object in it, when a store comes at or after its user, or when the gateway comes at or before the control API.
 
+The five volume claims name the StorageClass `queuelab-gp3`, which `config/storage` declares and the root deploys, because the EKS cluster has no default class.
+Its reclaim policy is `Delete`, so deleting a claim deletes the ledger or the database on it, and nothing here makes a backup.
+The kind form names no class and takes the default one that kind makes.
+
 ## The two roots
 
 | Root | Path | Deploys |
