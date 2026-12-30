@@ -230,7 +230,7 @@ func TestTheLatchKeepsItsFormAndItsSize(t *testing.T) {
 			t.Fatalf("part %q is not card/field=value", p)
 		}
 	}
-	if !strings.Contains(latch, carriedOverflowPart) {
+	if !strings.Contains(latch, carriedOverflowPrefix) {
 		t.Fatalf("latch %q does not say that parts were left out", latch)
 	}
 	// A latch that left parts out is not released by any reading, because the cards it no longer names were never read.
@@ -242,5 +242,37 @@ func TestTheLatchKeepsItsFormAndItsSize(t *testing.T) {
 	acked := decideGPUFault(scrapeOf(t, cardLines("GPU-00000199-aaaa-bbbb-cccc-0123456789ab", 0)), true, gfT0, time.Minute, latch, latch, prev)
 	if acked.latch != "" || acked.taint != -1 {
 		t.Fatalf("an acknowledgement of the latch did not release it: latch %q taint %d", acked.latch, acked.taint)
+	}
+}
+
+// An acknowledgement takes the faults it was given for and no fault that was left out of the latch since.
+// Mutation that must turn this red: write the same overflow part whatever was left out.
+func TestAnAcknowledgedOverflowDoesNotTakeALaterFault(t *testing.T) {
+	card := func(i int) string { return fmt.Sprintf("GPU-%08d", i) }
+	see := func(uuid, latch, acknowledged string) gpuFaultDecision {
+		return decideGPUFault(scrapeOf(t, cardLines(uuid, 79)), true, gfT0, time.Minute, latch, acknowledged, nil)
+	}
+	latch := ""
+	for i := range maxCarriedFaults + 2 {
+		latch = see(card(i), latch, "").latch
+	}
+	acknowledged := latch
+	if d := see(card(maxCarriedFaults+1), latch, acknowledged); d.taint != -1 {
+		t.Fatalf("the latch %q was acknowledged and still held", latch)
+	}
+	// A card nobody has seen fails and leaves, and then the acknowledged ones fail again one at a time.
+	latch = see("GPU-99999999", "", acknowledged).latch
+	for round := range 3 {
+		for i := range maxCarriedFaults + 2 {
+			d := see(card(i), latch, acknowledged)
+			if d.taint != +1 || d.latch == "" {
+				t.Fatalf("round %d, card %d: the new card's fault was taken by an earlier acknowledgement: latch %q taint %d", round, i, d.latch, d.taint)
+			}
+			latch = d.latch
+		}
+	}
+	// The same reading again changes nothing, so a held node is not written to in every reconcile.
+	if again := see(card(maxCarriedFaults+1), latch, acknowledged); again.latch != latch {
+		t.Fatalf("the latch changed without a new reading: %q, then %q", latch, again.latch)
 	}
 }

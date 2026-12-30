@@ -11,12 +11,18 @@ import (
 	"net/http/httptest"
 	"net/http/httptrace"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
 )
 
 // The request ends when the gateway ends its response, whatever its client does with the connection.
@@ -163,6 +169,50 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		Eventually(g.returned, margin).Should(Receive(), "the request was still held after its lease was lost")
 		Expect(lease.released.Load()).To(Equal(int32(1)))
 	})
+
+	// The strip writer keeps a last event that has no blank line and sends it once the engine is done.
+	// That write waits for the client like any other, so it has to end at the idle bound and with the lease too.
+	// Mutation that turns this red: stop the write watch before the last event is sent.
+	for _, by := range []string{cutShortIdle, cutShortLease} {
+		It("ends the write of a last event that has no blank line: "+by, func() {
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"" + lastContent + "\"}}]}"))
+			}))
+			DeferCleanup(up.Close)
+			s := newAdmissionServer(up.URL, tierStandard, AdmissionOff, offAdmitter{})
+			// A ledger makes the gateway ask for usage and hold back the last event until it is known not to be that.
+			store, err := usage.Open(filepath.Join(GinkgoT().TempDir(), "usage.db"))
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(store.Close)
+			recorder := usage.NewRecorder(store, 4, nil, nil)
+			DeferCleanup(recorder.Close)
+			s.RecordUsage(&UsageLedger{Store: store, Recorder: recorder})
+			s.bodyIdleTimeout = bound
+			if by == cutShortLease {
+				s.bodyIdleTimeout = time.Minute
+			}
+			lease := leased(s)
+			before := testutil.ToFloat64(responsesCutShort.WithLabelValues(testTenant, testModel, by))
+
+			w := &fullWriter{ResponseWriter: httptest.NewRecorder(), waiting: make(chan struct{}), deadline: make(chan struct{})}
+			r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(streamBody))
+			r.Header.Set("Authorization", "Bearer "+testKey)
+			ended := make(chan any, 1)
+			go func() {
+				defer func() { ended <- recover() }()
+				s.Handler().ServeHTTP(w, r)
+			}()
+			Eventually(w.waiting, fillWait).Should(BeClosed(), "the last event was never sent")
+			if by == cutShortLease {
+				close(lease.lost)
+			}
+			Eventually(ended, bound+margin).Should(Receive(Equal(http.ErrAbortHandler)), "the write of the last event was not ended as a cut")
+			Expect(lease.released.Load()).To(Equal(int32(1)))
+			Expect(testutil.ToFloat64(responsesCutShort.WithLabelValues(testTenant, testModel, by))-before).To(Equal(1.0),
+				"the response was not counted as cut short")
+		})
+	}
 
 	// The idle bound is on every proxied response, so a body that is not an event stream ends the same way.
 	It("ends a response that is not a stream within the idle bound", func() {
@@ -330,6 +380,34 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		Expect(w.set).To(HaveLen(1), "a response that was cut had its deadline taken back")
 	})
 })
+
+// lastContent marks the event a fullWriter does not take.
+const lastContent = "the last words"
+
+// fullWriter is a client's side that has no room for the last event, until a write deadline is set.
+type fullWriter struct {
+	http.ResponseWriter
+	waiting, deadline chan struct{}
+	once              sync.Once
+}
+
+func (f *fullWriter) Write(b []byte) (int, error) {
+	if !bytes.Contains(b, []byte(lastContent)) {
+		return f.ResponseWriter.Write(b)
+	}
+	close(f.waiting)
+	<-f.deadline
+	return 0, os.ErrDeadlineExceeded
+}
+
+func (f *fullWriter) Flush() {}
+
+func (f *fullWriter) SetWriteDeadline(t time.Time) error {
+	if !t.IsZero() {
+		f.once.Do(func() { close(f.deadline) })
+	}
+	return nil
+}
 
 // deadlineWriter records the write deadlines it is given.
 type deadlineWriter struct {

@@ -18,9 +18,12 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -287,10 +290,19 @@ func decideGPUFault(obs GPUFaultObservation, hasObs bool, now time.Time, staleAf
 // Sixteen is two fault fields on each of eight cards, the most a node in this platform's pools has.
 const maxCarriedFaults = 16
 
-// carriedOverflowPart stands in the latch for the parts left out past that bound.
+// carriedOverflowPrefix begins the part that stands in the latch for the parts left out past that bound.
 // It has the form of every other part and names a card no scrape carries, so no reading covers it.
 // The latch then holds until an operator acknowledges it, which is the safe side of having lost count.
-const carriedOverflowPart = "cards-not-listed/latched=1"
+//
+// Its number is a digest of what was left out, so that leaving out one more part makes another latch.
+// An acknowledgement of the latch before it then does not take a fault that nobody saw.
+const carriedOverflowPrefix = "cards-not-listed/latched="
+
+// overflowPart is the overflow part once dropped has been left out too; before is the part that stood there, or "".
+func overflowPart(before string, dropped []string) string {
+	sum := sha256.Sum256([]byte(before + "\n" + strings.Join(dropped, ",")))
+	return carriedOverflowPrefix + strconv.FormatUint(binary.BigEndian.Uint64(sum[:]), 10)
+}
 
 // heldFaults is the fault state a node is held for: the reading's faults, and the latched faults of cards the
 // reading does not carry.
@@ -311,21 +323,22 @@ func heldFaults(latched, fp string, a gpufault.Assessment) string {
 		return latched
 	}
 	var carried []string
-	overflow := false
+	overflow := ""
 	for part := range strings.SplitSeq(latched, ",") {
 		switch {
 		case part == "" || !notRead(part, a):
-		case part == carriedOverflowPart:
-			overflow = true
+		case strings.HasPrefix(part, carriedOverflowPrefix):
+			overflow = part
 		default:
 			carried = append(carried, part)
 		}
 	}
-	if len(carried) > maxCarriedFaults-1 && (overflow || len(carried) > maxCarriedFaults) {
-		carried, overflow = carried[:maxCarriedFaults-1], true
+	if len(carried) > maxCarriedFaults-1 && (overflow != "" || len(carried) > maxCarriedFaults) {
+		overflow = overflowPart(overflow, carried[maxCarriedFaults-1:])
+		carried = carried[:maxCarriedFaults-1]
 	}
-	if overflow {
-		carried = append(carried, carriedOverflowPart)
+	if overflow != "" {
+		carried = append(carried, overflow)
 	}
 	if len(carried) == 0 {
 		return fp

@@ -1108,11 +1108,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			rl.movedTo(urls[i].Host)
 		}, re)
 	}, clientCtx, &idleExpired, leaseLost)
-	wc.settle(cut)
 	pl.grant.giveBack(admitter, meta, reason, start)
-	// Before the closing event below, whose write can wait two seconds for a client that may leave meanwhile.
-	so.stopped(cut)
-	ut.endStream()
+	cut = endLastEvent(ut, so, cut, func() string { return cutShortBy(clientCtx, &idleExpired, leaseLost, cutShortClient) })
+	wc.settle(cut)
 	endEventStreamWithError(tw, rec, cut)
 	defer abortIfCutShort(cut)
 	tr.cutShort(cut)

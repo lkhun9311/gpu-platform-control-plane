@@ -63,19 +63,23 @@ func cutShortCause(proxy func(), client context.Context, idleExpired, leaseLost 
 		if p != http.ErrAbortHandler { //nolint:errorlint // ReverseProxy panics with this exact sentinel value
 			panic(p)
 		}
-		switch {
-		case idleExpired.Load():
-			cause = cutShortIdle
-		case leaseLost != nil && leaseLost.Load():
-			cause = cutShortLease
-		case client.Err() != nil:
-			cause = cutShortClient
-		default:
-			cause = cutShortUpstream
-		}
+		cause = cutShortBy(client, idleExpired, leaseLost, cutShortUpstream)
 	}()
 	proxy()
 	return ""
+}
+
+// cutShortBy names what ended a response early, and otherwise is the cause when it was none of the gateway's own endings and the client is still there.
+func cutShortBy(client context.Context, idleExpired, leaseLost *atomic.Bool, otherwise string) string {
+	switch {
+	case idleExpired.Load():
+		return cutShortIdle
+	case leaseLost != nil && leaseLost.Load():
+		return cutShortLease
+	case client.Err() != nil:
+		return cutShortClient
+	}
+	return otherwise
 }
 
 // countCutShort counts a response cut short; it does nothing for one that ran to its end.
@@ -91,6 +95,18 @@ func abortIfCutShort(cause string) {
 	if cause != "" {
 		panic(http.ErrAbortHandler)
 	}
+}
+
+// endLastEvent sends the last event the strip writer kept and returns why the response ended early, cut included.
+// The event can be more than the client's side takes, so the caller keeps its write watch on until this returns.
+// The outcome is recorded before that write, which can wait for a client that may leave meanwhile.
+func endLastEvent(ut *usageTrace, so *streamTrace, cut string, because func() string) string {
+	so.stopped(cut)
+	if ut.endStream() != nil && cut == "" {
+		cut = because()
+		so.stopped(cut)
+	}
+	return cut
 }
 
 // cutShortMessages are the reasons a client is told when the gateway ends a stream it can no longer finish.
