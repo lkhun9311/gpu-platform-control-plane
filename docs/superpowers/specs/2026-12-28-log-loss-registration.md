@@ -245,3 +245,15 @@ Smaller batches from the collector and an earlier garbage collection in the stor
 The second is a change to the product.
 No prediction, bound or rule of refutation is changed, and the whole study of 24 cells has to be run again.
 It was, at fbb2c4417 on 2026-12-30, and [every prediction held](2026-12-28-lost-log-lines-design.md#the-third-registered-run).
+
+## Amended after the third registered run
+
+| First written | What it could hide | Now |
+|---|---|---|
+| A question that the store did not answer counted as asked at any time after the fault | A watch with one matching answer and only failed questions after it says nothing of the lines that came later | Failed questions count only until the store's first answer, and from then on two answers are at most 15 s apart, up to the end of the cell |
+| A gateway with a stored start, mark or end was judged by those lines alone | One with only its start stored from long ago, and requests on both sides of the time, was not named as silent | It is judged by all the lines it has |
+
+The first makes the scorer stricter, and the third run was scored again with it: every figure and every verdict is the same.
+The second is a change to the product.
+The reports of the third run were made before it and were not made again.
+The runner is the one that made the third run.

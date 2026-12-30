@@ -188,13 +188,16 @@ def catch_up(meta, lines, watch):
     # Kubernetes gives the start in whole seconds, so it can have been up to one second later than it says.
     if any("held" in w and w["t"] < meta["store_started"] + 1 for w in asked):
         raise NoResult("the store started again after it had answered")
-    last, caught = meta["restored"], None
+    last, caught, answered = meta["restored"], None, False
     for w in asked:
         if w["t"] - last > WATCH_GAP_S:
             raise NoResult("the store was not asked often enough after the fault")
-        last = w["t"]
+        # A store that is starting fails the questions, and its first answer ends that; from then on only an answer shows what it holds.
+        if "held" in w or not answered:
+            last = w["t"]
         if "held" not in w:
             continue
+        answered = True
         if w.get("cutoff", w["t"]) > w["t"] - FRESH_S + 0.001:
             raise NoResult("the watch did not count the old lines apart")
         held, final = sum(w["old"].values()), sum(t < w["cutoff"] for t in times.values())

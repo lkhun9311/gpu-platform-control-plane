@@ -64,6 +64,8 @@ MUTANTS = (
     ("a series may begin whenever it likes", "if not inside or any(", "if inside and any("),
     ("the first minute must be scraped too", 'since = min(meta["begin"] + FOUND_S,', 'since = min(meta["begin"],'),
     ("a store that does not answer is asked for its lines", '        if "held" not in w:\n            continue\n', ""),
+    ("a question that failed after the first answer watched", 'if "held" in w or not answered:', "if True:"),
+    ("a store that is starting must answer", 'if "held" in w or not answered:', 'if "held" in w:'),
     ("the cutoff may be now", 'if w.get("cutoff", w["t"]) > w["t"] - FRESH_S + 0.001:', "if False:"),
     ("Prometheus need not answer", 'if answer.get("status") != "success":', 'if False:'),
     ("another gateway's alert counts", '(s["metric"].get("pod") == pod or s["metric"]["alertname"] == "GatewayLogNotChecked")', "True"),

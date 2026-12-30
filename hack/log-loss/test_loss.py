@@ -155,6 +155,18 @@ class Holds(unittest.TestCase):
         c.edit["watch.jsonl"] = lambda watch: [w for w in watch if w["t"] <= END - s.WATCH_GAP_S + 2]
         self.assertAlmostEqual(RESTORED + c.score()["catch_up_s"], caught)
 
+    def test_questions_that_fail_after_the_first_answer_do_not_watch(self):
+        c = Cell("store")
+        caught = RESTORED + c.score()["catch_up_s"]
+        for until in (END + 1, caught + 40):
+            with self.subTest(until=until - T0):
+                c.edit["watch.jsonl"] = lambda watch, until=until: [{"t": w["t"], "error": "URLError"} if caught + 2 < w["t"] < until else w for w in watch]
+                with self.assertRaisesRegex(s.NoResult, "the store was not asked"):
+                    c.score()
+        # One question that fails is no hole.
+        c.edit["watch.jsonl"] = lambda watch: [{"t": w["t"], "error": "URLError"} if caught + 2 < w["t"] < caught + 8 else w for w in watch]
+        self.assertAlmostEqual(RESTORED + c.score()["catch_up_s"], caught)
+
     def test_new_lines_do_not_stand_for_old_ones(self):
         """The store takes the newest lines first and the backlog ten seconds later; the totals fit long before."""
         c = Cell("store")
