@@ -99,8 +99,9 @@ A reading is whole when all of these hold.
 The record keeps three witnesses for this, for the epochs watched now, and drops them when the step is left.
 `gateways` names every process seen in the step, and now also those first seen during a hold.
 `failures` is the most failed picks each of those processes ever reported, by epoch.
-`lost` names an epoch once a process reported fewer than before, or the reader saw any of its counts go back.
-A look that would write nothing else writes these by themselves.
+`lost` names an epoch once a process reported fewer than before, the reader saw any of its counts go back, or every process together reported fewer failures than the cohort passed with.
+A look that would write nothing else writes these by themselves, also a look whose clock is behind the record and one whose counts cannot be.
+A replica that gives no answer adds a name only when the record names no process of its Pod.
 
 **The record** is one JSON annotation on the candidate, `platform.lkhun9311.github.io/release-steps`: plan, both identities, step, phase, epoch number, phase start, verdicts with their counts, and the three witnesses above.
 A record without `failures` and `lost`, as the version before them wrote it, is read as one that has seen none yet.
@@ -292,6 +293,9 @@ The design and the diff were each read by a second engine that was asked to refu
 - A gateway process is known to a cohort from the first look that reads it; the driver looks every two seconds.
 - A Pod that joins and leaves between two looks is seen by none, and neither are its counts.
 - A counter that starts again before any look read what it held looks like a process that served nothing.
+- A counter that starts again and climbs past its old value between two looks looks like one that never did; a loss is seen only by a look that falls in between.
+- The decision takes the reader's word that every process on record was read; another reader has to say `Partial` the same way.
+- One reader serves one driver loop; two looks that overlap on one reader could take the older answer for a count that went back.
 - A decision that was not written recorded nothing, so failures read only by a controller that died before its write are known to nobody.
 - A hold or a step that saw a gateway restart, join or leave cannot go on: it waits or freezes, and the release is aborted and started again.
 - A request still open in the open epoch when a step is left is not followed any further.
