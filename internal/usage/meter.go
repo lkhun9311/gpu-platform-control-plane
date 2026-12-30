@@ -168,7 +168,9 @@ type Meter struct {
 	usage *engineUsage
 	// running is set when usage came on a chunk that carried a choice, and not on the usage chunk that ends a stream.
 	running bool
-	events  int64
+	// uncounted is set when an event that may carry output came after the last usage, so that count is short of the whole.
+	uncounted bool
+	events    int64
 	// ended is set by [DONE]: the engine said the response was over.
 	ended bool
 	// finished holds the requested choice indices, 0 to want-1, that have had their finish_reason.
@@ -329,7 +331,7 @@ func (m *Meter) endLine() {
 	}
 	if over {
 		// The line was too long to keep, so the event it belongs to is dropped whole rather than read in part.
-		m.skipEvent, m.data, m.hasData = true, nil, false
+		m.skipEvent, m.uncounted, m.data, m.hasData = true, true, nil, false
 		return
 	}
 	if m.skipEvent {
@@ -345,7 +347,7 @@ func (m *Meter) endLine() {
 		m.data = append(m.data, '\n')
 	}
 	if len(m.data)+len(rest) > maxEventBytes {
-		m.skipEvent, m.data, m.hasData = true, nil, false
+		m.skipEvent, m.uncounted, m.data, m.hasData = true, true, nil, false
 		return
 	}
 	m.data = append(m.data, rest...)
@@ -402,6 +404,7 @@ func (m *Meter) dispatch() {
 		}
 		if nonEmpty(ch.Delta.Content) || nonEmpty(ch.Delta.ReasoningContent) || toolArgs {
 			m.events++
+			m.uncounted = true
 		}
 		if !nonEmpty(ch.FinishReason) {
 			continue
@@ -420,7 +423,7 @@ func (m *Meter) dispatch() {
 		// Replaced, never added.
 		// vLLM's continuous_usage_stats puts a running total on every chunk, and a final usage chunk restates the
 		// whole request, so adding them would bill the same tokens many times over.
-		m.usage, m.running = u, len(choices) > 0
+		m.usage, m.running, m.uncounted = u, len(choices) > 0, false
 	}
 }
 
@@ -429,8 +432,9 @@ func (m *Meter) dispatch() {
 // A running count does so only for a single choice that did not fail.
 // vLLM counts each choice by itself on the chunks of that choice, so with several of them the last chunk's count leaves the others out.
 // It also ends a failed stream with an error event and [DONE], and what it generated after its last count is then unknown.
+// An event that was too long to read, or one with output and no count, leaves the last count short in the same way.
 func (m *Meter) wholeCount() bool {
-	return !m.running || (m.requested() == 1 && !m.errored)
+	return !m.running || (m.requested() == 1 && !m.errored && !m.uncounted)
 }
 
 // anyAborted reports whether the engine aborted any choice of a whole JSON body.
