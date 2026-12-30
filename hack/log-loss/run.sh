@@ -428,7 +428,7 @@ one_cell() {
   in_client python3 /script/client.py dump --out "$w/stored.jsonl" --cell "$prefix" >>"$LOG" 2>&1 || return 1
   # The last start of the store: score.py must know that it did not start again while it caught up or before its lines were read.
   store_started=$(k -n "$LOGS" get pod log-store-0 -o json | jq -e '[.status.containerStatuses[].state.running.startedAt | fromdate] | max') || return 1
-  id=$(in_client python3 /script/client.py pick --load "$w/load.jsonl" --ledger "$w/ledger.jsonl" --stored "$w/stored.jsonl" --at "$at" --fault "$([ "$fault" = - ] && echo 0 || echo 1)") || return 1
+  id=$(in_client python3 /script/client.py pick --load "$w/load.jsonl" --ledger "$w/ledger.jsonl" --stored "$w/stored.jsonl" --at "$at") || return 1
   in_client python3 /script/client.py report --out "$w/report.json" --id "$id" --namespace "$SYS" >>"$LOG" 2>&1 || return 1
   k -n "$CNS" exec client -- tar -C "$w" -cf - . | tar -C "$d" -xf - || return 1
   gzip -9 <"$d/stored.jsonl" >"$d/stored.jsonl.gz"

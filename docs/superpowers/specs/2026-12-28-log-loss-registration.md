@@ -252,8 +252,12 @@ It was, at fbb2c4417 on 2026-12-30, and [every prediction held](2026-12-28-lost-
 |---|---|---|
 | A question that the store did not answer counted as asked at any time after the fault | A watch with one matching answer and only failed questions after it says nothing of the lines that came later | Failed questions count only until the store's first answer, and from then on two answers are at most 15 s apart, up to the end of the cell |
 | A gateway with a stored start, mark or end was judged by those lines alone | One with only its start stored from long ago, and requests on both sides of the time, was not named as silent | It is judged by all the lines it has |
+| A request that only the ledger proves ended when its client gave up | In a `node` cell a client that gave up after the kill took the lines of a request that had finished before it out of the count | The ledger's own time counts for it |
+| The report of a cell with a fault was asked about a request from the time of the fault | A loss more than a minute from there is outside what the report covers, and the report was then refuted for not naming it | Where lines were lost it is asked about the last request that finished before the first lost one was sent, in every cell |
+| The request was chosen among those whose answer the client saw | A cell without one stopped the runner before its evidence was copied | It is chosen among all proven requests, and among all sent ones where none is proven |
 
-The first makes the scorer stricter, and the third run was scored again with it: every figure and every verdict is the same.
+The first and the third change the scorer, and the third run was scored again with both: every figure and every verdict is the same.
 The second is a change to the product.
-The reports of the third run were made before it and were not made again.
-The runner is the one that made the third run.
+The last two change the runner.
+The reports of the third run were made before these three and were not made again.
+In 9 of its 24 cells the runner would now ask about another request, sent at most 8 s before the one it asked about.

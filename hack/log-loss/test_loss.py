@@ -52,7 +52,7 @@ class Cell:
                 self.load[rid] = {"id": rid, "tenant": t, "sent": at, "ended": at + 0.02 if ok else at + 10, "status": 200 if ok else None, "done": ok, "error": None if ok else "timeout"}
                 if not ok:
                     continue
-                self.ledger[rid] = {"id": rid, "tenant": t, "status": 200}
+                self.ledger[rid] = {"id": rid, "tenant": t, "status": 200, "ended_at": iso(at + 0.015)}
                 for msg in s.WRITES:
                     n += 1
                     self.stored.append({"_time": iso(at + 0.01), "_msg": msg, "request_id": rid, "entry_id": "e", "tenant": t, "pod": POD, "namespace": "sys", "service": "gateway", "log_writer": "w", "line_no": str(n)})
@@ -354,21 +354,23 @@ class Refuted(unittest.TestCase):
 class Pick(unittest.TestCase):
     """Which request the report is asked about."""
 
-    def pick(self, short=(), fault=0, unseen=()):
+    def pick(self, short=(), unseen=(), unproven=()):
         with tempfile.TemporaryDirectory() as d:
             with open(d + "/load", "w", encoding="utf-8") as f, open(d + "/stored", "w", encoding="utf-8") as g, open(d + "/ledger", "w", encoding="utf-8") as h:
                 for i in range(100):
                     f.write(json.dumps({"id": f"r{i}", "sent": T0 + i}) + "\n" + json.dumps({"id": f"r{i}", "ended": T0 + i + 0.5, "done": i not in unseen}) + "\n")
                     for msg in s.WRITES[: 1 if i in short else 3]:
                         g.write(json.dumps({"request_id": f"r{i}", "_msg": msg}) + "\n")
-                    h.write(json.dumps({"id": f"r{i}"}) + "\n")
+                    if i not in unproven:
+                        h.write(json.dumps({"id": f"r{i}", "ended_at": iso(T0 + i + 0.4)}) + "\n")
                 h.write(json.dumps({"pull": T0 + 200, "ok": True}) + "\n" + json.dumps({"closed": 101}) + "\n")
                 f.write(json.dumps({"closed": 200}) + "\n")
                 g.write(json.dumps({"closed": 0}) + "\n")
-            return client.pick(types.SimpleNamespace(load=d + "/load", ledger=d + "/ledger", stored=d + "/stored", at=T0 + 30, fault=fault))
+            return client.pick(types.SimpleNamespace(load=d + "/load", ledger=d + "/ledger", stored=d + "/stored", at=T0 + 30))
 
     # Mutations that turn this red: ask about the time given although lines were lost later; ask about a request that lost one.
-    def test_a_loss_where_nothing_was_broken_is_asked_about_at_its_own_time(self):
+    # The time given is that of the fault in a cell with one, and a loss long after it is outside the minute that a report covers.
+    def test_a_loss_is_asked_about_at_its_own_time(self):
         self.assertEqual(self.pick(short=range(80, 90)), "r79")
         self.assertEqual(self.pick(short=range(5)), "r0")
 
@@ -376,9 +378,15 @@ class Pick(unittest.TestCase):
     def test_a_loss_of_a_request_that_only_the_ledger_proves_is_asked_about_too(self):
         self.assertEqual(self.pick(short=[80], unseen=[80]), "r79")
 
-    def test_a_fault_or_a_whole_cell_is_asked_about_at_the_time_given(self):
+    def test_a_cell_without_a_loss_is_asked_about_at_the_time_given(self):
         self.assertEqual(self.pick(), "r34")
-        self.assertEqual(self.pick(short=range(80, 90), fault=1), "r34")
+
+    # Mutations that turn this red: choose among the requests whose end the client saw; choose among the proven ones alone.
+    def test_a_cell_whose_client_saw_no_answer_is_asked_about_too(self):
+        everything = range(100)
+        self.assertEqual(self.pick(unseen=everything), "r34")
+        self.assertEqual(self.pick(unseen=everything, short=[0]), "r0")
+        self.assertEqual(self.pick(unseen=everything, unproven=everything), "r0")
 
 
 class Refuses(unittest.TestCase):
@@ -467,6 +475,23 @@ class Refuses(unittest.TestCase):
             del c.ledger[i]
             c.load[i] |= {"done": False, "status": None, "error": "timeout"}
         self.no_result(c, f"22 of {2 * 4 * BEFORE_S + 2} requests")
+
+    # Mutation that turns this red: judge a request that only the ledger proves by the time its client gave up.
+    def test_a_request_that_the_ledger_ended_before_the_kill_is_judged_whenever_its_client_gave_up(self):
+        def with_loss(ended_at):
+            c = Cell("node")
+            i = max((r["ended"], i) for i, r in c.load.items() if r["done"] and r["ended"] < FAULT - 5)[1]
+            c.load[i] |= {"done": False, "status": None, "error": "timeout", "ended": FAULT + 5}
+            c.ledger[i]["ended_at"] = ended_at
+            c.stored = [r for r in c.stored if r["request_id"] != i]
+            c.gaps = c.gaps or [f'gateway Pod "{POD}" wrote nothing after a']
+            return sum(t["lost"] for t in c.score()["tenants"].values())
+        self.assertEqual(with_loss(iso(FAULT - 5)) - with_loss(iso(FAULT - 0.5)), 3)
+        c = Cell("node")
+        i = next(i for i, r in c.load.items() if r["ended"] < FAULT - 5)
+        c.load[i]["done"] = False
+        del c.ledger[i]["ended_at"]
+        self.no_result(c, "is no time")
 
     def test_a_gateway_that_was_not_scraped_all_the_time_is_not_taken_for_a_quiet_one(self):
         for name in ("store", "healthy", "node", "rotate", "flood"):

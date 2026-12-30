@@ -115,7 +115,10 @@ def written(d, meta, cell, sent):
         silent = before - done - held
         if len(silent) > UNSETTLED_SHARE * len(before):
             raise NoResult(f"{len(silent)} of {len(before)} requests have no answer and no row")
-        sure = {i for i in done | held if sent[i]["ended"] <= meta["fault"] - EDGE_S}
+        # A client that gave up after the kill says nothing of when the gateway finished, and the ledger does.
+        finished = {r["id"]: seconds(r.get("ended_at", "")) for r in ledger if r.get("id") in held - done}
+        finished |= {i: sent[i]["ended"] for i in done}
+        sure = {i for i, t in finished.items() if t <= meta["fault"] - EDGE_S}
         unsettled = sent.keys() - sure
     else:
         if done - held:

@@ -18,7 +18,7 @@ MUTANTS = (
     ("a load that sent too little is accepted", "if n < 0.95 * owed:", "if False:"),
     ("the ledger may hold strangers", "if held - sent.keys():", "if False:"),
     ("the ledger proves nothing", "sure = done | held\n", "sure = done\n"),
-    ("the last second of a killed gateway is expected", 'if sent[i]["ended"] <= meta["fault"] - EDGE_S}', "}"),
+    ("the last second of a killed gateway is expected", 'if t <= meta["fault"] - EDGE_S}', "}"),
     ("an answer without a row is accepted", "if done - held:", "if False:"),
     ("many unsettled requests are accepted", "if len(unsettled) > UNSETTLED_SHARE * len(sent):", "if False:"),
     ("the store may hold strangers", 'if r["request_id"] not in sent:', "if False:"),
@@ -60,6 +60,7 @@ MUTANTS = (
     ("the number may be of another check", 'for v in s["values"] if v[0] == read), default=0)', 'for v in s["values"]), default=0)'),
     ("the store may have started again", 'if any("held" in w and w["t"] < meta["store_started"] + 1 for w in asked):', "if False:"),
     ("the store started at the beginning of its second", 'meta["store_started"] + 1 for', 'meta["store_started"] for'),
+    ("the client says when a request of the ledger ended", 'seconds(r.get("ended_at", ""))', 'sent[r["id"]]["ended"]'),
     ("the check may have left the last lines out", 'if checked < max(sent[i]["ended"] for i in sure) + SETTLE_S:', "if False:"),
     ("a series may begin whenever it likes", "if not inside or any(", "if inside and any("),
     ("the first minute must be scraped too", 'since = min(meta["begin"] + FOUND_S,', 'since = min(meta["begin"],'),
@@ -94,9 +95,9 @@ MUTANTS = (
 )
 # The report is asked about one request, and one from before the loss would say that a named loss was not named.
 CLIENT_MUTANTS = (
-    ("a loss is asked about at a time before it", "before = min(sent[i] for i in lost)", "pass"),
-    ("a request that only the ledger proves is left out", "lost = [i for i in proven", "lost = [i for i in ended"),
-    ("a fault is asked about at the first loss", "    if not a.fault:", "    if True:"),
+    ("a loss is asked about at a time before it", "min(sent[i] for i in lost) if lost else a.at + 5", "a.at + 5"),
+    ("a request that only the ledger proves is left out", "{i: seconds(t) for i, t in proven.items() if i in sent} | ended", "ended"),
+    ("a cell without a proven request stops the runner", "for i in ended or sent)", "for i in ended)"),
 )
 
 

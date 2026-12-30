@@ -167,35 +167,40 @@ def dump(a):
     out.close()
 
 
-def pick(a):
-    """The last request that was answered in full before the time a report is wanted of.
+def seconds(text):
+    """Seconds since 1970 of a time of the ledger, whose fraction can have more digits than Python reads."""
+    whole, _, rest = text.removesuffix("Z").partition(".")
+    return datetime.datetime.fromisoformat(whole + "+00:00").timestamp() + float("0." + (rest or "0"))
 
-    A cell with a fault says that time itself.
-    Where nothing was broken it is the first loss, because a report on a request from before it has no reason to name one.
+
+def pick(a):
+    """The last request that was finished before the time a report is wanted of.
+
+    Where lines were lost it is the first loss, because a report covers a minute around its request and names no loss outside it.
+    Where none was lost it is the time given, which is that of the fault in a cell that has one.
     A loss of the first request of all is asked about by that request itself.
     """
-    ended, sent, have = {}, {}, {}
+    sent, ended, have = {}, {}, {}
+    # The ledger proves a request too whose answer the client did not see to its end, and score.py counts its lines.
+    with open(a.ledger, encoding="utf-8") as f:
+        proven = {r["id"]: r["ended_at"] for r in map(json.loads, f) if "ended_at" in r}
     with open(a.load, encoding="utf-8") as f:
         for r in map(json.loads, f):
             if "sent" in r:
                 sent[r["id"]] = r["sent"]
             elif r.get("done"):
                 ended[r["id"]] = r["ended"]
-    before = a.at + 5
-    if not a.fault:
-        with open(a.stored, encoding="utf-8") as f:
-            for r in map(json.loads, f):
-                if "_msg" in r:
-                    have.setdefault(r["request_id"], set()).add(r["_msg"])
-        # The ledger proves a request too whose answer the client did not see to its end, and score.py counts its lines.
-        with open(a.ledger, encoding="utf-8") as f:
-            proven = ended.keys() | {r["id"] for r in map(json.loads, f) if r.get("id") in sent}
-        lost = [i for i in proven if len(have.get(i, ())) < 3]
-        if lost:
-            before = min(sent[i] for i in lost)
+    ended = {i: seconds(t) for i, t in proven.items() if i in sent} | ended
+    with open(a.stored, encoding="utf-8") as f:
+        for r in map(json.loads, f):
+            if "_msg" in r:
+                have.setdefault(r["request_id"], set()).add(r["_msg"])
+    lost = [i for i in ended if len(have.get(i, ())) < 3]
+    before = min(sent[i] for i in lost) if lost else a.at + 5
     earlier = [(t, i) for i, t in ended.items() if t < before]
-    # The first request of all can be the one that lost a line, and then no other one was answered before it.
-    return max(earlier)[1] if earlier else min((sent[i], i) for i in ended)[1]
+    # The first request of all can be the one that lost a line, and then no other one was finished before it.
+    # Without a proven request the scorer gives no result, and any request will do to keep the evidence of the cell.
+    return max(earlier)[1] if earlier else min((sent[i], i) for i in ended or sent)[1]
 
 
 def report(a):
@@ -222,7 +227,6 @@ def main():
     p.add_argument("--load", default="")
     p.add_argument("--stored", default="")
     p.add_argument("--at", type=float, default=0)
-    p.add_argument("--fault", type=int, default=0)
     a = p.parse_args()
     {"load": load, "ledger": ledger, "watch": watch, "dump": dump, "pick": lambda a: print(pick(a)), "report": report}[a.command](a)
 
