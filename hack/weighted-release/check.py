@@ -16,7 +16,7 @@ FIRST_WEIGHT = 10
 GATEWAYS = 2
 ROLLBACK_BOUND_S = 10
 # The longest the client may be silent inside an interval a check speaks about.
-# The load sends 20 requests a second, and a request that hangs is given up after 10 seconds by one of four workers.
+# The load sends 20 requests a second and waits for no answer before the next one, so a longer silence is the client's own.
 MAX_SILENCE_S = 2
 
 

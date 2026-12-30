@@ -40,41 +40,35 @@ def main():
     ap.add_argument("--words", required=True, help="the words the deployments say, comma separated")
     ap.add_argument("--rows", required=True)
     ap.add_argument("--stop-file", required=True)
-    ap.add_argument("--rate", type=float, default=20.0, help="requests a second over all workers")
-    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--rate", type=float, default=20.0, help="requests a second")
     ap.add_argument("--max-s", type=float, default=900.0)
     ap.add_argument("--timeout", type=float, default=10.0)
     a = ap.parse_args()
     words = a.words.split(",")
     lock = threading.Lock()
     deadline = time.time() + a.max_s
-    gap = a.workers / a.rate
-
     crashed = []
 
     with open(a.rows, "a", buffering=1) as out:
-        def work(offset):
+        def send():
             try:
-                send(offset)
-            except BaseException as e:
-                # A thread's exception ends the thread alone, and the other workers would hide the missing share of the load.
-                crashed.append(e)
-                raise
-
-        def send(offset):
-            nxt = time.time() + offset
-            while time.time() < deadline and not os.path.exists(a.stop_file) and not crashed:
-                wait = nxt - time.time()
-                if wait > 0:
-                    time.sleep(wait)
-                nxt = max(nxt + gap, time.time())
                 row = one(a.url, a.key, a.model, words, a.timeout)
                 with lock:
                     out.write(json.dumps(row) + "\n")
+            except BaseException as e:
+                # A thread's exception ends the thread alone, and the other requests would hide the missing one.
+                crashed.append(e)
+                raise
 
-        threads = [threading.Thread(target=work, args=(i * gap / a.workers,)) for i in range(a.workers)]
-        for t in threads:
+        # Each request has a thread of its own, so requests that wait for a gateway that is gone hold back no later one.
+        # A request ends at its timeout, so about rate times timeout of them wait at once.
+        threads, nxt = [], time.time()
+        while time.time() < deadline and not os.path.exists(a.stop_file) and not crashed:
+            t = threading.Thread(target=send)
             t.start()
+            threads = [x for x in threads if x.is_alive()] + [t]
+            nxt = max(nxt + 1 / a.rate, time.time())
+            time.sleep(max(0.0, nxt - time.time()))
         for t in threads:
             t.join()
     if crashed:

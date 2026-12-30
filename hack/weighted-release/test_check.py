@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -133,6 +134,30 @@ class CheckTest(unittest.TestCase):
                     loadgen.main()
             self.assertEqual(e.exception.code, 4)
             self.assertLess(len(calls), 20)
+
+    # A gateway that is gone holds the requests it had until their timeout.
+    # Mutation that turns this red: join each request's thread before the next one starts.
+    def test_requests_that_hang_hold_back_no_later_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            sent, release = [], threading.Event()
+
+            def one(*a):
+                sent.append(time.time())
+                if len(sent) == 40:
+                    release.set()
+                release.wait(5)
+                return {"sent": sent[-1]}
+
+            argv = ["loadgen.py", "--url", "u", "--key", "k", "--model", "m", "--words", "a", "--rows", d + "/rows", "--stop-file", d + "/stop",
+                    "--rate", "100", "--max-s", "1"]
+            with mock.patch.object(loadgen, "one", one), mock.patch.object(sys, "argv", argv):
+                with self.assertRaises(SystemExit) as e:
+                    loadgen.main()
+            self.assertEqual(e.exception.code, 3)
+            self.assertGreaterEqual(len(sent), 40)
+            self.assertLess(sent[39] - sent[0], 2)
+            with open(d + "/rows") as rows:
+                self.assertEqual(len(rows.readlines()), len(sent))
 
     # Mutation that turns this red: drop covered from the loop over the steps.
     def test_a_silent_client_inside_a_measured_step_fails(self):
