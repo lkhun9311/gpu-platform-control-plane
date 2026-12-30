@@ -1,7 +1,7 @@
 {
   "weight": 0,
-  "epoch": "failing-3fba2f74.2",
-  "affected": 2,
+  "epoch": "failing-e91e7e5d.2",
+  "affected": 5,
   "record": {
     "release": "failing",
     "plan": {
@@ -26,12 +26,12 @@
     },
     "candidate": {
       "name": "m-failing-c",
-      "uid": "3241c178-b09a-4307-8ccd-ec7db4a49849",
+      "uid": "9cf61deb-96b1-4ad4-b69e-39825af15173",
       "digest": "37071c50ee7cbb9e"
     },
     "stable": {
       "name": "m-failing",
-      "uid": "0758a7b2-c0cf-430e-8a17-8cc1e091fbf6",
+      "uid": "8f40a52c-3435-476a-99ee-e0d43c087469",
       "digest": "04c27929fe09fd5b"
     },
     "candidateArtifact": "stub://profile/m-failing/r2?tokens=2\u0026fail-status=503",
@@ -41,25 +41,30 @@
     "step": 0,
     "seq": 2,
     "gateways": [
-      "67f58a74-cc24-4bb5-9bf8-4141b9b25fc7@1798569956.44",
-      "f8519fea-3dd7-4e87-96ff-8170176d1b8f@1798569956.45"
+      "01110138-21a4-498a-9d93-99e8d810db8c@1798625421.01",
+      "f3ac9235-5296-428c-847f-58a27e259cf9@1798625421.02"
     ],
-    "stepSince": "2026-12-29T18:48:08.890277842Z",
-    "since": "2026-12-29T18:48:10.307496754Z",
+    "failures": {
+      "failing-e91e7e5d.1": {
+        "f3ac9235-5296-428c-847f-58a27e259cf9@1798625421.02": 1
+      }
+    },
+    "stepSince": "2026-12-30T10:12:36.954080085Z",
+    "since": "2026-12-30T10:12:39.819393448Z",
     "reason": "error-rate",
     "cause": "error-rate",
     "verdicts": [
       {
         "step": 0,
         "weight": 10,
-        "epoch": "failing-3fba2f74.1",
+        "epoch": "failing-e91e7e5d.1",
         "verdict": "fail",
         "reason": "error-rate",
-        "started": 2,
+        "started": 5,
         "ok": 0,
-        "failed": 2,
+        "failed": 5,
         "unjudged": 0,
-        "at": "2026-12-29T18:48:10.307496754Z"
+        "at": "2026-12-30T10:12:39.819393448Z"
       }
     ]
   }

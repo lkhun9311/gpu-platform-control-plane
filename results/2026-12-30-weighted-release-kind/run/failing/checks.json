@@ -3,6 +3,11 @@
  "result": "pass",
  "checks": [
   {
+   "check": "the client sent until it was told to stop",
+   "ok": true,
+   "found": 0
+  },
+  {
    "check": "the candidate was rolled back",
    "ok": true,
    "found": [
@@ -25,61 +30,62 @@
    "check": "the weight never went above the first step",
    "ok": true,
    "found": [
-    "0/37071c50ee7cbb9e/failing-3fba2f74.2",
-    "10/37071c50ee7cbb9e/failing-3fba2f74.1"
+    "0/37071c50ee7cbb9e/failing-e91e7e5d.2",
+    "10/37071c50ee7cbb9e/failing-e91e7e5d.1"
    ]
   },
   {
    "check": "before the rollback the client's failed answers are at most the first weight's share of its requests, and one for each gateway process",
    "ok": true,
    "found": [
-    2,
-    4.9,
-    29
+    5,
+    7.7,
+    57
    ]
   },
   {
    "check": "the weight was seen at 0 within 10 seconds of the first failed answer",
    "ok": true,
-   "found": 0.7
+   "found": 2.4
   },
   {
    "check": "from three seconds after the rollback every answer is the old revision's",
    "ok": true,
    "found": {
     "share": 0.0,
-    "of": 263
+    "of": 258
    }
   },
   {
    "check": "the record's count of touched requests is the client's count of failed answers",
    "ok": true,
    "found": [
-    2,
-    2
+    5,
+    5
    ]
   }
  ],
  "figures": {
-  "requests": 454,
+  "requests": 480,
   "phase": "rolled-back",
   "weight": 0,
   "decisionsWritten": [
-   "roll-back failing-3fba2f74.2"
+   "witness failing-e91e7e5d.1",
+   "roll-back failing-e91e7e5d.2"
   ],
   "failedShareBeforeRollback": {
-   "share": 0.06896551724137931,
-   "of": 29,
-   "failed": 2,
-   "seconds": 1.4
+   "share": 0.08771929824561403,
+   "of": 57,
+   "failed": 5,
+   "seconds": 2.9
   },
-  "failedAllowedBeforeRollback": 4.9,
-  "secondsFromFirstFailureToRollback": 0.7,
+  "failedAllowedBeforeRollback": 7.7,
+  "secondsFromFirstFailureToRollback": 2.4,
   "requestsNotStableAfterRollback": {
    "share": 0.0,
-   "of": 263
+   "of": 258
   },
-  "clientFailures": 2,
-  "recordAffected": 2
+  "clientFailures": 5,
+  "recordAffected": 5
  }
 }

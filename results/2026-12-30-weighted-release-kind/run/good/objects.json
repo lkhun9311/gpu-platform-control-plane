@@ -8,15 +8,15 @@
                 "annotations": {
                     "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"platform.lkhun9311.github.io/v1\",\"kind\":\"InferenceDeployment\",\"metadata\":{\"annotations\":{},\"labels\":{\"platform.lkhun9311.github.io/release-owner\":\"control-api\"},\"name\":\"m-good\",\"namespace\":\"serving\"},\"spec\":{\"gpuCount\":0,\"image\":\"benchharness:weighted-release\",\"model\":{\"name\":\"m-good\",\"storageUri\":\"stub://profile/m-good/r1?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=stable\"},\"port\":8090,\"replicas\":1}}\n"
                 },
-                "creationTimestamp": "2026-12-29T18:46:10Z",
+                "creationTimestamp": "2026-12-30T10:10:36Z",
                 "generation": 1,
                 "labels": {
                     "platform.lkhun9311.github.io/release-owner": "control-api"
                 },
                 "name": "m-good",
                 "namespace": "serving",
-                "resourceVersion": "1130",
-                "uid": "15b59691-da3b-4486-907d-89259a02a649"
+                "resourceVersion": "1145",
+                "uid": "a6b70a74-d757-473c-9a2b-1f30dbfc565e"
             },
             "spec": {
                 "gpuCount": 0,
@@ -31,7 +31,7 @@
             "status": {
                 "conditions": [
                     {
-                        "lastTransitionTime": "2026-12-29T18:46:11Z",
+                        "lastTransitionTime": "2026-12-30T10:10:38Z",
                         "message": "all replicas ready",
                         "observedGeneration": 1,
                         "reason": "MinimumReplicasAvailable",
@@ -51,18 +51,18 @@
             "metadata": {
                 "annotations": {
                     "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"platform.lkhun9311.github.io/v1\",\"kind\":\"InferenceDeployment\",\"metadata\":{\"annotations\":{},\"labels\":{\"platform.lkhun9311.github.io/release-owner\":\"control-api\"},\"name\":\"m-good-c\",\"namespace\":\"serving\"},\"spec\":{\"gpuCount\":0,\"image\":\"benchharness:weighted-release\",\"model\":{\"name\":\"m-good\",\"storageUri\":\"stub://profile/m-good/r2?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=candidate\"},\"port\":8090,\"replicas\":1}}\n",
-                    "platform.lkhun9311.github.io/release-steps": "{\"release\":\"good\",\"plan\":{\"steps\":[{\"weight\":10,\"observe\":25000000000},{\"weight\":50,\"observe\":25000000000},{\"weight\":100,\"observe\":25000000000}],\"minSamples\":20,\"maxErrorPermille\":50,\"grace\":20000000000,\"proofMaxAge\":60000000000},\"candidate\":{\"name\":\"m-good-c\",\"uid\":\"ae6ab399-2e1f-46bf-be78-bf2c8d87a853\",\"digest\":\"fb6e1f86276e1b5f\"},\"stable\":{\"name\":\"m-good\",\"uid\":\"15b59691-da3b-4486-907d-89259a02a649\",\"digest\":\"18348b94e599788d\"},\"candidateArtifact\":\"stub://profile/m-good/r2?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=candidate\",\"stableArtifact\":\"stub://profile/m-good/r1?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=stable\",\"stableReplicas\":1,\"phase\":\"completed\",\"step\":2,\"seq\":6,\"gateways\":[\"67f58a74-cc24-4bb5-9bf8-4141b9b25fc7@1798569956.44\",\"f8519fea-3dd7-4e87-96ff-8170176d1b8f@1798569956.45\"],\"stepSince\":\"2026-12-29T18:47:18.30704791Z\",\"since\":\"2026-12-29T18:47:46.304936792Z\",\"verdicts\":[{\"step\":0,\"weight\":10,\"epoch\":\"good-968f65e9.1\",\"verdict\":\"pass\",\"started\":51,\"ok\":51,\"failed\":0,\"unjudged\":0,\"at\":\"2026-12-29T18:46:50.309590208Z\"},{\"step\":1,\"weight\":50,\"epoch\":\"good-968f65e9.3\",\"verdict\":\"pass\",\"started\":259,\"ok\":259,\"failed\":0,\"unjudged\":0,\"at\":\"2026-12-29T18:47:18.30704791Z\"},{\"step\":2,\"weight\":100,\"epoch\":\"good-968f65e9.5\",\"verdict\":\"pass\",\"started\":520,\"ok\":520,\"failed\":0,\"unjudged\":0,\"at\":\"2026-12-29T18:47:46.304936792Z\"}]}",
-                    "platform.lkhun9311.github.io/traffic-weight": "100/fb6e1f86276e1b5f/good-968f65e9.6"
+                    "platform.lkhun9311.github.io/release-steps": "{\"release\":\"good\",\"plan\":{\"steps\":[{\"weight\":10,\"observe\":25000000000},{\"weight\":50,\"observe\":25000000000},{\"weight\":100,\"observe\":25000000000}],\"minSamples\":20,\"maxErrorPermille\":50,\"grace\":20000000000,\"proofMaxAge\":60000000000},\"candidate\":{\"name\":\"m-good-c\",\"uid\":\"f5d4ded8-25e1-4a36-8e0d-372f598af05d\",\"digest\":\"fb6e1f86276e1b5f\"},\"stable\":{\"name\":\"m-good\",\"uid\":\"a6b70a74-d757-473c-9a2b-1f30dbfc565e\",\"digest\":\"18348b94e599788d\"},\"candidateArtifact\":\"stub://profile/m-good/r2?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=candidate\",\"stableArtifact\":\"stub://profile/m-good/r1?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=stable\",\"stableReplicas\":1,\"phase\":\"completed\",\"step\":2,\"seq\":6,\"gateways\":[\"01110138-21a4-498a-9d93-99e8d810db8c@1798625421.01\",\"f3ac9235-5296-428c-847f-58a27e259cf9@1798625421.02\"],\"stepSince\":\"2026-12-30T10:11:45.817134923Z\",\"since\":\"2026-12-30T10:12:13.950937789Z\",\"verdicts\":[{\"step\":0,\"weight\":10,\"epoch\":\"good-becf6eb8.1\",\"verdict\":\"pass\",\"started\":51,\"ok\":51,\"failed\":0,\"unjudged\":0,\"at\":\"2026-12-30T10:11:17.817281452Z\"},{\"step\":1,\"weight\":50,\"epoch\":\"good-becf6eb8.3\",\"verdict\":\"pass\",\"started\":259,\"ok\":259,\"failed\":0,\"unjudged\":0,\"at\":\"2026-12-30T10:11:45.817134923Z\"},{\"step\":2,\"weight\":100,\"epoch\":\"good-becf6eb8.5\",\"verdict\":\"pass\",\"started\":520,\"ok\":520,\"failed\":0,\"unjudged\":0,\"at\":\"2026-12-30T10:12:13.950937789Z\"}]}",
+                    "platform.lkhun9311.github.io/traffic-weight": "100/fb6e1f86276e1b5f/good-becf6eb8.6"
                 },
-                "creationTimestamp": "2026-12-29T18:46:14Z",
+                "creationTimestamp": "2026-12-30T10:10:42Z",
                 "generation": 1,
                 "labels": {
                     "platform.lkhun9311.github.io/release-owner": "control-api"
                 },
                 "name": "m-good-c",
                 "namespace": "serving",
-                "resourceVersion": "1404",
-                "uid": "ae6ab399-2e1f-46bf-be78-bf2c8d87a853"
+                "resourceVersion": "1403",
+                "uid": "f5d4ded8-25e1-4a36-8e0d-372f598af05d"
             },
             "spec": {
                 "gpuCount": 0,
@@ -77,7 +77,7 @@
             "status": {
                 "conditions": [
                     {
-                        "lastTransitionTime": "2026-12-29T18:46:15Z",
+                        "lastTransitionTime": "2026-12-30T10:10:43Z",
                         "message": "all replicas ready",
                         "observedGeneration": 1,
                         "reason": "MinimumReplicasAvailable",

@@ -1,6 +1,6 @@
 {
   "weight": 100,
-  "epoch": "good-968f65e9.6",
+  "epoch": "good-becf6eb8.6",
   "affected": 0,
   "record": {
     "release": "good",
@@ -26,12 +26,12 @@
     },
     "candidate": {
       "name": "m-good-c",
-      "uid": "ae6ab399-2e1f-46bf-be78-bf2c8d87a853",
+      "uid": "f5d4ded8-25e1-4a36-8e0d-372f598af05d",
       "digest": "fb6e1f86276e1b5f"
     },
     "stable": {
       "name": "m-good",
-      "uid": "15b59691-da3b-4486-907d-89259a02a649",
+      "uid": "a6b70a74-d757-473c-9a2b-1f30dbfc565e",
       "digest": "18348b94e599788d"
     },
     "candidateArtifact": "stub://profile/m-good/r2?tokens=2\u0026ttft-ms=5\u0026itl-ms=2\u0026say=candidate",
@@ -41,44 +41,44 @@
     "step": 2,
     "seq": 6,
     "gateways": [
-      "67f58a74-cc24-4bb5-9bf8-4141b9b25fc7@1798569956.44",
-      "f8519fea-3dd7-4e87-96ff-8170176d1b8f@1798569956.45"
+      "01110138-21a4-498a-9d93-99e8d810db8c@1798625421.01",
+      "f3ac9235-5296-428c-847f-58a27e259cf9@1798625421.02"
     ],
-    "stepSince": "2026-12-29T18:47:18.30704791Z",
-    "since": "2026-12-29T18:47:46.304936792Z",
+    "stepSince": "2026-12-30T10:11:45.817134923Z",
+    "since": "2026-12-30T10:12:13.950937789Z",
     "verdicts": [
       {
         "step": 0,
         "weight": 10,
-        "epoch": "good-968f65e9.1",
+        "epoch": "good-becf6eb8.1",
         "verdict": "pass",
         "started": 51,
         "ok": 51,
         "failed": 0,
         "unjudged": 0,
-        "at": "2026-12-29T18:46:50.309590208Z"
+        "at": "2026-12-30T10:11:17.817281452Z"
       },
       {
         "step": 1,
         "weight": 50,
-        "epoch": "good-968f65e9.3",
+        "epoch": "good-becf6eb8.3",
         "verdict": "pass",
         "started": 259,
         "ok": 259,
         "failed": 0,
         "unjudged": 0,
-        "at": "2026-12-29T18:47:18.30704791Z"
+        "at": "2026-12-30T10:11:45.817134923Z"
       },
       {
         "step": 2,
         "weight": 100,
-        "epoch": "good-968f65e9.5",
+        "epoch": "good-becf6eb8.5",
         "verdict": "pass",
         "started": 520,
         "ok": 520,
         "failed": 0,
         "unjudged": 0,
-        "at": "2026-12-29T18:47:46.304936792Z"
+        "at": "2026-12-30T10:12:13.950937789Z"
       }
     ]
   }

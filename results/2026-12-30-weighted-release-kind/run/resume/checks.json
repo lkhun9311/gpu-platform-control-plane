@@ -3,6 +3,11 @@
  "result": "pass",
  "checks": [
   {
+   "check": "the client sent until it was told to stop",
+   "ok": true,
+   "found": 0
+  },
+  {
    "check": "the release completed",
    "ok": true,
    "found": "completed"
@@ -18,17 +23,17 @@
    "found": [
     [
      0,
-     "resume-53775347.1",
+     "resume-097a2387.1",
      "pass"
     ],
     [
      1,
-     "resume-53775347.3",
+     "resume-097a2387.3",
      "pass"
     ],
     [
      2,
-     "resume-53775347.5",
+     "resume-097a2387.5",
      "pass"
     ]
    ]
@@ -37,12 +42,12 @@
    "check": "no decision was written twice",
    "ok": true,
    "found": [
-    "close-epoch resume-53775347.4",
-    "advance resume-53775347.5",
-    "close-epoch resume-53775347.6",
-    "complete resume-53775347.6",
-    "close-epoch resume-53775347.2",
-    "advance resume-53775347.3"
+    "close-epoch resume-097a2387.4",
+    "advance resume-097a2387.5",
+    "close-epoch resume-097a2387.6",
+    "complete resume-097a2387.6",
+    "close-epoch resume-097a2387.2",
+    "advance resume-097a2387.3"
    ]
   },
   {
@@ -55,7 +60,7 @@
    "ok": true,
    "found": {
     "share": 1.0,
-    "of": 154
+    "of": 163
    }
   },
   {
@@ -64,12 +69,27 @@
    "found": 0
   },
   {
+   "check": "the client was never silent for more than 2 seconds while weight 10 was measured",
+   "ok": true,
+   "found": 0.05
+  },
+  {
+   "check": "the client was never silent for more than 2 seconds while weight 50 was measured",
+   "ok": true,
+   "found": 0.05
+  },
+  {
+   "check": "the client was never silent for more than 2 seconds while weight 100 was measured",
+   "ok": true,
+   "found": 0.05
+  },
+  {
    "check": "the client saw the candidate's share within 5 points of weight 10",
    "ok": true,
    "found": {
     "weight": 10,
-    "share": 0.1,
-    "of": 460
+    "share": 0.09850107066381156,
+    "of": 467
    }
   },
   {
@@ -77,8 +97,8 @@
    "ok": true,
    "found": {
     "weight": 50,
-    "share": 0.4989106753812636,
-    "of": 459
+    "share": 0.49891540130151846,
+    "of": 461
    }
   },
   {
@@ -87,16 +107,16 @@
    "found": {
     "weight": 100,
     "share": 1.0,
-    "of": 455
+    "of": 450
    }
   },
   {
    "check": "the driver was killed inside a step, and another process finished the release",
    "ok": true,
    "found": {
-    "at": 1798570151.8236547,
-    "podBefore": "release-steps-6648c6f856-kfth5",
-    "podAfter": "release-steps-6648c6f856-4jnt5",
+    "at": 1798625621.5453432,
+    "podBefore": "release-steps-5548777d59-pqtg2",
+    "podAfter": "release-steps-5548777d59-g9d7r",
     "phaseAtKill": "observing",
     "stepAtKill": 1
    }
@@ -105,49 +125,49 @@
    "check": "decisions were written by both driver processes",
    "ok": true,
    "found": [
-    "release-steps-6648c6f856-4jnt5",
-    "release-steps-6648c6f856-kfth5"
+    "release-steps-5548777d59-g9d7r",
+    "release-steps-5548777d59-pqtg2"
    ]
   }
  ],
  "figures": {
-  "requests": 2008,
+  "requests": 2025,
   "phase": "completed",
   "weight": 100,
   "decisionsWritten": [
-   "close-epoch resume-53775347.4",
-   "advance resume-53775347.5",
-   "close-epoch resume-53775347.6",
-   "complete resume-53775347.6",
-   "close-epoch resume-53775347.2",
-   "advance resume-53775347.3"
+   "close-epoch resume-097a2387.4",
+   "advance resume-097a2387.5",
+   "close-epoch resume-097a2387.6",
+   "complete resume-097a2387.6",
+   "close-epoch resume-097a2387.2",
+   "advance resume-097a2387.3"
   ],
   "candidateShareAfterCompletion": {
    "share": 1.0,
-   "of": 154
+   "of": 163
   },
   "failedRequests": 0,
   "candidateShareByStep": [
    {
     "weight": 10,
-    "share": 0.1,
-    "of": 460
+    "share": 0.09850107066381156,
+    "of": 467
    },
    {
     "weight": 50,
-    "share": 0.4989106753812636,
-    "of": 459
+    "share": 0.49891540130151846,
+    "of": 461
    },
    {
     "weight": 100,
     "share": 1.0,
-    "of": 455
+    "of": 450
    }
   ],
   "driverKilled": {
-   "at": 1798570151.8236547,
-   "podBefore": "release-steps-6648c6f856-kfth5",
-   "podAfter": "release-steps-6648c6f856-4jnt5",
+   "at": 1798625621.5453432,
+   "podBefore": "release-steps-5548777d59-pqtg2",
+   "podAfter": "release-steps-5548777d59-g9d7r",
    "phaseAtKill": "observing",
    "stepAtKill": 1
   }

@@ -1,4 +1,4 @@
-commit 82dc9507c816e491df1e92858e6b45daafdd7e25, dirty files: 0, scenarios: good failing resume evidence unproven
+commit 46ebdf79253400c018f700af6a1c929bb09f31b5, dirty files: 0, scenarios: good failing resume evidence unproven
 == build
 + make docker-build IMG=controller:weighted-release
 docker build -t controller:weighted-release .
@@ -6,10 +6,10 @@ docker build -t controller:weighted-release .
 
 #1 [internal] load build definition from Dockerfile
 #1 transferring dockerfile: 1.73kB done
-#1 DONE 0.0s
+#1 DONE 0.1s
 
 #2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-#2 DONE 0.0s
+#2 DONE 0.1s
 
 #3 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
 #3 DONE 1.2s
@@ -18,17 +18,20 @@ docker build -t controller:weighted-release .
 #4 transferring context: 643B done
 #4 DONE 0.1s
 
-#5 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
-#5 resolve docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb 0.0s done
+#5 [internal] load build context
 #5 DONE 0.0s
 
-#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
-#6 DONE 0.0s
+#6 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+#6 resolve docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb 0.1s done
+#6 DONE 0.1s
 
-#7 [internal] load build context
-#7 transferring context: 73.73kB done
-#7 DONE 0.0s
+#7 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.1s done
+#7 DONE 0.1s
+
+#5 [internal] load build context
+#5 transferring context: 20.05kB done
+#5 DONE 0.0s
 
 #8 [builder 2/7] WORKDIR /workspace
 #8 CACHED
@@ -36,31 +39,32 @@ docker build -t controller:weighted-release .
 #9 [builder 3/7] COPY go.mod go.mod
 #9 CACHED
 
-#10 [builder 4/7] COPY go.sum go.sum
+#10 [builder 6/7] COPY . .
 #10 CACHED
 
-#11 [builder 5/7] RUN go mod download
+#11 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o manager cmd/main.go
 #11 CACHED
 
-#12 [builder 6/7] COPY . .
-#12 DONE 0.1s
+#12 [builder 4/7] COPY go.sum go.sum
+#12 CACHED
 
-#13 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o manager cmd/main.go
-#13 DONE 14.8s
+#13 [builder 5/7] RUN go mod download
+#13 CACHED
 
 #14 [stage-1 2/3] COPY --from=builder /workspace/manager .
 #14 CACHED
 
 #15 exporting to image
 #15 exporting layers done
-#15 exporting manifest sha256:6611114256bb2892fa16ef0619f27888d245e3813d0b2bf84223e58c5cadd43b done
-#15 exporting config sha256:887034ce459f2ab9ceedb37b1e1cfbbd80023ce78793cb3963d653f80da26651 done
-#15 exporting attestation manifest sha256:cd5af070e8a2a64c9abe62d943a2b4c1024918d6d9013d5d4ab9f282526e9a96 0.1s done
-#15 exporting manifest list sha256:d4c6f94383323bfdf0a8dec4f84f6b32febe821b337a37ba35cc2be79724d1fe
-#15 exporting manifest list sha256:d4c6f94383323bfdf0a8dec4f84f6b32febe821b337a37ba35cc2be79724d1fe 0.0s done
+#15 exporting manifest sha256:f0a333e8e816a3099f7d0ef373f3e49ad1504c2e5fa5c490132cce9155f1a141 done
+#15 exporting config sha256:b70df3fdf9b1723a80062651a0ed285e0e5849b7091daa80981b1176fa94720a done
+#15 exporting attestation manifest sha256:dd50b129480d67654e1ed34f4d3dc95b5bbc02ba3ae4457bfc8b4cc18b8557cf
+#15 exporting attestation manifest sha256:dd50b129480d67654e1ed34f4d3dc95b5bbc02ba3ae4457bfc8b4cc18b8557cf 0.2s done
+#15 exporting manifest list sha256:82e3724fa4e19867a9cf24fea7802680b9a6a3c482fd8b73c23a6014f4b7cb25
+#15 exporting manifest list sha256:82e3724fa4e19867a9cf24fea7802680b9a6a3c482fd8b73c23a6014f4b7cb25 0.1s done
 #15 naming to docker.io/library/controller:weighted-release done
-#15 unpacking to docker.io/library/controller:weighted-release done
-#15 DONE 0.1s
+#15 unpacking to docker.io/library/controller:weighted-release 0.0s done
+#15 DONE 0.3s
 + make docker-build-gateway GATEWAY_IMG=gateway:weighted-release
 docker build -t gateway:weighted-release -f Dockerfile.gateway .
 #0 building with "default" instance using docker driver
@@ -70,10 +74,10 @@ docker build -t gateway:weighted-release -f Dockerfile.gateway .
 #1 DONE 0.0s
 
 #2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-#2 DONE 0.0s
+#2 DONE 0.1s
 
 #3 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
-#3 DONE 0.0s
+#3 DONE 0.2s
 
 #4 [internal] load .dockerignore
 #4 transferring context: 643B done
@@ -83,25 +87,24 @@ docker build -t gateway:weighted-release -f Dockerfile.gateway .
 #5 DONE 0.0s
 
 #6 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
-#6 resolve docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb 0.0s done
-#6 DONE 0.0s
+#6 resolve docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb 0.1s done
+#6 DONE 0.1s
 
 #7 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
-#7 DONE 0.0s
+#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.1s done
+#7 DONE 0.1s
 
 #5 [internal] load build context
-#5 transferring context: 18.20kB done
+#5 transferring context: 20.05kB done
 #5 DONE 0.0s
 
 #8 [builder 5/7] RUN go mod download
 #8 CACHED
 
-#9 [builder 2/7] WORKDIR /workspace
+#9 [builder 3/7] COPY go.mod go.mod
 #9 CACHED
 
-#10 [builder 3/7] COPY go.mod go.mod
+#10 [builder 2/7] WORKDIR /workspace
 #10 CACHED
 
 #11 [builder 4/7] COPY go.sum go.sum
@@ -111,26 +114,22 @@ docker build -t gateway:weighted-release -f Dockerfile.gateway .
 #12 CACHED
 
 #13 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o gateway ./cmd/gateway
-#13 DONE 14.8s
-
-#7 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-#7 CACHED
+#13 CACHED
 
 #14 [stage-1 2/3] COPY --from=builder /workspace/gateway .
-#14 DONE 0.1s
+#14 CACHED
 
 #15 exporting to image
-#15 exporting layers
-#15 exporting layers 1.6s done
-#15 exporting manifest sha256:f76de5413122dda1a105198535b95baff108ac5868bce84c987bc601f80c91c9 0.0s done
-#15 exporting config sha256:552a786698b59071e3441a87cb60e447a767787e981cf0bfb4f9c3317a7e8f73 0.0s done
-#15 exporting attestation manifest sha256:802851d710d038f753c0d8196d63ae85b87624113a803fc48b527fd7a65283e6 0.1s done
-#15 exporting manifest list sha256:a0e19653732aa77d9a0c8e6937483d32e274f327687b2b04c4558ffa567adafc
-#15 exporting manifest list sha256:a0e19653732aa77d9a0c8e6937483d32e274f327687b2b04c4558ffa567adafc 0.0s done
+#15 exporting layers done
+#15 exporting manifest sha256:51b3fa9cc1ec0d9d21d745697c7767fc3a8f0baa188b8c1e1661f7aea0f8a7b0 done
+#15 exporting config sha256:324faf0eb6e8954843233225be9c789bf2119ab5d4fab4f0423ebd9008aaa26f done
+#15 exporting attestation manifest sha256:4c5feaf2508e0b43ae9104e568807378dca4d1524ee08cb3cc6b686d454c6f15
+#15 exporting attestation manifest sha256:4c5feaf2508e0b43ae9104e568807378dca4d1524ee08cb3cc6b686d454c6f15 0.1s done
+#15 exporting manifest list sha256:169bd74ae15183649918aee085486a60aad25b9aea21978533b8abc01222535c 0.0s done
+#15 naming to docker.io/library/gateway:weighted-release
 #15 naming to docker.io/library/gateway:weighted-release done
-#15 unpacking to docker.io/library/gateway:weighted-release
-#15 unpacking to docker.io/library/gateway:weighted-release 0.2s done
-#15 DONE 2.0s
+#15 unpacking to docker.io/library/gateway:weighted-release 0.0s done
+#15 DONE 0.2s
 + make docker-build-benchharness BENCHHARNESS_IMG=benchharness:weighted-release
 docker build -t benchharness:weighted-release -f Dockerfile.benchharness .
 #0 building with "default" instance using docker driver
@@ -140,78 +139,10 @@ docker build -t benchharness:weighted-release -f Dockerfile.benchharness .
 #1 DONE 0.0s
 
 #2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-#2 DONE 0.0s
+#2 DONE 0.1s
 
 #3 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
-#3 DONE 0.0s
-
-#4 [internal] load .dockerignore
-#4 transferring context: 643B done
-#4 DONE 0.0s
-
-#5 [internal] load build context
-#5 DONE 0.0s
-
-#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
-#6 DONE 0.0s
-
-#7 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
-#7 resolve docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb 0.0s done
-#7 DONE 0.0s
-
-#5 [internal] load build context
-#5 transferring context: 18.20kB done
-#5 DONE 0.0s
-
-#8 [builder 2/7] WORKDIR /workspace
-#8 CACHED
-
-#9 [builder 4/7] COPY go.sum go.sum
-#9 CACHED
-
-#10 [builder 3/7] COPY go.mod go.mod
-#10 CACHED
-
-#11 [builder 5/7] RUN go mod download
-#11 CACHED
-
-#12 [builder 6/7] COPY . .
-#12 CACHED
-
-#13 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o benchharness ./cmd/benchharness
-#13 DONE 22.9s
-
-#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-#6 CACHED
-
-#14 [stage-1 2/3] COPY --from=builder /workspace/benchharness .
-#14 DONE 0.8s
-
-#15 exporting to image
-#15 exporting layers
-#15 exporting layers 2.0s done
-#15 exporting manifest sha256:bbcb8b8e2d5bda8bb303e71875b3d5dccb6ec85c4a6192a8f2044b658c952dd9 0.0s done
-#15 exporting config sha256:c2b4d60008f69c007ac4f26ba05b23bfb7aa2ef218736068f22be80db91de824 0.1s done
-#15 exporting attestation manifest sha256:532871f36c091a81f4c6f8ecb64828889be0de438e6ee42cc5a74574178f097c
-#15 exporting attestation manifest sha256:532871f36c091a81f4c6f8ecb64828889be0de438e6ee42cc5a74574178f097c 0.1s done
-#15 exporting manifest list sha256:2bb5410b86294b136631f48de5ab64df2ba7bcc8155db61bdedc9edd47fae1aa 0.0s done
-#15 naming to docker.io/library/benchharness:weighted-release done
-#15 unpacking to docker.io/library/benchharness:weighted-release
-#15 unpacking to docker.io/library/benchharness:weighted-release 0.2s done
-#15 DONE 2.4s
-+ docker build -t platformctl:weighted-release -f Dockerfile.platformctl .
-#0 building with "default" instance using docker driver
-
-#1 [internal] load build definition from Dockerfile.platformctl
-#1 transferring dockerfile: 1.46kB done
-#1 DONE 0.0s
-
-#2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-#2 DONE 0.0s
-
-#3 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
-#3 DONE 0.0s
+#3 DONE 0.1s
 
 #4 [internal] load .dockerignore
 #4 transferring context: 643B done
@@ -221,58 +152,119 @@ docker build -t benchharness:weighted-release -f Dockerfile.benchharness .
 #5 DONE 0.0s
 
 #6 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
-#6 resolve docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb 0.0s done
+#6 resolve docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb 0.1s done
 #6 DONE 0.1s
 
 #7 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.1s done
 #7 DONE 0.1s
 
 #5 [internal] load build context
-#5 transferring context: 18.20kB done
+#5 transferring context: 20.05kB done
+#5 DONE 0.0s
+
+#8 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o benchharness ./cmd/benchharness
+#8 CACHED
+
+#9 [builder 2/7] WORKDIR /workspace
+#9 CACHED
+
+#10 [builder 5/7] RUN go mod download
+#10 CACHED
+
+#11 [builder 3/7] COPY go.mod go.mod
+#11 CACHED
+
+#12 [builder 4/7] COPY go.sum go.sum
+#12 CACHED
+
+#13 [builder 6/7] COPY . .
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/benchharness .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:93ac9e60636b95a0f9b4eca55f16905fd5e64f410d27a13800eb28d7f5ee6233 done
+#15 exporting config sha256:a02522b3cf47928892db145a7abdf9a15c6cce828a43141ca525c3681bed7385 done
+#15 exporting attestation manifest sha256:01999d08cb1f5914ee34ce9ba1c391c5df0caee97e67ec010b1e79bb9dbb7b97
+#15 exporting attestation manifest sha256:01999d08cb1f5914ee34ce9ba1c391c5df0caee97e67ec010b1e79bb9dbb7b97 0.2s done
+#15 exporting manifest list sha256:102faf5b550be482c0adea32878e28071e2c081d3b1f4d12ec3e8e0d5e6885af
+#15 exporting manifest list sha256:102faf5b550be482c0adea32878e28071e2c081d3b1f4d12ec3e8e0d5e6885af 0.1s done
+#15 naming to docker.io/library/benchharness:weighted-release done
+#15 unpacking to docker.io/library/benchharness:weighted-release done
+#15 DONE 0.3s
++ docker build -t platformctl:weighted-release -f Dockerfile.platformctl .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.platformctl
+#1 transferring dockerfile: 1.46kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+#2 DONE 0.1s
+
+#3 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#3 DONE 0.1s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.1s done
+#6 DONE 0.1s
+
+#7 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+#7 resolve docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb 0.1s done
+#7 DONE 0.1s
+
+#5 [internal] load build context
+#5 transferring context: 20.05kB done
 #5 DONE 0.0s
 
 #8 [builder 3/7] COPY go.mod go.mod
 #8 CACHED
 
-#9 [builder 4/7] COPY go.sum go.sum
+#9 [builder 5/7] RUN go mod download
 #9 CACHED
 
-#10 [builder 2/7] WORKDIR /workspace
+#10 [builder 6/7] COPY . .
 #10 CACHED
 
-#11 [builder 5/7] RUN go mod download
+#11 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o platformctl ./cmd/platformctl
 #11 CACHED
 
-#12 [builder 6/7] COPY . .
+#12 [builder 2/7] WORKDIR /workspace
 #12 CACHED
 
-#13 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o platformctl ./cmd/platformctl
-#13 DONE 14.9s
-
-#7 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-#7 CACHED
+#13 [builder 4/7] COPY go.sum go.sum
+#13 CACHED
 
 #14 [stage-1 2/3] COPY --from=builder /workspace/platformctl .
-#14 DONE 0.1s
+#14 CACHED
 
 #15 exporting to image
-#15 exporting layers
-#15 exporting layers 1.5s done
-#15 exporting manifest sha256:87552152e149ff693e624e7b3db96feaf56f0bb1d29c527725215acc183ae307 0.0s done
-#15 exporting config sha256:77c356e58e6c13011fddb398a0af3c298bb1e0bdc915221ec4bc5fcb8a7fd251 0.0s done
-#15 exporting attestation manifest sha256:8dacfcc851f8d3debbbb2730e6b406d0d5352b5eee5b6f9f0c8da610cb6e917c 0.1s done
-#15 exporting manifest list sha256:30253096294806e02a46f1007355809e53a1a5b9dbf262fa627e077b5362b4ca
-#15 exporting manifest list sha256:30253096294806e02a46f1007355809e53a1a5b9dbf262fa627e077b5362b4ca 0.0s done
+#15 exporting layers done
+#15 exporting manifest sha256:6496986fc9caafc06335dbe833281ed36ed46479dc86c73826992032c58efc50 done
+#15 exporting config sha256:bf7ec5da43136977d3e41feacbccb92a22f369b5175c101591dc84e686ca786c
+#15 exporting config sha256:bf7ec5da43136977d3e41feacbccb92a22f369b5175c101591dc84e686ca786c done
+#15 exporting attestation manifest sha256:c5a747931653f1affe4063a2fa676bfdcff9bb1e8dfd254e743692c59d53c753 0.1s done
+#15 exporting manifest list sha256:5021a8c56a2bce02a1dea0a0c472b807951eb3ab9a4e98a1b0f864f2d262ce6c
+#15 exporting manifest list sha256:5021a8c56a2bce02a1dea0a0c472b807951eb3ab9a4e98a1b0f864f2d262ce6c 0.0s done
 #15 naming to docker.io/library/platformctl:weighted-release done
-#15 unpacking to docker.io/library/platformctl:weighted-release
-#15 unpacking to docker.io/library/platformctl:weighted-release 0.2s done
-#15 DONE 1.9s
-== cluster wrel
-+ kind create cluster --name wrel --config <home>/workspace/temp/tmp/tmp.qZPlv31Nu2/kind.yaml --kubeconfig <home>/workspace/temp/runs-evidence/weighted-release-kind-3/run/kubeconfig.tIV3z6 --retain
-Creating cluster "wrel" ...
- • Ensuring node image (kindest/node:v1.37.0) 🖼️  ...
- ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+#15 unpacking to docker.io/library/platformctl:weighted-release 0.0s done
+#15 DONE 0.2s
+== cluster weighted-release-100907-2470055
++ kind create cluster --name weighted-release-100907-2470055 --image kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0 --config ~/workspace/temp/tmp/tmp.aDxqq31PqL/kind.yaml --kubeconfig ~/workspace/temp/runs-evidence/weighted-release-kind-8/kubeconfig.ueXKNr --retain
+Creating cluster "weighted-release-100907-2470055" ...
+ • Ensuring node image (kindest/node:v1.35.8) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.35.8) 🖼️
  • Preparing nodes 📦   ...
  ✓ Preparing nodes 📦 
  • Writing configuration 📜  ...
@@ -283,20 +275,20 @@ Creating cluster "wrel" ...
  ✓ Installing CNI 🔌
  • Installing StorageClass 💾  ...
  ✓ Installing StorageClass 💾
-Set kubectl context to "kind-wrel"
+Set kubectl context to "kind-weighted-release-100907-2470055"
 You can now use your cluster with:
 
-kubectl cluster-info --context kind-wrel --kubeconfig <home>/workspace/temp/runs-evidence/weighted-release-kind-3/run/kubeconfig.tIV3z6
+kubectl cluster-info --context kind-weighted-release-100907-2470055 --kubeconfig ~/workspace/temp/runs-evidence/weighted-release-kind-8/kubeconfig.ueXKNr
 
 Thanks for using kind! 😊
-+ kind load docker-image controller:weighted-release --name wrel
-Image: "controller:weighted-release" with ID "sha256:d4c6f94383323bfdf0a8dec4f84f6b32febe821b337a37ba35cc2be79724d1fe" not yet present on node "wrel-control-plane", loading...
-+ kind load docker-image gateway:weighted-release --name wrel
-Image: "gateway:weighted-release" with ID "sha256:a0e19653732aa77d9a0c8e6937483d32e274f327687b2b04c4558ffa567adafc" not yet present on node "wrel-control-plane", loading...
-+ kind load docker-image benchharness:weighted-release --name wrel
-Image: "benchharness:weighted-release" with ID "sha256:2bb5410b86294b136631f48de5ab64df2ba7bcc8155db61bdedc9edd47fae1aa" not yet present on node "wrel-control-plane", loading...
-+ kind load docker-image platformctl:weighted-release --name wrel
-Image: "platformctl:weighted-release" with ID "sha256:30253096294806e02a46f1007355809e53a1a5b9dbf262fa627e077b5362b4ca" not yet present on node "wrel-control-plane", loading...
++ kind load docker-image controller:weighted-release --name weighted-release-100907-2470055
+Image: "controller:weighted-release" with ID "sha256:82e3724fa4e19867a9cf24fea7802680b9a6a3c482fd8b73c23a6014f4b7cb25" not yet present on node "weighted-release-100907-2470055-control-plane", loading...
++ kind load docker-image gateway:weighted-release --name weighted-release-100907-2470055
+Image: "gateway:weighted-release" with ID "sha256:169bd74ae15183649918aee085486a60aad25b9aea21978533b8abc01222535c" not yet present on node "weighted-release-100907-2470055-control-plane", loading...
++ kind load docker-image benchharness:weighted-release --name weighted-release-100907-2470055
+Image: "benchharness:weighted-release" with ID "sha256:102faf5b550be482c0adea32878e28071e2c081d3b1f4d12ec3e8e0d5e6885af" not yet present on node "weighted-release-100907-2470055-control-plane", loading...
++ kind load docker-image platformctl:weighted-release --name weighted-release-100907-2470055
+Image: "platformctl:weighted-release" with ID "sha256:5021a8c56a2bce02a1dea0a0c472b807951eb3ab9a4e98a1b0f864f2d262ce6c" not yet present on node "weighted-release-100907-2470055-control-plane", loading...
 == kueue, CRDs, operator, gateway, policy, driver
 + k apply --server-side -f https://github.com/kubernetes-sigs/kueue/releases/download/v0.18.3/manifests.yaml
 namespace/kueue-system serverside-applied
@@ -414,6 +406,7 @@ deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
 + k -n gpu-platform-control-plane-system set image deployment.apps/gpu-platform-control-plane-controller-manager *=controller:weighted-release
 deployment.apps/gpu-platform-control-plane-controller-manager image updated
 + k -n gpu-platform-control-plane-system rollout status deployment.apps/gpu-platform-control-plane-controller-manager --timeout=180s
+Waiting for deployment spec update to be observed...
 Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
@@ -431,6 +424,8 @@ secret/gateway-api-keys created
 + k -n gpu-platform-control-plane-system patch deploy gateway --type=json -p [{"op":"replace","path":"/spec/template/spec/containers/0/image","value":"gateway:weighted-release"},{"op":"replace","path":"/spec/replicas","value":2}]
 deployment.apps/gateway patched
 + k -n gpu-platform-control-plane-system rollout status deploy/gateway --timeout=180s
+Waiting for deployment spec update to be observed...
+Waiting for deployment "gateway" rollout to finish: 0 out of 2 new replicas have been updated...
 Waiting for deployment "gateway" rollout to finish: 0 out of 2 new replicas have been updated...
 Waiting for deployment "gateway" rollout to finish: 0 out of 2 new replicas have been updated...
 Waiting for deployment "gateway" rollout to finish: 0 out of 2 new replicas have been updated...
@@ -456,6 +451,7 @@ rolebinding.rbac.authorization.k8s.io/release-steps-gateway-replicas serverside-
 clusterrolebinding.rbac.authorization.k8s.io/release-steps-driver serverside-applied
 deployment.apps/release-steps serverside-applied
 + k -n control-api rollout status deploy/release-steps --timeout=180s
+Waiting for deployment spec update to be observed...
 Waiting for deployment "release-steps" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "release-steps" rollout to finish: 0 of 1 updated replicas are available...
 deployment "release-steps" successfully rolled out
@@ -485,9 +481,16 @@ inferencedeployment.platform.lkhun9311.github.io "m-failing-c" deleted from serv
 == scenario resume
 inferencedeployment.platform.lkhun9311.github.io/m-resume created
 inferencedeployment.platform.lkhun9311.github.io/m-resume-c created
-+ k -n control-api delete pod release-steps-6648c6f856-kfth5 --grace-period=0 --force
++ k -n control-api delete pod release-steps-5548777d59-pqtg2 --grace-period=0 --force
 Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
-pod "release-steps-6648c6f856-kfth5" force deleted from control-api namespace
+pod "release-steps-5548777d59-pqtg2" force deleted from control-api namespace
+error: error executing jsonpath "{.items[0].metadata.name}": Error executing template: array index out of bounds: index 0, length 0. Printing more information for debugging the template:
+	template was:
+		{.items[0].metadata.name}
+	object given to jsonpath engine was:
+		map[string]interface {}{"apiVersion":"v1", "items":[]interface {}{}, "kind":"List", "metadata":map[string]interface {}{"resourceVersion":""}}
+
+
 error: error executing jsonpath "{.items[0].metadata.name}": Error executing template: array index out of bounds: index 0, length 0. Printing more information for debugging the template:
 	template was:
 		{.items[0].metadata.name}
@@ -502,8 +505,8 @@ inferencedeployment.platform.lkhun9311.github.io "m-resume-c" deleted from servi
 == scenario evidence
 inferencedeployment.platform.lkhun9311.github.io/m-evidence created
 inferencedeployment.platform.lkhun9311.github.io/m-evidence-c created
-+ k -n gpu-platform-control-plane-system delete pod gateway-bd5799b5d-gzvnp --wait=false
-pod "gateway-bd5799b5d-gzvnp" deleted from gpu-platform-control-plane-system namespace
++ k -n gpu-platform-control-plane-system delete pod gateway-6b4f5ddfd9-fczhb --wait=false
+pod "gateway-6b4f5ddfd9-fczhb" deleted from gpu-platform-control-plane-system namespace
   {"result":"pass","failed":[]}
 + k -n serving delete inferencedeployment m-evidence m-evidence-c --wait=true --timeout=120s
 inferencedeployment.platform.lkhun9311.github.io "m-evidence" deleted from serving namespace
@@ -524,11 +527,11 @@ deployment.apps/m-unproven scaled
 inferencedeployment.platform.lkhun9311.github.io "m-unproven" deleted from serving namespace
 inferencedeployment.platform.lkhun9311.github.io "m-unproven-c" deleted from serving namespace
 == summary
-{"commit":"82dc9507c816e491df1e92858e6b45daafdd7e25","dirtyFiles":0,"result":"pass","scenarios":[{"scenario":"good","result":"pass"},{"scenario":"failing","result":"pass"},{"scenario":"resume","result":"pass"},{"scenario":"evidence","result":"pass"},{"scenario":"unproven","result":"pass"}]}
+{"commit":"46ebdf79253400c018f700af6a1c929bb09f31b5","dirtyFiles":0,"result":"pass","scenarios":[{"scenario":"good","result":"pass"},{"scenario":"failing","result":"pass"},{"scenario":"resume","result":"pass"},{"scenario":"evidence","result":"pass"},{"scenario":"unproven","result":"pass"}]}
 unexpected EOF
 unexpected EOF
 unexpected EOF
 error: unexpected EOF
 error: unexpected EOF
 error: unexpected EOF
-f185a9583c647fa2d81ce1732e2c4cc11055f5b8a1d9f63600859f587c135282
+6bbf918b4c1eb7e9c378df05cdc7d2e03075de2187483bc82fadd2448e0ed054
