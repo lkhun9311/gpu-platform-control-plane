@@ -545,9 +545,10 @@ func place(ctx context.Context, tx *sql.Tx, o *Observation, seen, answeredBy int
 			n, err = r.RowsAffected()
 			res.Unplaced += int(n)
 		}
-		if err == nil && o.Terminal {
-			_, err = tx.ExecContext(ctx, endUnplaced, answeredBy, o.UID)
-		}
+	}
+	// A pod recorded while it waited can end with a status that shows no run at all, and its record still needs its end.
+	if err == nil && o.Terminal {
+		_, err = tx.ExecContext(ctx, endUnplaced, answeredBy, o.UID)
 	}
 	return err
 }

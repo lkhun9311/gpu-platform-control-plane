@@ -252,6 +252,27 @@ func TestAWaitingPodThatLostItsStartRefusesEveryWindowUntilItIsGone(t *testing.T
 	}
 }
 
+// A pod recorded while it waited can end with a status that names no container.
+// Mutation that turns this red: bound the end only of a pod that this list records as unplaced.
+func TestAnUnplacedPodThatEndsWithAnEmptyStatusGetsItsEnd(t *testing.T) {
+	s := openLedger(t)
+	pod := Observation{UID: "u-1", Namespace: "ns-a", Name: "p", Attribution: teamA, GPUs: 1, Created: at(40),
+		StartIncomplete: true, Unplaceable: UnplacedStartLost}
+	listAt(t, s, 100, pod)
+	pod.StartIncomplete, pod.Unplaceable, pod.Terminal = false, "", true
+	listAt(t, s, 115, pod)
+	listAt(t, s, 130, pod)
+	for from, want := range map[int]int{101: 1, 116: 0} {
+		p, err := s.Export(context.Background(), "team-a", at(from), at(200))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.Unplaced) != want {
+			t.Errorf("a window from %d holds %d, want %d", from, len(p.Unplaced), want)
+		}
+	}
+}
+
 // A status that is corrected after the pod was recorded as unplaced gives the pod an interval.
 // Mutation that turns this red: drop the DELETE FROM unplaced_pods in Store.Apply.
 func TestAnUnplacedPodThatIsLaterTimedIsNoLongerUnplaced(t *testing.T) {
