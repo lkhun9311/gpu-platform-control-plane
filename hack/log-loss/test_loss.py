@@ -167,6 +167,11 @@ class Holds(unittest.TestCase):
         c.edit["watch.jsonl"] = lambda watch: [{"t": w["t"], "error": "URLError"} if caught + 2 < w["t"] < caught + 8 else w for w in watch]
         self.assertAlmostEqual(RESTORED + c.score()["catch_up_s"], caught)
 
+    def test_a_store_that_is_slow_to_start_is_asked_all_the_same(self):
+        c = Cell("store")
+        c.edit["watch.jsonl"] = lambda watch: [{"t": w["t"], "error": "URLError"} if RESTORED <= w["t"] < RESTORED + 20 else w for w in watch]
+        self.assertTrue(20 <= c.score()["catch_up_s"] <= 23)
+
     def test_new_lines_do_not_stand_for_old_ones(self):
         """The store takes the newest lines first and the backlog ten seconds later; the totals fit long before."""
         c = Cell("store")
