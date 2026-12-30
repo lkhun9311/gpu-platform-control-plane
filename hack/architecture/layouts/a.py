@@ -124,7 +124,7 @@ def build(clean=True, h=1256):
     rk = d.node('ranks', GPU, R4, 'pod', ['Training', '+ranks'], 'go:internal/controller/mltrainingjob_controller.go#buildJob', owner='gpu')
     mt = d.node('mount', MNT, R4, 'eni', ['EFS mount', '+target'], 'tf:cluster/aws_efs_mount_target.shared', owner='priv2')
     d.edge('render', [d.T(op), (C[6] + 24, R2 + 40), d.L(vl, 16)], 'ctrl', 'op', 'vllm', 'go:internal/controller/inferencedeployment_controller.go#InferenceDeploymentReconciler.reconcileServing')
-    d.edge('admit', [d.R(kq), d.L(rk)], 'ctrl', 'kueue', 'ranks', 'go:internal/controller/kueue_quota.go#GPUQuotaPolicyReconciler.syncKueueTrainingQuota')
+    d.edge('admit', [d.R(kq), d.L(rk)], 'ctrl', 'kueue', 'ranks', ['go:internal/controller/kueue_quota.go#GPUQuotaPolicyReconciler.syncKueueTrainingQuota', 'go:internal/gpuclass/gpuclass.go#Toleration'])
     d.edge('nfs', [d.R(rk), d.L(mt)], 'state', 'ranks', 'mount', 'tf:cluster/aws_vpc_security_group_ingress_rule.efs_nfs_from_nodes?from_port=2049')
 
     # ---- built for a session, outside the VPC

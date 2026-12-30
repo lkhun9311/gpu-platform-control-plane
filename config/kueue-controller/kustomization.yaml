@@ -74,6 +74,26 @@ patches:
               operator: Equal
               value: present
               effect: NoSchedule
+  # The class flavors keep their own node label and taint, which is what ties a job to its class, and gain two things
+  # here: the wave, for the reason above, and the toleration for the taint the GPU node groups carry.
+  # Without the toleration a Pod admitted on a class flavor would be kept off every tainted GPU node.
+  # The node groups do not carry the gpu-class label yet, so a policy with limits.classes admits Pods that stay
+  # Pending on EKS until infra/aws/cluster labels a group with its class.
+  - target:
+      kind: ResourceFlavor
+      name: gpu-.+
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          argocd.argoproj.io/sync-wave: "1"
+      - op: add
+        path: /spec/tolerations
+        value:
+          - key: nvidia.com/gpu
+            operator: Equal
+            value: present
+            effect: NoSchedule
   # config/kueue also carries the kind demo's two tenant namespaces and a LocalQueue for one of them, which have no
   # place on EKS; the training namespace is config/training's.
   - target:

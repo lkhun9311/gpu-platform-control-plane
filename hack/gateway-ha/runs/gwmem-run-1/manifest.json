@@ -1,0 +1,66 @@
+{
+  "study": "gateway-replica-memory-2026-12-30",
+  "reps": 3,
+  "commit": "36b48ee575739a99cf49f79c8d605328be2260ae",
+  "dirty_files": 0,
+  "rates": [
+    800,
+    1200,
+    1600,
+    2000,
+    2500,
+    3000,
+    4000,
+    5000
+  ],
+  "step": "30s",
+  "arms": [
+    "asis",
+    "mem",
+    "cpu",
+    "gomemlimit",
+    "bound"
+  ],
+  "settings": [
+    {
+      "arm": "asis",
+      "memory_limit": "256Mi",
+      "cpu_limit": "500m",
+      "gomemlimit": "",
+      "bound": 0
+    },
+    {
+      "arm": "mem",
+      "memory_limit": "512Mi",
+      "cpu_limit": "500m",
+      "gomemlimit": "",
+      "bound": 0
+    },
+    {
+      "arm": "cpu",
+      "memory_limit": "256Mi",
+      "cpu_limit": "1000m",
+      "gomemlimit": "",
+      "bound": 0
+    },
+    {
+      "arm": "gomemlimit",
+      "memory_limit": "256Mi",
+      "cpu_limit": "500m",
+      "gomemlimit": "192MiB",
+      "bound": 0
+    },
+    {
+      "arm": "bound",
+      "memory_limit": "256Mi",
+      "cpu_limit": "500m",
+      "gomemlimit": "",
+      "bound": 1024
+    }
+  ],
+  "target": "kind",
+  "images": {
+    "gateway": "gateway:gwmem",
+    "stub": "benchharness:gwmem"
+  }
+}

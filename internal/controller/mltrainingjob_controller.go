@@ -42,6 +42,7 @@ import (
 	kueuev1beta1 "sigs.k8s.io/kueue/apis/kueue/v1beta1"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gpuclass"
 )
 
 // MLTrainingJobReconciler reconciles a MLTrainingJob object
@@ -362,6 +363,22 @@ func buildJob(mltj *platformv1.MLTrainingJob, attempt int32) *batchv1.Job {
 				Limits: corev1.ResourceList{nvidiaGPUResource: *resource.NewQuantity(int64(mltj.Spec.GPUCount), resource.DecimalSI)},
 			},
 		}},
+	}
+	// The class the job names is stated as a toleration, and only for a job that asks for a device.
+	//
+	// Kueue gives a pod set only a flavor whose taint it tolerates, so under a policy with class limits this is
+	// what charges the job to its own class and to no other.
+	// Kueue then writes the node selector of that flavor into the Pod, so the class that is charged and the class
+	// the Pod runs on come from one decision.
+	//
+	// A node selector is not rendered here, on purpose.
+	// The scheduler would enforce it under a policy with one plain limit as well, where nodes need no class label,
+	// and every job on such a cluster would stay Pending.
+	// A toleration for a taint no node carries changes nothing there.
+	//
+	// It changes the rendered template of every GPU job, so a termination canary taken before it must be taken again.
+	if mltj.Spec.GPUCount > 0 && mltj.Spec.GPUClass != "" {
+		pod.Tolerations = []corev1.Toleration{gpuclass.Toleration(mltj.Spec.GPUClass)}
 	}
 	// Attached only when the spec asks for one, and that conditional is what keeps every termination canary
 	// taken before this change valid.

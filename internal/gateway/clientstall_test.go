@@ -29,7 +29,8 @@ import (
 // What the request holds is given back when the handler returns, so each spec asserts the return and the holdings.
 var _ = Describe("a response the gateway ends while its client is not reading", func() {
 	const (
-		bound = 200 * time.Millisecond
+		// bound also ends a stream whose engine is silent that long, and a race build on a shared runner can pause the engine for hundreds of milliseconds.
+		bound = time.Second
 		// margin is what the handler may take past the bound, for the scheduler of a loaded test machine.
 		margin = 1500 * time.Millisecond
 		// fillWait is what the response may take to fill the client's side on such a machine.
@@ -78,6 +79,12 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		return func() bool {
 			at := g.waiting.Load()
 			return g.waited.Load() || at != 0 && time.Since(time.Unix(0, at)) > stallAfter
+		}
+	}
+	// neverStalled says whether the response was still being written, so a failure on a runner tells a slow fill from an early end.
+	neverStalled := func(g *gateway) func() string {
+		return func() string {
+			return fmt.Sprintf("the response never backed up; the gateway had ended %d request(s) by then", len(g.returned))
 		}
 	}
 	serve := func(s *Server, tlsH2 bool) *gateway {
@@ -140,7 +147,7 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		g := serve(s, false)
 
 		conn := sendAndNeverRead(g, streamBody)
-		Eventually(stalled(g), fillWait, 10*time.Millisecond).Should(BeTrue(), "the response never backed up")
+		Eventually(stalled(g), fillWait, 10*time.Millisecond).Should(BeTrue(), neverStalled(g))
 		Eventually(g.returned, bound+margin).Should(Receive(), "the request was still held past the idle bound")
 		Expect(lease.released.Load()).To(Equal(int32(1)), "the in-flight lease was not released")
 		tokens, streams := p.held(backend(e))
@@ -164,7 +171,7 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		g := serve(s, false)
 
 		sendAndNeverRead(g, streamBody)
-		Eventually(stalled(g), fillWait, 10*time.Millisecond).Should(BeTrue(), "the response never backed up")
+		Eventually(stalled(g), fillWait, 10*time.Millisecond).Should(BeTrue(), neverStalled(g))
 		close(lease.lost)
 		Eventually(g.returned, margin).Should(Receive(), "the request was still held after its lease was lost")
 		Expect(lease.released.Load()).To(Equal(int32(1)))
@@ -223,7 +230,7 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		g := serve(s, false)
 
 		sendAndNeverRead(g, plainBody)
-		Eventually(stalled(g), fillWait, 10*time.Millisecond).Should(BeTrue(), "the response never backed up")
+		Eventually(stalled(g), fillWait, 10*time.Millisecond).Should(BeTrue(), neverStalled(g))
 		Eventually(g.returned, bound+margin).Should(Receive(), "the request was still held past the idle bound")
 		Expect(lease.released.Load()).To(Equal(int32(1)))
 	})
@@ -267,7 +274,10 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 			if err != nil {
 				break
 			}
-			time.Sleep(15 * time.Millisecond)
+			// Slow for several bounds is what the spec is about, and a runner that hands over a few KB a read would need minutes to go on like that.
+			if time.Since(start) < 4*slowBound {
+				time.Sleep(15 * time.Millisecond)
+			}
 		}
 		took := time.Since(start)
 		_, _ = fmt.Fprintf(GinkgoWriter, "slow reader took %s for %d bytes\n", took.Round(time.Millisecond), got.Len())
@@ -279,6 +289,8 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 
 	// A healthy stream outlasts the bound many times, ends cleanly, and leaves its connection fit for the next request.
 	It("does not cut a long stream that is being read, and keeps its connection", func() {
+		// Each pause of the engine is a quarter of this bound.
+		const pausedBound = 200 * time.Millisecond
 		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
@@ -291,7 +303,7 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		}))
 		DeferCleanup(up.Close)
 		s := newAdmissionServer(up.URL, tierStandard, AdmissionOff, offAdmitter{})
-		s.bodyIdleTimeout = bound
+		s.bodyIdleTimeout = pausedBound
 		g := serve(s, false)
 
 		client := &http.Client{Transport: &http.Transport{MaxConnsPerHost: 1}}
@@ -310,7 +322,7 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 			Expect(resp.Body.Close()).To(Succeed())
 			Expect(err).NotTo(HaveOccurred(), "request %d: a stream that never paused for the bound was cut", i)
 			Expect(string(b)).To(HaveSuffix("data: [DONE]\n\n"))
-			Expect(time.Since(start)).To(BeNumerically(">", 4*bound))
+			Expect(time.Since(start)).To(BeNumerically(">", 4*pausedBound))
 		}
 		Expect(reused).To(BeTrue(), "the second request did not ride the first one's connection")
 	})
@@ -343,7 +355,7 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		resp, _ := post(streamBody, testKey)
 		DeferCleanup(resp.Body.Close)
 		Expect(resp.ProtoMajor).To(Equal(2))
-		Eventually(stalled(g), fillWait, 10*time.Millisecond).Should(BeTrue(), "the response never backed up")
+		Eventually(stalled(g), fillWait, 10*time.Millisecond).Should(BeTrue(), neverStalled(g))
 		Eventually(g.returned, bound+margin).Should(Receive(), "the request was still held past the idle bound")
 
 		// A request the gateway refuses needs no engine, and its answer shows the connection still serves.

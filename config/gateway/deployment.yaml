@@ -53,6 +53,10 @@ spec:
         image: gateway:latest
         command:
         - /gateway
+        args:
+        # Without a bound this replica was OOM killed under overload, and more memory or CPU did not stop it (hack/gateway-ha/runs/gwmem-run-1).
+        # The number fits short bodies: 1024 requests with bodies of 1 MB do not fit the memory limit below.
+        - --replica-max-requests=1024
         ports:
         # 8080 carries user inference traffic; 8081 carries metrics and probes.
         # The ports are split so that metrics, which contain per-tenant usage, are not exposed externally (MetricsHandler in server.go).

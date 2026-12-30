@@ -165,8 +165,12 @@ type Meter struct {
 	// pendingCR is set when the last line ended in a CR, whose LF may arrive in the next write.
 	pendingCR bool
 
-	usage  *engineUsage
-	events int64
+	usage *engineUsage
+	// running is set when usage came on a chunk that carried a choice, and not on the usage chunk that ends a stream.
+	running bool
+	// atFinish is set when the last count came on the event that finished its choice, and nothing that may hold output followed.
+	atFinish bool
+	events   int64
 	// ended is set by [DONE]: the engine said the response was over.
 	ended bool
 	// finished holds the requested choice indices, 0 to want-1, that have had their finish_reason.
@@ -327,7 +331,7 @@ func (m *Meter) endLine() {
 	}
 	if over {
 		// The line was too long to keep, so the event it belongs to is dropped whole rather than read in part.
-		m.skipEvent, m.data, m.hasData = true, nil, false
+		m.skipEvent, m.atFinish, m.data, m.hasData = true, false, nil, false
 		return
 	}
 	if m.skipEvent {
@@ -343,7 +347,7 @@ func (m *Meter) endLine() {
 		m.data = append(m.data, '\n')
 	}
 	if len(m.data)+len(rest) > maxEventBytes {
-		m.skipEvent, m.data, m.hasData = true, nil, false
+		m.skipEvent, m.atFinish, m.data, m.hasData = true, false, nil, false
 		return
 	}
 	m.data = append(m.data, rest...)
@@ -372,9 +376,12 @@ func (m *Meter) dispatch() {
 		Error   json.RawMessage `json:"error"`
 	}
 	var choices []streamChoice
+	// ofChoice is set when the chunk names any choice, readable or not, so its count is that choice's and not the request's.
+	ofChoice := false
 	var usageRaw, errorRaw json.RawMessage
 	if json.Unmarshal(data, &fast) == nil {
 		choices, usageRaw, errorRaw = fast.Choices, fast.Usage, fast.Error
+		ofChoice = len(choices) > 0
 	} else {
 		var c streamChunk
 		if json.Unmarshal(data, &c) != nil {
@@ -382,7 +389,8 @@ func (m *Meter) dispatch() {
 		}
 		usageRaw, errorRaw = c.Usage, c.Error
 		var raws []json.RawMessage
-		_ = json.Unmarshal(c.Choices, &raws)
+		// A member that is no array is not the empty one a closing chunk carries.
+		ofChoice = json.Unmarshal(c.Choices, &raws) != nil && len(c.Choices) > 0 || len(raws) > 0
 		for _, raw := range raws {
 			var ch streamChoice
 			if json.Unmarshal(raw, &ch) == nil {
@@ -392,6 +400,10 @@ func (m *Meter) dispatch() {
 	}
 	if isError(errorRaw) {
 		m.errored = true
+	}
+	finishes := false
+	if ofChoice {
+		m.atFinish = false
 	}
 	for _, ch := range choices {
 		toolArgs := false
@@ -404,6 +416,7 @@ func (m *Meter) dispatch() {
 		if !nonEmpty(ch.FinishReason) {
 			continue
 		}
+		finishes = true
 		if *ch.FinishReason == finishAbort {
 			m.aborted = true
 		}
@@ -418,8 +431,18 @@ func (m *Meter) dispatch() {
 		// Replaced, never added.
 		// vLLM's continuous_usage_stats puts a running total on every chunk, and a final usage chunk restates the
 		// whole request, so adding them would bill the same tokens many times over.
-		m.usage = u
+		m.usage, m.running, m.atFinish = u, ofChoice, finishes
 	}
+}
+
+// wholeCount reports whether the last count covers the whole request, given that the stream ended.
+//
+// A running count does so only for a single choice that did not fail.
+// vLLM counts each choice by itself on the chunks of that choice, so with several of them the last chunk's count leaves the others out.
+// It also ends a failed stream with an error event and [DONE], and what it generated after its last count is then unknown.
+// Only the count on the event that finished the choice is the last one: an event can carry tokens that show no text, so nothing else tells that none followed.
+func (m *Meter) wholeCount() bool {
+	return !m.running || (m.requested() == 1 && !m.errored && m.atFinish)
 }
 
 // anyAborted reports whether the engine aborted any choice of a whole JSON body.
@@ -451,7 +474,7 @@ func (m *Meter) streamEnded() bool {
 // Reading reports what the bytes seen so far establish.
 //
 // The engine's usage object wins whenever one arrived: final when the stream ended properly or the body was whole,
-// partial when a running total was the last thing a stream that did not end carried.
+// partial when a running total was the last thing a stream that did not end carried, or when it covers less than the request.
 // A stream without one, which is every stream cut before its final chunk, reports the content events the client
 // received and no tokens, because an engine can pack several tokens into one event and a count of events is not a
 // count of tokens.
@@ -463,7 +486,7 @@ func (m *Meter) Reading() Reading {
 		case m.usage != nil:
 			r.InputTokens, r.OutputTokens = *m.usage.PromptTokens, *m.usage.CompletionTokens
 			r.Accuracy = AccuracyEnginePartial
-			if ended {
+			if ended && m.wholeCount() {
 				r.Accuracy = AccuracyEngineFinal
 			}
 		case m.events > 0:
