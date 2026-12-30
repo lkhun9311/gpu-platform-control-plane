@@ -295,6 +295,15 @@ class Split(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out, self.assertRaises(ValueError):
             render.split([], out)
 
+    def test_the_rollouts_of_a_wave_are_its_deployments_and_stateful_sets(self):
+        self.assertEqual(render.rollouts(platform()), [
+            ("deployment", "control-api", "postgres"), ("deployment", "control-api", "control-api"),
+            ("deployment", GW_NS, "gateway-redis"), ("statefulset", GW_NS, "gateway")])
+        loose = platform()[1]
+        del loose["metadata"]["namespace"]
+        with self.assertRaises(ValueError):
+            render.rollouts([loose])
+
     def test_a_document_that_is_no_object_is_an_error(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "x.yaml")

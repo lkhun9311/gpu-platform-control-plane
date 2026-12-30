@@ -5,6 +5,7 @@
     render.py same BASE KIND            the kind form differs from the base in image names only
     render.py roots DEFAULT METERED     the two Argo CD roots differ in exactly the gateway and the root itself
     render.py split RENDER DIR          writes DIR/wave-<n>.yaml and prints the waves in the order to apply them
+    render.py rollouts FILE             prints kind, namespace and name of every workload whose rollout can be waited for
 
 Every rule has a name, and a failure starts with it, so a test can tell which rule refused.
 
@@ -337,6 +338,18 @@ def split(docs, out):
     return sorted(by)
 
 
+def rollouts(docs):
+    """The workloads of a file that have a rollout to wait for, as (kind, namespace, name)."""
+    out = []
+    for d in docs:
+        if d["kind"] in ("Deployment", "StatefulSet", "DaemonSet"):
+            ns = d["metadata"].get("namespace")
+            if not ns:
+                raise ValueError("%s has no namespace, so its rollout cannot be asked for" % ident(d))
+            out.append((d["kind"].lower(), ns, d["metadata"]["name"]))
+    return out
+
+
 def main(argv):
     here = os.path.dirname(os.path.abspath(__file__))
     repo = os.path.dirname(os.path.dirname(here))
@@ -350,6 +363,10 @@ def main(argv):
         elif len(argv) == 3 and argv[0] == "split":
             for w in split(load(argv[1]), argv[2]):
                 print(w)
+            return 0
+        elif len(argv) == 2 and argv[0] == "rollouts":
+            for row in rollouts(load(argv[1])):
+                print("\t".join(row))
             return 0
         else:
             print(__doc__, file=sys.stderr)
