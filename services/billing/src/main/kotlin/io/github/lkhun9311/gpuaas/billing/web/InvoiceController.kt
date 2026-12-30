@@ -108,6 +108,9 @@ data class WindowView(
 /** How many windows one answer lists; a setting, not a measurement. */
 const val MAX_WINDOWS = 200
 
+/** Decimal places from nanoseconds to seconds. */
+private const val NANOS_SCALE = 9
+
 /** Read-only: invoices are written by rateUsageJob alone. */
 @RestController
 class InvoiceController(private val store: InvoiceStore, private val fx: FxRates, private val access: Access) {
@@ -222,7 +225,7 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
 
     /** GPU-nanoseconds as GPU-seconds, exact: the point is moved and nothing is rounded. */
     private fun seconds(gpuNanos: java.math.BigInteger): String =
-        java.math.BigDecimal(gpuNanos, 9).stripTrailingZeros().toPlainString()
+        java.math.BigDecimal(gpuNanos, NANOS_SCALE).stripTrailingZeros().toPlainString()
 
     private fun parse(tenant: String, window: String): InvoiceKey {
         val parts = window.split('/')

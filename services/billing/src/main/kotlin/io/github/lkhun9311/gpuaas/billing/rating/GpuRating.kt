@@ -126,6 +126,7 @@ object GpuRater {
     private const val OBSERVED = "observed"
     private const val UNOBSERVED_END = "unobserved_end"
     private const val END_UNKNOWN = "end_unknown"
+    private const val NANOS_PER_SECOND = 1_000_000_000L
 
     fun rate(key: InvoiceKey, page: GpuMeterPage, usdPerGpuSecond: Map<String, BigDecimal>): GpuRating {
         // An answer to another question is an error of the transport, not a property of the window.
@@ -145,63 +146,7 @@ object GpuRater {
         if (price == null && page.intervals.isNotEmpty()) {
             reasons += "GPU class ${page.resource} has no price in this price version"
         }
-        val lines = mutableListOf<GpuLine>()
-        for (iv in page.intervals) {
-            val pod = "pod ${iv.namespace}/${iv.name} (${iv.uid})"
-            if (iv.gpus <= 0) {
-                reasons += "$pod is recorded with ${iv.gpus} GPUs"
-                continue
-            }
-            val (end, evidence) = when (iv.state) {
-                OBSERVED -> (iv.endedAt to GpuEvidence.OBSERVED).also {
-                    if (iv.endedAt == null) reasons += "$pod is recorded as observed and has no end"
-                }
-                OPEN -> if (iv.lastSeenRunning == null || iv.lastSeenRunning.isBefore(key.to)) {
-                    reasons += "$pod is still open and was last seen running at ${iv.lastSeenRunning}, before the window's end"
-                    null to ""
-                } else {
-                    key.to to GpuEvidence.RUNNING_AT_WINDOW_END
-                }
-                UNOBSERVED_END, END_UNKNOWN -> when {
-                    iv.lastSeenRunning == null -> {
-                        reasons += "$pod ended at a time nothing recorded and no list saw it running"
-                        null to ""
-                    }
-                    !iv.lastSeenRunning.isBefore(key.to) -> key.to to GpuEvidence.RUNNING_AT_WINDOW_END
-                    else -> iv.lastSeenRunning to GpuEvidence.LIST_TIME
-                }
-                else -> {
-                    reasons += "$pod has state ${iv.state}, which billing does not know how to rate"
-                    null to ""
-                }
-            }
-            if (end == null || price == null) {
-                continue
-            }
-            val heldFrom = maxOf(iv.startedAt, key.from)
-            val heldTo = minOf(end, key.to)
-            // A row that only touches the window holds no time in it, and a line of nothing is not written.
-            if (!heldTo.isAfter(heldFrom)) {
-                continue
-            }
-            val gpuNanos = Math.multiplyExact(iv.gpus, Duration.between(heldFrom, heldTo).toNanos())
-            lines += GpuLine(
-                podUid = iv.uid,
-                namespace = iv.namespace,
-                podName = iv.name,
-                gpuClass = page.resource,
-                gpus = iv.gpus,
-                heldFrom = heldFrom,
-                heldTo = heldTo,
-                gpuNanos = gpuNanos,
-                evidence = evidence,
-                ledgerState = iv.state,
-                startIncomplete = iv.startIncomplete,
-                policyChanged = iv.policyChanged,
-                usdPerGpuSecond = price,
-                usd = Money.gpuCost(gpuNanos, price),
-            )
-        }
+        val lines = page.intervals.mapNotNull { lineOf(key, page.resource, it, price, reasons) }
         if (reasons.isNotEmpty()) {
             return GpuRating.Refused(reasons)
         }
@@ -209,6 +154,67 @@ object GpuRater {
         val covered = page.coverage.first { !it.from.isAfter(key.from) && !it.through.isBefore(key.to) }
         return GpuRating.Rated(page.resource, covered, lines.sortedBy { it.podUid })
     }
+
+    /** The line of one row, or null when the row holds no time in the window or something is missing, which [reasons] then names. */
+    private fun lineOf(key: InvoiceKey, gpuClass: String, iv: MeterInterval, price: BigDecimal?, reasons: MutableList<String>): GpuLine? {
+        if (iv.gpus <= 0) {
+            reasons += "${podOf(iv)} is recorded with ${iv.gpus} GPUs"
+            return null
+        }
+        val end = endOf(key, iv, reasons)
+        val heldFrom = maxOf(iv.startedAt, key.from)
+        // A row that only touches the window holds no time in it, and a line of nothing is not written.
+        return if (price == null || end == null || !minOf(end.at, key.to).isAfter(heldFrom)) {
+            null
+        } else {
+            val heldTo = minOf(end.at, key.to)
+            val gpuNanos = Math.multiplyExact(iv.gpus, Duration.between(heldFrom, heldTo).toNanos())
+            GpuLine(
+                podUid = iv.uid,
+                namespace = iv.namespace,
+                podName = iv.name,
+                gpuClass = gpuClass,
+                gpus = iv.gpus,
+                heldFrom = heldFrom,
+                heldTo = heldTo,
+                gpuNanos = gpuNanos,
+                evidence = end.evidence,
+                ledgerState = iv.state,
+                startIncomplete = iv.startIncomplete,
+                policyChanged = iv.policyChanged,
+                usdPerGpuSecond = price,
+                usd = Money.gpuCost(gpuNanos, price),
+            )
+        }
+    }
+
+    /** When a row's time ends for this window, and how that is known. */
+    private data class End(val at: Instant, val evidence: String)
+
+    private fun endOf(key: InvoiceKey, iv: MeterInterval, reasons: MutableList<String>): End? {
+        val seen = iv.lastSeenRunning
+        val seenToTheEnd = seen != null && !seen.isBefore(key.to)
+        val end = when (iv.state) {
+            OBSERVED -> iv.endedAt?.let { End(it, GpuEvidence.OBSERVED) }
+            OPEN -> if (seenToTheEnd) End(key.to, GpuEvidence.RUNNING_AT_WINDOW_END) else null
+            UNOBSERVED_END, END_UNKNOWN ->
+                if (seenToTheEnd) End(key.to, GpuEvidence.RUNNING_AT_WINDOW_END) else seen?.let { End(it, GpuEvidence.LIST_TIME) }
+            else -> null
+        }
+        if (end == null) {
+            reasons += podOf(iv) + whyNoEnd(iv)
+        }
+        return end
+    }
+
+    private fun whyNoEnd(iv: MeterInterval) = when (iv.state) {
+        OBSERVED -> " is recorded as observed and has no end"
+        OPEN -> " is still open and was last seen running at ${iv.lastSeenRunning}, before the window's end"
+        UNOBSERVED_END, END_UNKNOWN -> " ended at a time nothing recorded and no list saw it running"
+        else -> " has state ${iv.state}, which billing does not know how to rate"
+    }
+
+    private fun podOf(iv: MeterInterval) = "pod ${iv.namespace}/${iv.name} (${iv.uid})"
 
     /**
      * The parts of the window no span holds, oldest first.
@@ -233,5 +239,5 @@ object GpuRater {
     }
 
     /** Nanoseconds since the epoch, the form the meter's ledger keeps its times in. */
-    fun unixNanos(i: Instant): Long = Math.addExact(Math.multiplyExact(i.epochSecond, 1_000_000_000L), i.nano.toLong())
+    fun unixNanos(i: Instant): Long = Math.addExact(Math.multiplyExact(i.epochSecond, NANOS_PER_SECOND), i.nano.toLong())
 }

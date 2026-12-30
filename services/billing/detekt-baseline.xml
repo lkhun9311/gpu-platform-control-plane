@@ -2,10 +2,10 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>CyclomaticComplexMethod:RateUsageJobConfig.kt$RateUsageJobConfig$@Bean fun reconcileInvoice(store: InvoiceStore, usage: ControlApiUsage, fx: FxRates): Step</ID>
+    <ID>CyclomaticComplexMethod:RateUsageJobConfig.kt$RateUsageJobConfig$@Bean fun reconcileInvoice(store: InvoiceStore, usage: ControlApiUsage, fx: FxRates, meter: GpuMeterSource): Step</ID>
     <ID>IteratorNotThrowingNoSuchElementException:ControlApiUsage.kt$RowStream : IteratorAutoCloseable</ID>
-    <ID>LongMethod:RateUsageJobConfig.kt$RateUsageJobConfig$@Bean fun reconcileInvoice(store: InvoiceStore, usage: ControlApiUsage, fx: FxRates): Step</ID>
-    <ID>LongParameterList:BillingJdbc.kt$InvoiceStore$( key: InvoiceKey, totals: UsageTotals, exact: BigDecimal, payable: BigDecimal, fxRateId: Long, krw: BigDecimal, settlements: List&lt;Settlement&gt; = emptyList(), )</ID>
+    <ID>LongMethod:RateUsageJobConfig.kt$RateUsageJobConfig$@Bean fun reconcileInvoice(store: InvoiceStore, usage: ControlApiUsage, fx: FxRates, meter: GpuMeterSource): Step</ID>
+    <ID>LongParameterList:BillingJdbc.kt$InvoiceStore$( key: InvoiceKey, totals: UsageTotals, exact: BigDecimal, payable: BigDecimal, fxRateId: Long, krw: BigDecimal, settlements: List&lt;Settlement&gt; = emptyList(), gpu: GpuRated? = null, )</ID>
     <ID>MagicNumber:BillingJdbc.kt$InvoiceStore$10</ID>
     <ID>MagicNumber:BillingJdbc.kt$InvoiceStore$3</ID>
     <ID>MagicNumber:BillingJdbc.kt$InvoiceStore$4</ID>

@@ -135,11 +135,11 @@ class RateCommand(
             return false
         }
         // An invoice of the day itself is the one this run opens or finishes.
-        if (windows.isEmpty() || (key.from to key.to) in windows) {
-            return false
+        val held = windows.isNotEmpty() && (key.from to key.to) !in windows
+        if (held) {
+            owedDays(key.from, key.to, windows).partlyCovered.forEach { namePartlyCovered(key.tenant, it) }
         }
-        owedDays(key.from, key.to, windows).partlyCovered.forEach { namePartlyCovered(key.tenant, it) }
-        return true
+        return held
     }
 
     private fun namePartlyCovered(tenant: String, day: LocalDate) {
@@ -154,21 +154,18 @@ class RateCommand(
      */
     private fun missed(planned: List<RateParams>, starts: Map<String, LocalDate>): List<RateParams> {
         val until = planned.first().key.from
-        val out = mutableListOf<RateParams>()
-        for (tenant in planned.map { it.key.tenant }) {
-            // A tenant whose start day could not be read was already counted as a failure.
-            val from = starts[tenant]?.atStartOfDay()?.toInstant(ZoneOffset.UTC) ?: continue
-            if (!from.isBefore(until)) {
-                continue
-            }
+        // A tenant whose start day could not be read was already counted as a failure.
+        val spans = planned.map { it.key.tenant }
+            .mapNotNull { tenant -> starts[tenant]?.let { tenant to it.atStartOfDay().toInstant(ZoneOffset.UTC) } }
+            .filter { (_, from) -> from.isBefore(until) }
+        return spans.flatMap { (tenant, from) ->
             val owed = owedDays(from, until, store.windowsMeeting(tenant, from, until))
             owed.partlyCovered.forEach { namePartlyCovered(tenant, it) }
-            out += owed.missing.map { day ->
+            owed.missing.map { day ->
                 val start = day.atStartOfDay().toInstant(ZoneOffset.UTC)
                 RateParams(InvoiceKey(tenant, start, start.plus(DAY)), props.run.priceVersion)
             }
-        }
-        return out.sortedBy { it.key.from }
+        }.sortedBy { it.key.from }
     }
 
     private fun launch(jobs: List<RateParams>) {

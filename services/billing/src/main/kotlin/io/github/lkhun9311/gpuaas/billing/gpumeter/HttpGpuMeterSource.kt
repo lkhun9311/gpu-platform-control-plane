@@ -11,6 +11,7 @@ import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
 import io.github.lkhun9311.gpuaas.billing.rating.MeterInterval
 import io.github.lkhun9311.gpuaas.billing.rating.MeterSpan
 import io.github.lkhun9311.gpuaas.billing.rating.UnplacedPod
+import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -114,7 +115,7 @@ class HttpGpuMeterSource(private val props: BillingProperties.GpuMeter) : GpuMet
             .GET()
             .build()
         val response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
-        check(response.statusCode() == 200) {
+        check(response.statusCode() == HttpURLConnection.HTTP_OK) {
             "the GPU meter answered ${response.statusCode()} for $key: ${response.body().take(MAX_ERROR_CHARS)}"
         }
         val page = GpuMeterJson.parse(response.body())

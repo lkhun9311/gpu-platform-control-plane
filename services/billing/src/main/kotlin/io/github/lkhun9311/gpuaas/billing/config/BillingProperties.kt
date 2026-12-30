@@ -28,7 +28,7 @@ data class BillingProperties(
      * @param tokenFile the bearer token the export demands; rating does not start with a URL and no token file
      * @param deadline connecting, and the whole of one read
      */
-    data class GpuMeter(val url: String = "", val tokenFile: String = "", val deadline: Duration = Duration.ofSeconds(15)) {
+    data class GpuMeter(val url: String = "", val tokenFile: String = "", val deadline: Duration = Duration.parse("PT15S")) {
         init {
             // A URL without a token could only ever be answered 401, on every night, after the job had started.
             require(url.isBlank() || tokenFile.isNotBlank()) { "billing.gpu-meter names a url and no token-file" }
