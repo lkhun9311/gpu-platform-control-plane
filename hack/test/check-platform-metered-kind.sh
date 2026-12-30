@@ -188,6 +188,8 @@ t_follow_pass() {
   [ "$(jq -rs 'map(.replica) | unique | length' "$D/record/gateway-records.jsonl")" = 3 ] || { no "the rows were not read from three replicas"; return 1; }
   ! grep -rqE -- "$LEAKS" "$D/record" "$D/out.txt" || { no "a credential is in the record or the output"; return 1; }
   ! grep -qE -- "$LEAKS" "$D/calls" || { no "a credential is an argument of kubectl"; return 1; }
+  ! grep -q entry-other "$D/record/gateway-records.jsonl" || { no "another tenant's usage is in the record"; return 1; }
+  [ "$(stat -c %a "$D/record")" = 700 ] || { no "the record can be read by others"; return 1; }
   grep -q 'delete namespace platform-check-' "$D/calls" || { no "the client namespace was left behind"; return 1; }
   [ "$(grep -c ' delete ' "$D/calls")" = 1 ] || { no "it deleted more than its own namespace"; return 1; }
 }
@@ -220,8 +222,9 @@ t_follow_tenant_objects() {
   ! grep -q ' apply ' "$D/calls" && grep -q 'Namespace/load-ns GPUQuotaPolicy/load-quota InferenceDeployment/qwen-billing' "$D/record/no-result.txt" ||
     { no "it applied over a tenant's objects, or did not name them"; return 1; }
 }
+t_follow_not_kind() { none "$1" not-kind && ! grep -qE ' (apply|create|run|exec) ' "$D/calls" || { REASON=${REASON:-"it changed a cluster that is not kind"}; return 1; }; }
 t_follow_no_list() { none "$1" no-list && ! grep -q ' apply ' "$D/calls" || { REASON=${REASON:-"it applied without knowing what is there"}; return 1; }; }
-t_follow_tenant_taken() { none "$1" tenant-taken && ! grep -q '/keys' "$D/calls" || { REASON=${REASON:-"it issued a key for another's tenant"}; return 1; }; }
+t_follow_tenant_taken() { none "$1" tenant-taken && ! grep -qE '/keys| apply ' "$D/calls" || { REASON=${REASON:-"it issued a key for another's tenant"}; return 1; }; }
 t_follow_engine_down() { none "$1" engine-down; }
 t_follow_no_platform() { none "$1" no-platform; }
 # t_follow_keeps_records TREE: a record that exists is not written over.
@@ -326,7 +329,7 @@ SECRETS="t_secrets_made t_secrets_keep_existing t_secrets_lookup t_secrets_new_d
 APPLY="t_apply_order t_apply_stops t_apply_needs_waves"
 FOLLOW="t_follow_pass t_follow_no_invoice t_follow_open_invoice t_follow_wrong_amount t_follow_missing_line t_follow_replica_not_read
   t_follow_job_failed t_follow_client_refused t_follow_ledger_down t_follow_ledger_down_late t_follow_no_key t_follow_engine_down t_follow_no_platform t_follow_keeps_records
-  t_follow_tenant_objects t_follow_no_list t_follow_tenant_taken"
+  t_follow_tenant_objects t_follow_no_list t_follow_tenant_taken t_follow_not_kind"
 KIND="t_kind_pass t_kind_fail_is_one t_kind_setup_is_two t_kind_name_taken t_kind_other_cluster t_kind_dirty t_kind_memory
   t_kind_create_fails t_kind_keep t_kind_undeleted t_kind_no_verdict t_kind_bad_render"
 case ${ONLY:-all} in
@@ -400,6 +403,10 @@ mutant t_follow_pass "$FR" $'for ((i = 0; i < REPLICAS; i++)); do\n  after=0' $'
 mutant t_follow_ledger_down_late "$FR" 'no_result "could not read the ledger of gateway-$i"' 'break'
 mutant t_follow_no_key "$FR" $'jq -r \'.secret // empty\' 2>>"$LOG") && [ -n "$KEY" ] ||' $'jq -r \'.secret // empty\' 2>>"$LOG") ||'
 mutant t_follow_tenant_objects "$FR" '[ -z "$taken$engines" ] || no_result' 'true || no_result'
+mutant t_follow_not_kind "$FR" '[ "$nodes" = kind ] || no_result' 'true || no_result'
+mutant t_follow_not_kind "$FR" 'length > 0 and all then' 'length > 0 and any then'
+mutant t_follow_pass "$FR" 'select(.tenant == $t) | ' ''
+mutant t_follow_pass "$FR" $'umask 077\n' ''
 mutant t_follow_no_list "$FR" 'no_result "cannot list the namespaces and policies, so what is already there is unknown"' 'true'
 mutant t_follow_tenant_taken "$FR" '= "$TENANT_NAME" ] ||' '!= "" ] ||'
 mutant t_follow_pass "$FR" 'wget_as "Bearer $USAGE_TOKEN" -q' 'wget_as "" --header "Authorization: Bearer $USAGE_TOKEN" -q'

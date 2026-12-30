@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Follows requests from an API key to a final invoice on a cluster that runs config/platform-metered.
+# Follows requests from an API key to a final invoice on a kind cluster that runs config/platform-metered.
+# It refuses any other cluster, because the price and the rate it seeds would bill the real tenants of a shared one.
 #
 #   bash hack/platform-metered/follow-request.sh CONTEXT OUT
 #
@@ -72,6 +73,8 @@ done
 [ ! -e "$OUT" ] || refuse "$OUT exists; a record is never written over another"
 LOAD_SH=$(cat "$REPO/hack/billing-e2e-kind/load.sh") && [ -n "$LOAD_SH" ] || refuse "cannot read hack/billing-e2e-kind/load.sh, the client's load"
 [ -f "$REPO/hack/billing-e2e-kind/score.py" ] || refuse "hack/billing-e2e-kind/score.py, the judge, is missing"
+# The record holds the tenant's usage, so nobody else on this host reads it.
+umask 077
 mkdir -p "$OUT" || refuse "cannot create $OUT"
 OUT=$(cd "$OUT" && pwd) || exit 2
 LOG=$OUT/log.txt
@@ -123,6 +126,10 @@ step "1. what the cluster runs"
   echo "context=$KCTX run_id=$RUN_ID requests=$REQUESTS concurrency=$CONCURRENCY"
   echo "engine=CPU stub ($STUB_URI), no GPU"
 } >"$OUT/provenance.txt"
+# kind writes each node's providerID as kind://, whatever the context is called.
+nodes=$(k get nodes -o json 2>>"$LOG" | jq -r '[.items[].spec.providerID // "" | startswith("kind://")] | if length > 0 and all then "kind" else "other" end' 2>>"$LOG") ||
+  no_result "cannot list the nodes, so what kind of cluster this is is unknown"
+[ "$nodes" = kind ] || no_result "the cluster is not a kind cluster; this check seeds a made-up price and rate, so nothing was applied"
 REPLICAS=$(k -n "$NS" get statefulset gateway -o jsonpath='{.spec.replicas}' 2>>"$LOG") && [[ $REPLICAS =~ ^[1-9][0-9]*$ ]] ||
   no_result "the cluster has no gateway StatefulSet with replicas in $NS, so it does not run the metered platform"
 # The usage token and the administrator are read from the Secrets the install made, and never written to the record.
@@ -143,7 +150,47 @@ for ((i = 0; i < REPLICAS; i++)); do SOURCES+="${SOURCES:+,}'gateway-$i'"; done
 replica_host() { echo "gateway-$1.gateway-replicas.$NS.svc"; }
 log "the gateway runs $REPLICAS replicas"
 
-step "2. a tenant's policy and a stub engine"
+step "2. the client Pod"
+k create namespace "$CLIENT_NS" >>"$LOG" 2>&1 || no_result "could not create the client namespace $CLIENT_NS"
+OWN_NS=$CLIENT_NS
+# A bare Pod is refused until the fresh namespace's default ServiceAccount exists.
+sa_exists() { k -n "$CLIENT_NS" get serviceaccount default >/dev/null 2>&1; }
+until_true 60 sa_exists || no_result "the client namespace got no default ServiceAccount"
+# The client is a Pod in the cluster, so no port of the platform has to be opened to the host.
+k -n "$CLIENT_NS" run client --image=busybox:1.37.0 --restart=Never -- sleep 86400 >>"$LOG" 2>&1 || no_result "could not start the client Pod"
+kwait -n "$CLIENT_NS" wait --for=condition=Ready pod/client --timeout="${READY_WAIT}s" >>"$LOG" 2>&1 || no_result "the client Pod did not get ready"
+cx() { k -n "$CLIENT_NS" exec client -- "$@"; }
+# wget_as AUTHORIZATION WGET-ARGS...: wget in the client Pod with that Authorization header.
+# The header goes in on stdin: an argument of kubectl exec is in this host's process list and in the request URL, which an audit log keeps.
+wget_as() {
+  local auth=$1
+  shift
+  # shellcheck disable=SC2016 # expanded in the Pod
+  printf 'Authorization: %s\n' "$auth" | k -n "$CLIENT_NS" exec -i client -- sh -c 'IFS= read -r h && exec wget --header "$h" "$@"' wget "$@"
+}
+# api METHOD PATH [BODY]: the control API as the administrator; busybox wget exits non-zero on a status of 400 or more.
+api() {
+  if [ "$1" = POST ]; then
+    wget_as "Basic $ADMIN_B64" -q -O - -T 30 --header 'Content-Type: application/json' --post-data "${3:-}" "$API$2"
+  else
+    wget_as "Basic $ADMIN_B64" -q -O - -T 30 "$API$2"
+  fi
+}
+cpsql() { k -n "$CNS" exec deploy/postgres -- psql -U control_api -d control_api -v ON_ERROR_STOP=1 -tAc "$1"; }
+bpsql() { k -n "$BNS" exec deploy/billing-postgres -- psql -U billing -d billing -v ON_ERROR_STOP=1 -tAc "$1"; }
+api_ready() { cx wget -q -O /dev/null -T 5 "$API/actuator/health/readiness" 2>>"$LOG"; }
+until_true 120 api_ready || no_result "the control API does not answer its readiness path"
+
+step "3. the tenant, through the control API"
+tenant_exists() { api GET "/api/v1/tenants/$TENANT" >/dev/null 2>>"$LOG"; }
+if ! tenant_exists; then
+  api POST /api/v1/tenants "{\"id\":\"$TENANT\",\"displayName\":\"$TENANT_NAME\"}" >>"$LOG" 2>&1 || no_result "the control API did not create the tenant $TENANT"
+  tenant_exists || no_result "the tenant $TENANT cannot be read back after it was created"
+fi
+# A tenant of that name that this check did not create gets no key from it.
+[ "$(api GET "/api/v1/tenants/$TENANT" 2>>"$LOG" | jq -r '.displayName' 2>>"$LOG")" = "$TENANT_NAME" ] ||
+  no_result "the control API's tenant $TENANT is not the one this check creates; no key was issued"
+step "4. the tenant's policy and a stub engine"
 # foreign FILTER: the listed objects that FILTER selects and this check did not make.
 foreign() {
   jq -r --arg own "$OWN" --arg ns "$SERVING_NS" --arg t "$TENANT" \
@@ -190,46 +237,7 @@ engine_exists() { k -n "$SERVING_NS" get deploy qwen-billing >/dev/null 2>&1; }
 until_true 120 engine_exists || no_result "the operator made no Deployment for the stub engine"
 kwait -n "$SERVING_NS" rollout status deploy/qwen-billing --timeout="${READY_WAIT}s" >>"$LOG" 2>&1 || no_result "the stub engine did not get ready"
 
-step "3. the client Pod"
-k create namespace "$CLIENT_NS" >>"$LOG" 2>&1 || no_result "could not create the client namespace $CLIENT_NS"
-OWN_NS=$CLIENT_NS
-# A bare Pod is refused until the fresh namespace's default ServiceAccount exists.
-sa_exists() { k -n "$CLIENT_NS" get serviceaccount default >/dev/null 2>&1; }
-until_true 60 sa_exists || no_result "the client namespace got no default ServiceAccount"
-# The client is a Pod in the cluster, so no port of the platform has to be opened to the host.
-k -n "$CLIENT_NS" run client --image=busybox:1.37.0 --restart=Never -- sleep 86400 >>"$LOG" 2>&1 || no_result "could not start the client Pod"
-kwait -n "$CLIENT_NS" wait --for=condition=Ready pod/client --timeout="${READY_WAIT}s" >>"$LOG" 2>&1 || no_result "the client Pod did not get ready"
-cx() { k -n "$CLIENT_NS" exec client -- "$@"; }
-# wget_as AUTHORIZATION WGET-ARGS...: wget in the client Pod with that Authorization header.
-# The header goes in on stdin: an argument of kubectl exec is in this host's process list and in the request URL, which an audit log keeps.
-wget_as() {
-  local auth=$1
-  shift
-  # shellcheck disable=SC2016 # expanded in the Pod
-  printf 'Authorization: %s\n' "$auth" | k -n "$CLIENT_NS" exec -i client -- sh -c 'IFS= read -r h && exec wget --header "$h" "$@"' wget "$@"
-}
-# api METHOD PATH [BODY]: the control API as the administrator; busybox wget exits non-zero on a status of 400 or more.
-api() {
-  if [ "$1" = POST ]; then
-    wget_as "Basic $ADMIN_B64" -q -O - -T 30 --header 'Content-Type: application/json' --post-data "${3:-}" "$API$2"
-  else
-    wget_as "Basic $ADMIN_B64" -q -O - -T 30 "$API$2"
-  fi
-}
-cpsql() { k -n "$CNS" exec deploy/postgres -- psql -U control_api -d control_api -v ON_ERROR_STOP=1 -tAc "$1"; }
-bpsql() { k -n "$BNS" exec deploy/billing-postgres -- psql -U billing -d billing -v ON_ERROR_STOP=1 -tAc "$1"; }
-api_ready() { cx wget -q -O /dev/null -T 5 "$API/actuator/health/readiness" 2>>"$LOG"; }
-until_true 120 api_ready || no_result "the control API does not answer its readiness path"
-
-step "4. the tenant and its key, through the control API"
-tenant_exists() { api GET "/api/v1/tenants/$TENANT" >/dev/null 2>>"$LOG"; }
-if ! tenant_exists; then
-  api POST /api/v1/tenants "{\"id\":\"$TENANT\",\"displayName\":\"$TENANT_NAME\"}" >>"$LOG" 2>&1 || no_result "the control API did not create the tenant $TENANT"
-  tenant_exists || no_result "the tenant $TENANT cannot be read back after it was created"
-fi
-# A tenant of that name that this check did not create gets no key from it.
-[ "$(api GET "/api/v1/tenants/$TENANT" 2>>"$LOG" | jq -r '.displayName' 2>>"$LOG")" = "$TENANT_NAME" ] ||
-  no_result "the control API's tenant $TENANT is not the one this check creates; no key was issued"
+# The key is issued last, when the tenant it is for is known to be the check's own.
 KEY=$(api POST "/api/v1/tenants/$TENANT/keys" '{"scopes":["inference"]}' 2>>"$LOG" | jq -r '.secret // empty' 2>>"$LOG") && [ -n "$KEY" ] ||
   no_result "the control API issued no key for $TENANT"
 
@@ -342,7 +350,7 @@ for ((i = 0; i < REPLICAS; i++)); do
   after=0
   while :; do
     ledger_page "$i" "$after" >"$WORK/page.json" || no_result "could not read the ledger of gateway-$i"
-    jq -c --arg r "gateway-$i" '.records[] | . + {replica: $r}' "$WORK/page.json" >>"$OUT/gateway-records.jsonl" || no_result "the ledger page of gateway-$i is not what a gateway writes"
+    jq -c --arg r "gateway-$i" --arg t "$TENANT" '.records[] | select(.tenant == $t) | . + {replica: $r}' "$WORK/page.json" >>"$OUT/gateway-records.jsonl" || no_result "the ledger page of gateway-$i is not what a gateway writes"
     last=$(jq -r '.records[-1].seq // empty' "$WORK/page.json") || no_result "the ledger page of gateway-$i has no sequence"
     [ -n "$last" ] || break
     after=$last

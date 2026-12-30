@@ -20,6 +20,7 @@ the one thing that is wrong with this cluster:
   tenant-objects    the namespace, the policy and the engine of the check's names are there, and are a tenant's own
   tenant-taken      the control API has a tenant of the check's name that the check did not create
   no-list           the cluster does not say which policies it has
+  not-kind          one node of the cluster is not kind's
   no-platform       the cluster has no gateway StatefulSet
   secret-exists     one of the Secrets an install makes is already there
   lookup-fails      the cluster cannot be asked whether a Secret exists
@@ -124,7 +125,8 @@ def wget():
             if asked > 2:
                 sys.exit(1)
         rows = [r for r in requests() if r["replica"] == replica and r["status"] == 200]
-        records = [{"seq": i + 1, "entryId": r["entry"], "requestId": r["rid"], "tenant": "load", "model": MODEL,
+        rows += [dict(r, entry="entry-other", tenant="other") for r in rows[:1]]
+        records = [{"seq": i + 1, "entryId": r["entry"], "requestId": r["rid"], "tenant": r.get("tenant", "load"), "model": MODEL,
                     "endedAt": r["ended"], "inputTokens": r["prompt"], "outputTokens": r["completion"]}
                    for i, r in enumerate(rows) if i + 1 > after]
         out(json.dumps({"ledgerId": "ledger-%d" % replica, "maxSeq": len(rows), "records": records}))
@@ -270,6 +272,9 @@ if s.startswith("config "):
     sys.exit(0)
 
 # --- what the check asks.
+if args[:2] == ["get", "nodes"]:
+    out(json.dumps({"items": [{"spec": {"providerID": "kind://docker/x/x-control-plane"}},
+                              {"spec": {"providerID": "aws:///zone/node" if SCENARIO == "not-kind" else "kind://docker/x/x-worker"}}]}))
 if "get" in args and args[-2:] == ["-o", "json"] and ("namespaces," in s or "inferencedeployments" in s):
     if SCENARIO == "no-list" and "namespaces," in s:
         sys.exit(1)

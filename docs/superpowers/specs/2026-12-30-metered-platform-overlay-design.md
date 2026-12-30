@@ -145,7 +145,8 @@ Whether older code starts at all against a schema with newer versions depends on
 
 ## The request check
 
-`hack/platform-metered/follow-request.sh` runs against a cluster that has the overlay.
+`hack/platform-metered/follow-request.sh` runs against a kind cluster that has the overlay.
+It refuses any other cluster, because it seeds a made-up price and exchange rate that would bill the real tenants of a shared one.
 It creates a tenant and a key through the control API, sends the requests through the gateway Service, reads every replica's ledger, waits until the control API has read every replica past the window's end, runs billing once, and archives what each hop holds.
 The verdict is the billing rehearsal's own scorer, `hack/billing-e2e-kind/score.py`, on that archive.
 
