@@ -57,6 +57,8 @@ const ModelNameIndex = ".spec.model.name"
 
 // Server holds the gateway's shared dependencies and HTTP handlers.
 type Server struct {
+	// replica bounds the completion requests this process holds at once (replicabound.go).
+	replica replicaBound
 	// Client reads InferenceDeployment, GPUQuotaPolicy, and the api-keys Secret from the scoped cache.
 	Client client.Client
 	// reportBackendState makes a response carry the pressure reading its admission decision was made from.
@@ -609,6 +611,47 @@ func (s *Server) settlePriority(w http.ResponseWriter, r *http.Request, tr *requ
 	return nil
 }
 
+// takeRateToken takes a token from the tenant's bucket, or answers the refusal and returns false.
+// It is a step of chatCompletions kept in its own function so the handler stays under the complexity bound.
+//
+// An unfinished Server is answered 503, not 429.
+// Both are refusals, but 429 tells the caller they exceeded a budget that in this state was never being applied,
+// and the retry it invites will be refused the same way forever.
+func (s *Server) takeRateToken(ctx context.Context, rs *requestSpan, w http.ResponseWriter, tenant string,
+	policy *platformv1.GPUQuotaPolicy) bool {
+	limiter := s.rateLimiter()
+	if limiter == nil {
+		log.FromContext(ctx).Error(nil, "rate limiter was never initialised; refusing rather than serving unlimited")
+		s.fail(w, tenant, "", http.StatusServiceUnavailable)
+		return false
+	}
+	st := rs.stage(stageRateLimit)
+	// The limiter annotates this span itself with which store decided and, for Redis, the breaker's state.
+	ok, wait, err := limiter.Decide(st.ctx, tenant, policy.Spec.RateLimit)
+	st.span.SetAttributes(attribute.Bool("ratelimit.allowed", ok))
+	st.endWith(err)
+	if err != nil {
+		// 503, not 429, for the same reason as an uninstalled limiter: nobody measured this tenant over its budget.
+		// Retry-After is a second, the breaker's cooldown, after which the replica asks Redis again.
+		log.FromContext(ctx).Error(err, "rate limit could not be decided; refusing")
+		w.Header().Set("Retry-After", "1")
+		requests.WithLabelValues(tenant, "", strconv.Itoa(http.StatusServiceUnavailable)).Inc()
+		writeJSONErrorCode(w, http.StatusServiceUnavailable, "rate_limit_unavailable",
+			"the shared rate limit store is unavailable and this gateway refuses rather than serving unmetered")
+		return false
+	}
+	if !ok {
+		// Counted separately from requests{code="429"}; the two answer different questions.
+		rateLimited.WithLabelValues(tenant).Inc()
+		if wait > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(wait)))
+		}
+		s.fail(w, tenant, "", http.StatusTooManyRequests)
+		return false
+	}
+	return true
+}
+
 // bodyIdleBound is the configured idle bound, or the default when none was set.
 func (s *Server) bodyIdleBound() time.Duration {
 	if s.bodyIdleTimeout > 0 {
@@ -765,6 +808,12 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	span.SetAttributes(boundedString("gateway.tenant", tenant))
 	ut.tenant(tenant)
 	ctx = rl.accepted(tenant)
+	// Checked as soon as the tenant is known and before its body is read, so a tenant over its share costs one answer.
+	if !s.replica.enterTenant(tenant) {
+		s.refuseReplica(w, tenant, codeReplicaTenantFull)
+		return
+	}
+	defer s.replica.leaveTenant(tenant)
 
 	// 3. Find the tenant's GPUQuotaPolicy.
 	//
@@ -788,37 +837,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 4. Take a token from the tenant's bucket.
-	// An unfinished Server is answered 503, not 429. Both are refusals, but 429 tells the caller they exceeded
-	// a budget that in this state was never being applied, and the retry it invites will be refused the same
-	// way forever.
-	limiter := s.rateLimiter()
-	if limiter == nil {
-		log.FromContext(ctx).Error(nil, "rate limiter was never initialised; refusing rather than serving unlimited")
-		s.fail(w, tenant, "", http.StatusServiceUnavailable)
-		return
-	}
-	st = rs.stage(stageRateLimit)
-	// The limiter annotates this span itself with which store decided and, for Redis, the breaker's state.
-	ok, wait, err := limiter.Decide(st.ctx, tenant, policy.Spec.RateLimit)
-	st.span.SetAttributes(attribute.Bool("ratelimit.allowed", ok))
-	st.endWith(err)
-	if err != nil {
-		// 503, not 429, for the same reason as an uninstalled limiter: nobody measured this tenant over its budget.
-		// Retry-After is a second, the breaker's cooldown, after which the replica asks Redis again.
-		log.FromContext(ctx).Error(err, "rate limit could not be decided; refusing")
-		w.Header().Set("Retry-After", "1")
-		requests.WithLabelValues(tenant, "", strconv.Itoa(http.StatusServiceUnavailable)).Inc()
-		writeJSONErrorCode(w, http.StatusServiceUnavailable, "rate_limit_unavailable",
-			"the shared rate limit store is unavailable and this gateway refuses rather than serving unmetered")
-		return
-	}
-	if !ok {
-		// Counted separately from requests{code="429"}; the two answer different questions.
-		rateLimited.WithLabelValues(tenant).Inc()
-		if wait > 0 {
-			w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(wait)))
-		}
-		s.fail(w, tenant, "", http.StatusTooManyRequests)
+	if !s.takeRateToken(ctx, rs, w, tenant, policy) {
 		return
 	}
 
@@ -1319,7 +1338,9 @@ func servedByFallback(advanced bool, code int) bool {
 // Registering the bare path would let a GET fall into the pipeline and surface as 401 or 400 where 405 belongs.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/chat/completions", s.chatCompletions)
+	// Only this route is bounded: it is the one that reads a body and holds a request for as long as an engine answers.
+	// The probe on this mux stays outside, because a replica that refused its probe for being full would be restarted for it.
+	mux.HandleFunc("POST /v1/chat/completions", s.bounded(s.chatCompletions))
 	mux.HandleFunc("GET "+ModelsPath, s.modelsHandler)
 	mux.HandleFunc("GET "+DiagnosticsPath+"{id}", s.diagnosticsHandler)
 	mux.HandleFunc(ServedRevisionPath, s.servedRevisionHandler)

@@ -90,6 +90,7 @@ go:internal/gateway/metrics.go	the gateway's metric names
 go:internal/gateway/metricsauth.go	the token check of the metrics port
 go:internal/gateway/models.go	lists the models a key can call, on the drawn path of its tenant and its policy
 go:internal/gateway/prospective.go	an admission arm of a study
+go:internal/gateway/replicabound.go	a limit on the requests one replica holds, a part of the drawn gateway
 go:internal/gateway/requestlog.go	the lines the gateway logs of each request, which take no path of their own
 go:internal/gateway/requestrecord.go	a per-request log of the studies, off by default
 go:internal/gateway/resend.go	a second attempt at the drawn forwarding when the first stays silent, off by default
