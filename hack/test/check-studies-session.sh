@@ -56,7 +56,10 @@ mkdir -p "$work/remote/config/argocd" "$work/remote/config/crd"
 cat >"$work/remote/config/argocd/applications.yaml" <<'EOF2'
 apiVersion: argoproj.io/v1alpha1
 kind: Application
-metadata: {name: gpu-platform-root, namespace: argocd, finalizers: [resources-finalizer.argocd.argoproj.io]}
+metadata:
+  name: gpu-platform-root
+  namespace: argocd
+  finalizers: [resources-finalizer.argocd.argoproj.io]
 spec:
   source: {repoURL: "https://example.invalid/gpu-platform-control-plane.git", targetRevision: main, path: config/argocd}
   destination: {namespace: argocd}
@@ -64,7 +67,9 @@ spec:
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
-metadata: {name: gpu-platform-crds, namespace: argocd}
+metadata:
+  name: gpu-platform-crds
+  namespace: argocd
 spec:
   source: {repoURL: "https://example.invalid/gpu-platform-control-plane.git", targetRevision: deploy, path: config/crd}
   destination: {namespace: gpu-platform-control-plane-system}
@@ -78,10 +83,12 @@ if ! { gt -C "$work/remote" init -q && gt -C "$work/remote" add -A && gt -C "$wo
   echo "FAIL: could not make the remote that Argo CD deploys from"
   exit 1
 fi
-# own_root: the session's repository holds the root that the remote's main declares, which the runbook applies first.
+# own_root [FILE]: the session's repository holds the root that the remote's main declares, which the runbook applies
+# first, and the file of the one other Application, which the runbook then waits for.
 own_root() {
   mkdir -p "$work/repo/config/argocd"
   awk '/^---$/ { exit } { print }' "$work/remote/config/argocd/${1:-applications.yaml}" >"$work/repo/config/argocd/root.yaml"
+  printf 'metadata:\n  name: gpu-platform-crds\n' >"$work/repo/config/argocd/crds.yaml"
   gt -C "$work/repo" add -A && gt -C "$work/repo" commit -q --allow-empty -m "the root"
 }
 own_root
@@ -144,6 +151,7 @@ session "with a Spot price above the On-Demand price in one zone" "over the ceil
 session "with a Spot price that cannot be read" "could not read the t3.large Spot price" STUB_SPOT=none
 session "with a choice of studies" "reads no STUDIES; 1136 1132 1150 are not built" STUDIES=1136
 session "with a short TTL" "needs TTL_MINUTES of at least $least" TTL_MINUTES=$((least - 1))
+session "with another checkout for the runbook" "refuses REPO: the runbook would apply the root of $work/remote" REPO="$work/remote"
 session "with KEEP_UP" "refuses KEEP_UP=yes" KEEP_UP=yes
 session "with a higher cost cap" "is not a lower one" STUDIES_COST_CAP=3.5
 session "with a cap the deadlines exceed" "above the cap of" STUDIES_COST_CAP=1
@@ -245,9 +253,29 @@ gt -C "$work/remote" add -A && gt -C "$work/remote" commit -qm "one file each"
 rehearsal PASS
 sed -i '/crds.yaml/d' "$work/remote/config/argocd/kustomization.yaml"
 gt -C "$work/remote" commit -qam "the kustomization drops the definitions"
-session "with an Application that the kustomization no longer lists" "what Argo CD leaves has changed since"
+session "with an Application that the kustomization no longer lists" "the runbook waits for those in the files: gpu-platform-crds"
 echo "- crds.yaml" >>"$work/remote/config/argocd/kustomization.yaml"
 gt -C "$work/remote" commit -qam "the definitions again"
+# What the root deploys besides Applications stays when the session strips the root's finalizer.
+printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: extra\n' >"$work/remote/config/argocd/extra.yaml"
+echo "- extra.yaml" >>"$work/remote/config/argocd/kustomization.yaml"
+gt -C "$work/remote" add -A && gt -C "$work/remote" commit -qm "an object of the root's own"
+session "with an object that the root deploys by itself" "the root deploys ConfigMap extra by itself"
+sed -i '/extra.yaml/d' "$work/remote/config/argocd/kustomization.yaml"
+gt -C "$work/remote" rm -q config/argocd/extra.yaml && gt -C "$work/remote" commit -qam "no object of its own"
+crds="$work/remote/config/argocd/crds.yaml"
+sed -i 's|^  namespace: argocd$|&\n  finalizers: [resources-finalizer.argocd.argoproj.io/background]|' "$crds"
+gt -C "$work/remote" commit -qam "a deletion in the background"
+session "with an Application that deletes in the background" "gpu-platform-crds has the finalizer resources-finalizer.argocd.argoproj.io/background"
+sed -i '/^  finalizers: /d' "$crds"
+# Argo CD does not sync an Application whose automation is switched off, so nothing of it is there to rehearse from.
+for auto in "{enabled: false}:manual" "{enabled: true}:automated" "{}:automated"; do
+  sed -i "s/automated: {.*}, syncOptions/automated: ${auto%:*}, syncOptions/" "$crds"
+  gt -C "$work/remote" commit -q --allow-empty -am "automated ${auto%:*}"
+  rm -rf "$work/apps"
+  got="$(cd "$work/remote" && gt config remote.origin.url https://example.invalid/gpu-platform-control-plane.git && PATH="$work/bin:$PATH" STUB_CALLS=/dev/null studies_seed_apps main "$work/apps" | awk -F'\t' '$1 == "gpu-platform-crds" { print $4 }')"
+  if [[ "$got" == "${auto##*:}" ]]; then ok "automated: ${auto%:*} is read as $got"; else bad "automated: ${auto%:*} is read as '$got', want ${auto##*:}"; fi
+done
 gt -C "$work/repo" remote set-url origin "$work/no-such-remote"
 session "with a remote that cannot be read" "what Argo CD would leave could not be read"
 gt -C "$work/repo" remote set-url origin https://example.invalid/gpu-platform-control-plane.git

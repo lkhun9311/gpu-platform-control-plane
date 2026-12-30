@@ -57,6 +57,8 @@ STUDIES_PROBE_NS=studies-probe
 # What a rehearsal vouches for: everything the images are built from, everything that is applied, and every script.
 # The module files, the ignore file and the Makefile are in it because the image builds read all four.
 STUDIES_SOURCE_PATHS=(cmd internal api config services Dockerfile Dockerfile.gateway Dockerfile.benchharness hack go.mod go.sum .dockerignore Makefile)
+# shellcheck source=hack/lib/argocd-children.sh
+. "$(dirname "${BASH_SOURCE[0]}")/argocd-children.sh"
 # The remote whose branches the session's Argo CD deploys.
 STUDIES_SEED_REMOTE=origin
 # Where hack/meter-replicas/rehearse-eks-path.sh leaves its records, which are committed.
@@ -93,6 +95,8 @@ studies_source_id() {
 # fork or a chart repository with a similar name does not count.
 # A field that nobody has taught the rehearsal, such as images set in the Application, counts as what it cannot do.
 # An orphan has no cascade finalizer, so what it deployed stays on the cluster when the Application is deleted.
+# Two things that the rehearsal cannot reproduce are refused: an object of another kind, which the root would deploy by
+# itself, and a cascade finalizer that names how it deletes, because the session waits for and strips only the plain one.
 studies_seed_apps() {
   local url
   url="$(git config --get "remote.$STUDIES_SEED_REMOTE.url")" || { echo "the remote $STUDIES_SEED_REMOTE has no URL" >&2; return 1; }
@@ -114,7 +118,16 @@ def repository(url):
 plain = {"CreateNamespace=true", "ServerSideApply=true", "RespectIgnoreDifferences=true", "Prune=false", "Replace=false"}
 known = {"project", "source", "destination", "syncPolicy", "ignoreDifferences", "revisionHistoryLimit"}
 rendered = {"repoURL", "targetRevision", "path"}
-for doc in sorted((d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.get("kind") == "Application"), key=lambda d: d["metadata"]["name"]):
+cascade = "resources-finalizer.argocd.argoproj.io"
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+for doc in docs:
+    what = f"{doc.get('kind')} {(doc.get('metadata') or {}).get('name')}"
+    if doc.get("kind") != "Application":
+        sys.exit(f"the root deploys {what} by itself, which the rehearsal does not reproduce")
+    for f in doc["metadata"].get("finalizers") or []:
+        if f.startswith(cascade) and f != cascade:
+            sys.exit(f"{what} has the finalizer {f}, and the session knows only {cascade}")
+for doc in sorted(docs, key=lambda d: d["metadata"]["name"]):
     spec, meta = doc["spec"], doc["metadata"]
     path = os.path.join(sys.argv[2], meta["name"] + ".yaml")
     with open(path, "x") as f:
@@ -122,13 +135,14 @@ for doc in sorted((d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.g
     source = spec.get("source") or {}
     own = repository(source.get("repoURL", "")) == repository(sys.argv[3]) and source.get("path")
     sync = spec.get("syncPolicy") or {}
+    auto = sync.get("automated")
     options = sync.get("syncOptions") or []
     other = sorted(spec.keys() - known) + ["source." + k for k in sorted(source.keys() - rendered)]
     how = ",".join(other) or ("client-side" if "ServerSideApply=true" not in options else ",".join(sorted(set(options) - plain)) or "server-side")
     print("\t".join([
         meta["name"], path,
-        "cascade" if "resources-finalizer.argocd.argoproj.io" in (meta.get("finalizers") or []) else "orphan",
-        "automated" if "automated" in sync else "manual",
+        "cascade" if cascade in (meta.get("finalizers") or []) else "orphan",
+        "automated" if auto is not None and auto.get("enabled") is not False else "manual",
         source.get("targetRevision", "-") if own else "-", source.get("path", "-") if own else "-",
         (spec.get("destination") or {}).get("namespace", "-"),
         "makes-namespace" if "CreateNamespace=true" in options else "-",
@@ -152,6 +166,11 @@ studies_seed_lines() {
   printf 'main\t%s\n' "$root" >"$tmp/revs" || { echo "could not note the commit of $remote/main"; return 1; }
   apps="$(studies_seed_apps "$root" "$tmp/root" 2>&1)" || { echo "could not read the Applications of $remote/main: ${apps:0:200}"; return 1; }
   [[ -n "$apps" ]] || { echo "$remote/main declares no Application"; return 1; }
+  # The runbook waits for the Applications that this commit's files name, so one that main does not declare never comes.
+  mkdir -p "$tmp/own" && git archive -o "$tmp/own.tar" HEAD config/argocd && tar -x -f "$tmp/own.tar" -C "$tmp/own" ||
+    { echo "HEAD holds no config/argocd, which the runbook applies"; return 1; }
+  why="$(comm -3 <(argocd_children "$tmp/own/config/argocd") <(cut -f1 <<<"$apps" | grep -v '^gpu-platform-root$' | sort -u) | tr -d '\t' | paste -sd' ')"
+  [[ -z "$why" ]] || { echo "the files of HEAD's config/argocd and what $remote/main declares differ in these Applications, and the runbook waits for those in the files: $why"; return 1; }
   while IFS=$'\t' read -r name file cascade automated rev path ns makes how; do
     printf 'application\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$cascade" "$automated" "$rev" "$path" "$ns" "$makes" "$how"
     # The root's own source decides which Applications there are, so it has to be what was rendered above.
@@ -162,8 +181,8 @@ studies_seed_lines() {
     # The runbook applies this commit's own copy of the root, and Argo CD then replaces it with main's.
     # Were they not the same, the first sync would follow a root that was not read here.
     if [[ "$name" == gpu-platform-root ]]; then
-      git show HEAD:config/argocd/root.yaml >"$tmp/own-root.yaml" 2>/dev/null || { echo "HEAD holds no config/argocd/root.yaml, which the runbook applies"; return 1; }
-      python3 -I -c 'import sys, yaml; a, b = (yaml.safe_load(open(p)) for p in sys.argv[1:]); sys.exit(a != b)' "$tmp/own-root.yaml" "$file" ||
+      [[ -f "$tmp/own/config/argocd/root.yaml" ]] || { echo "HEAD holds no config/argocd/root.yaml, which the runbook applies"; return 1; }
+      python3 -I -c 'import sys, yaml; a, b = (yaml.safe_load(open(p)) for p in sys.argv[1:]); sys.exit(a != b)' "$tmp/own/config/argocd/root.yaml" "$file" ||
         { echo "config/argocd/root.yaml of HEAD is not the $name of $remote/main, so the session would start from another root"; return 1; }
     fi
     [[ "$cascade" == orphan && "$automated" == automated ]] || continue
@@ -290,6 +309,8 @@ studies_gates() {
   [[ -z "${STUDIES:-}" ]] ||
     die "STUDY=kindstudies runs ${STUDIES_BUILT[*]} and reads no STUDIES; ${STUDIES_LATER[*]} are not built, and each needs a kind result on dev first"
   [[ -z "${SERVE:-}${TRAIN:-}" ]] || die "STUDY=kindstudies buys no GPU and clears what Argo CD deployed; it does not combine with SERVE or TRAIN"
+  # The runbook applies the root of REPO, and everything below reads this commit's.
+  [[ -z "${REPO:-}" ]] || die "STUDY=kindstudies refuses REPO: the runbook would apply the root of $REPO, which was not rehearsed"
   [[ "${KEEP_UP:-}" != yes ]] || die "STUDY=kindstudies refuses KEEP_UP=yes: a cluster left up is one a later session would find"
   for v in CELLS METER_CELLS METER_LIMITS AFTER_SETUP; do
     [[ -z "${!v:-}" ]] || die "STUDY=kindstudies refuses $v: it belongs to the kind rehearsal, not to a paid run"
