@@ -73,6 +73,10 @@ func TestDecideGPUFault(t *testing.T) {
 	fp := fault.Fingerprint()
 	clean := faultAssessment(0, 0)
 	missing := gpufault.Assessment{Cards: 1, Missing: []string{"GPU-a/" + gpufault.FieldECCDoubleBit}}
+	both, half := faultAssessment(79, 1).Fingerprint(), faultAssessment(79, 0)
+	xidPart, eccPart, _ := strings.Cut(both, ",")
+	turned := eccPart + "," + xidPart
+	half.Missing = []string{"GPU-a/" + gpufault.FieldECCDoubleBit}
 	obs := func(a gpufault.Assessment, age time.Duration) GPUFaultObservation {
 		o := GPUFaultObservation{LastSuccess: gfT0.Add(-age), Assessment: a}
 		if a.Fingerprint() != "" {
@@ -108,6 +112,16 @@ func TestDecideGPUFault(t *testing.T) {
 		{"an application Xid after a latched fault, not acknowledged: the fault stays", obs(faultAssessment(13, 0), 0), true, fp, "", metav1.ConditionTrue, metav1.ConditionFalse, gpuHealthyReasonLatched, fp, false, +1},
 		{"an application Xid, another fingerprint acknowledged: the fault stays", obs(faultAssessment(13, 0), 0), true, fp, faultAssessment(79, 1).Fingerprint(), metav1.ConditionTrue, metav1.ConditionFalse, gpuHealthyReasonLatched, fp, false, +1},
 		{"stale, latched and acknowledged: no action", obs(clean, 6*time.Second), true, fp, fp, metav1.ConditionFalse, metav1.ConditionFalse, gpuHealthyReasonLatched, fp, false, +1},
+		// The acknowledged state names both faults of the card, and this reading says nothing about one of them.
+		{"one fault read and the other's field missing, both acknowledged: the fault stays", obs(half, 0), true, both, both, metav1.ConditionTrue, metav1.ConditionFalse, gpufault.ReasonXid, both, false, +1},
+		// The latch is already released, so only the acknowledgement still names the fault this reading does not carry.
+		{"nothing latched, one acknowledged fault read and the other's field missing: the fault read latches", obs(half, 0), true, "", both, metav1.ConditionTrue, metav1.ConditionFalse, gpufault.ReasonXid, fp, true, +1},
+		{"one fault latched, both acknowledged and read: clears", obs(faultAssessment(79, 1), 0), true, fp, both, metav1.ConditionTrue, metav1.ConditionTrue, gpuHealthyReasonAcknowledged, "", false, -1},
+		// A part carried over from an earlier reading can stand before the others, and the state is the same one.
+		{"latched in another order, not acknowledged: the same latch", obs(faultAssessment(79, 1), 0), true, turned, "", metav1.ConditionTrue, metav1.ConditionFalse, gpufault.ReasonMultipleFault, turned, false, +1},
+		{"latched in another order, acknowledged as it was latched: clears", obs(faultAssessment(79, 1), 0), true, turned, turned, metav1.ConditionTrue, metav1.ConditionTrue, gpuHealthyReasonAcknowledged, "", false, -1},
+		{"nothing latched, acknowledged in another order: clears", obs(faultAssessment(79, 1), 0), true, "", turned, metav1.ConditionTrue, metav1.ConditionTrue, gpuHealthyReasonAcknowledged, "", false, -1},
+		{"an application Xid after a latched fault, acknowledged in another order: clears", obs(faultAssessment(13, 0), 0), true, both, turned, metav1.ConditionTrue, metav1.ConditionTrue, gpuHealthyReasonAcknowledged, "", false, -1},
 		{"missing field, latched and acknowledged: the fault stays", obs(missing, 0), true, fp, fp, metav1.ConditionTrue, metav1.ConditionFalse, gpuHealthyReasonLatched, fp, false, +1},
 	}
 	for _, c := range cases {
