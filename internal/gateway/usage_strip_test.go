@@ -48,7 +48,9 @@ func stripThrough(t *testing.T, step int, parts ...string) string {
 			t.Fatalf("write %q: %d, %v", chunk, n, err)
 		}
 	}
-	w.end()
+	if err := w.end(); err != nil {
+		t.Fatal(err)
+	}
 	return rr.Body.String()
 }
 
