@@ -155,7 +155,7 @@ A price version that invoices already use can still gain the price of a GPU clas
 
 ## Tests
 
-117 tests: `GpuInvoiceTest` (12, GPU lines, refusals and frozen rows against Postgres), `GpuRatingTest` (8, the rating rules), `GpuMeterContractTest` (4, the operator's golden page and the HTTP source), `MissedDayCatchUpTest` (12, a night that never ran and the billing start day), `SettledWindowTest` (7, a window closed by an administrator's decision), `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (17), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
+118 tests: `GpuInvoiceTest` (12, GPU lines, refusals and frozen rows against Postgres), `GpuRatingTest` (8, the rating rules), `GpuMeterContractTest` (4, the operator's golden page and the HTTP source), `MissedDayCatchUpTest` (13, a night that never ran and the billing start day), `SettledWindowTest` (7, a window closed by an administrator's decision), `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (17), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
 `InvoiceApiTest` (9), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
 `StaleAfterDeadlineTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
