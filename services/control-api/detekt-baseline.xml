@@ -3,12 +3,14 @@
   <ManuallySuppressedIssues/>
   <CurrentIssues>
     <ID>ComplexCondition:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$id == null || storageUri == null || image.isNullOrEmpty() || revision == null</ID>
+    <ID>ComplexCondition:ReleaseGate.kt$Gate$(followedUid.isNotEmpty() &amp;&amp; m.uid != followedUid) || (followed != 0L &amp;&amp; m.targetGeneration != followed)</ID>
     <ID>CyclomaticComplexMethod:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$override fun write( read: DeploymentState, current: ModelRelease, previous: ModelRelease?, operation: ReleaseOperation.Key?, attempt: String, beforeUpdate: Runnable, ): DeploymentState</ID>
     <ID>CyclomaticComplexMethod:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$private fun decodeOperations(value: String?, uid: String, live: Live): List&lt;ReleaseOperation&gt;</ID>
     <ID>CyclomaticComplexMethod:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$private fun send( read: DeploymentState, obj: GenericKubernetesResource, history: String?, beforeUpdate: Runnable, ): DeploymentState</ID>
     <ID>CyclomaticComplexMethod:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$private fun toState(o: GenericKubernetesResource): DeploymentState</ID>
     <ID>CyclomaticComplexMethod:ModelReleaseContractTest.kt$ModelReleaseContractTest.Companion$fun render(file: Descriptors.FileDescriptor): List&lt;String&gt;</ID>
     <ID>CyclomaticComplexMethod:ModelReleaseGrpcService.kt$ModelReleaseGrpcService$private fun rollout(caller: Caller?, request: StreamRolloutRequest, key: TenantApiKey): Flow&lt;WireStatus&gt;</ID>
+    <ID>CyclomaticComplexMethod:ReleaseGate.kt$Gate$private suspend fun read(what: String, uid: String, generation: Long, limit: Duration, first: Boolean): Seen</ID>
     <ID>CyclomaticComplexMethod:ReleaseIntentTest.kt$ReleaseIntentTest$@Test fun everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite()</ID>
     <ID>CyclomaticComplexMethod:ReleaseIntentTest.kt$ReleaseIntentTest$@Test fun noOperationIsEverWrittenTwice()</ID>
     <ID>CyclomaticComplexMethod:ReleaseIntentTest.kt$ReleaseIntentTest$private fun retryAfter( service: ModelReleaseService, name: String, image: String, asked: Content, steps: List&lt;Step&gt;, case: String, ): String</ID>
@@ -25,6 +27,10 @@
     <ID>LongParameterList:ModelReleaseGrpcTest.kt$ModelReleaseGrpcTest$( namespace: String, name: String, phase: String, ready: Int, available: String, reason: String, observed: Long? = null, )</ID>
     <ID>LongParameterList:ReleaseAuditTest.kt$ReleaseAuditTest$( id: String, user: String = "alice", uid: String = "", generation: Long = 0, operation: String = "", on: String = name, )</ID>
     <ID>LongParameterList:ReleaseCli.kt$( stub: ModelReleaseServiceCoroutineStub, headers: Metadata, args: Array&lt;String&gt;, callDeadline: Duration = CALL_DEADLINE, streamDeadline: Duration = STREAM_DEADLINE, tenantKey: String = "", revision: String = "", print: (MessageOrBuilder) -&gt; Unit, )</ID>
+    <ID>LongParameterList:ReleaseGate.kt$( stub: ModelReleaseServiceCoroutineStub, headers: Metadata, request: GateRequest, tenantKey: String, budgets: GateBudgets, cancel: CompletableDeferred&lt;Unit&gt; = CompletableDeferred(), emit: (String) -&gt; Unit = {}, )</ID>
+    <ID>LongParameterList:ReleaseGate.kt$Gate$( private val stub: ModelReleaseServiceCoroutineStub, private val headers: Metadata, private val request: GateRequest, private val tenantKey: String, private val budgets: GateBudgets, private val cancel: CompletableDeferred&lt;Unit&gt;, private val emit: (String) -&gt; Unit, )</ID>
+    <ID>LongParameterList:ReleaseGate.kt$GateRequest$( val namespace: String, val name: String, val releaseId: String, val storageUri: String, val run: String, val image: String = "", val revision: String = "", )</ID>
+    <ID>LongParameterList:ReleaseGateTest.kt$ReleaseGateTest$( generation: Long, state: RolloutState, uri: String, uid: String = UID, now: Long = generation, engine: String = "engine:v1", )</ID>
     <ID>LongParameterList:ReleaseIntentTest.kt$ReleaseIntentTest$( id: String, uid: String = "", generation: Long = 0, operation: String = "", user: String = "alice", on: ModelReleaseServiceCoroutineStub = stub, )</ID>
     <ID>LongParameterList:ReleaseIntentTest.kt$ReleaseIntentTest$( id: String, uid: String, generation: Long, operation: String, user: String = "alice", name: String = "chat", )</ID>
     <ID>LongParameterList:ReleaseIntentTest.kt$ReleaseIntentTest$( requestedImage: String, uid: String, generation: Long, operation: String, storage: String = "stub://chat/r1", name: String = "chat", id: String = "r2", )</ID>
@@ -32,6 +38,7 @@
     <ID>LongParameterList:ServedRevisionTest.kt$ServedRevisionTest$( pod: String, artifact: String = R1, args: List&lt;String&gt; = listOf("--model", "chat", "--model-path", R1), image: String = "engine:v1", revision: String = "", init: List&lt;String&gt; = emptyList(), sidecar: String? = null, sidecarName: String = "sidecar", )</ID>
     <ID>LongParameterList:TenantComputeTest.kt$TenantComputeTest$(kind: ResourceDefinitionContext, name: String, namespace: String, spec: Map&lt;String, Any?&gt;, status: Map&lt;String, Any?&gt;, owner: GenericKubernetesResource? = null)</ID>
     <ID>LongParameterList:TenantDeploymentStateTest.kt$TenantDeploymentStateTest$( reason: String, status: String = "False", ready: Int = 0, capacity: String = "", generation: Long = 3, observed: Long = 3, condition: Long = 3, )</ID>
+    <ID>LoopWithTooManyJumpStatements:ReleaseGate.kt$Gate$while</ID>
     <ID>MagicNumber:GatewayServedModels.kt$GatewayServedModels$200</ID>
     <ID>MagicNumber:GatewayServedModels.kt$GatewayServedModels$401</ID>
     <ID>MagicNumber:GatewayServedModels.kt$GatewayServedModels$403</ID>
@@ -63,6 +70,7 @@
     <ID>MatchingDeclarationName:GrpcTestSupport.kt$InProcessGrpc : AutoCloseable</ID>
     <ID>MemberNameEqualsClassName:PersonErrorDispatchTest.kt$PersonErrorDispatchTest.Broken$@GetMapping("/broken") fun broken(): String</ID>
     <ID>NestedBlockDepth:KubernetesAdaptersTest.kt$KubernetesAdaptersTest$@Test fun anUnauthorizedWriteIsNotResentWithARefreshedToken()</ID>
+    <ID>NestedBlockDepth:ReleaseGate.kt$Gate$private suspend fun write(what: String, send: suspend () -&gt; Release): Written</ID>
     <ID>NestedBlockDepth:ReleaseIntentTest.kt$ReleaseIntentTest$@Test fun everyAnswerDescribesTheObjectWhateverAdmissionDidToTheWrite()</ID>
     <ID>NestedBlockDepth:ReleaseIntentTest.kt$ReleaseIntentTest$@Test fun noOperationIsEverWrittenTwice()</ID>
     <ID>NestedBlockDepth:ReleaseIntentTest.kt$ReleaseIntentTest$@Test fun noRetryEverReportsAReleaseTheObjectDidNotHold()</ID>
@@ -71,6 +79,8 @@
     <ID>ReturnCount:KubernetesEnginePods.kt$KubernetesEnginePods$override fun find(namespace: String, name: String): Optional&lt;EnginePod&gt;</ID>
     <ID>ReturnCount:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$private fun argoMarker(o: GenericKubernetesResource): String?</ID>
     <ID>ReturnCount:KubernetesInferenceDeployments.kt$KubernetesInferenceDeployments$private fun decode(value: String?): ModelRelease?</ID>
+    <ID>ReturnCount:ReleaseGate.kt$Gate$private suspend fun write(what: String, send: suspend () -&gt; Release): Written</ID>
+    <ID>ReturnCount:ReleaseGate.kt$Gate$suspend fun run(): GateOutcome</ID>
     <ID>SwallowedException:GrpcAuth.kt$CallAuthInterceptor$e: IllegalArgumentException</ID>
     <ID>SwallowedException:GrpcTransportTest.kt$GrpcTransportTest$e: java.io.IOException</ID>
     <ID>SwallowedException:JdbcReleaseJournal.kt$JdbcReleaseJournal$e: DuplicateKeyException</ID>
