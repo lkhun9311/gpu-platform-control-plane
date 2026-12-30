@@ -1,0 +1,31 @@
+
+===== 0. provenance (15:37:49) =====
+
+===== 3. Kueue, the CRDs and the operator (15:37:49) =====
+2026-12-29T15:38:13.409Z FAILED at: CRDs
+the run ended early; the scorer says what is missing
+NO RESULT steady
+            fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/steady/fault.json'
+NO RESULT move-1
+            fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/move-1/fault.json'
+NO RESULT move-2
+            fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/move-2/fault.json'
+NO RESULT move-3
+            fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/move-3/fault.json'
+NO RESULT kill
+            fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/kill/fault.json'
+NO RESULT replace
+            fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/replace/fault.json'
+NO RESULT volume-lost
+            fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/volume-lost/fault.json'
+NO RESULT roll
+            fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/roll/fault.json'
+NO RESULT scale-down
+            fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/scale-down/fault.json'
+NO RESULT after
+            fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/after/fault.json'
+prediction 1: no result: a replaced replica gets its ledger volume back on another node
+prediction 2: no result: it is ready within 120 s of the deletion each time
+prediction 3: no result: every completed request whose row was not lost on purpose is on exactly one invoice
+prediction 4: no result: the seven cells of the kind run end as they did on kind
+NO RESULT
