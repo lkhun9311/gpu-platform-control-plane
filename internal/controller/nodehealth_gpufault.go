@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -334,18 +335,21 @@ func (r *NodeHealthReconciler) recordGPUFault(ctx context.Context, nh *platformv
 			return 0, fmt.Errorf("record gpu fault on nodehealth %s: %w", nh.Name, err)
 		}
 	}
+	var workErr error
 	if cfg.EvictWorkloads && d.latch != "" {
-		if err := r.displaceGPUWork(ctx, nh, d.latch); err != nil {
-			return 0, err
-		}
+		// Kept, not returned: a training job that cannot be stopped must not keep the engines on the faulted card.
+		workErr = r.displaceGPUWork(ctx, nh, d.latch)
 	}
 	servingWaiting := false
 	// Only once the taint exists, so the replacement engine cannot be scheduled back onto the faulted card.
 	if cfg.EvictServing && d.latch != "" && nh.Annotations[annGPUFaultTaintedAt] != "" {
 		var err error
 		if servingWaiting, err = r.displaceServing(ctx, nh, d.latch); err != nil {
-			return 0, err
+			return 0, errors.Join(workErr, err)
 		}
+	}
+	if workErr != nil {
+		return 0, workErr
 	}
 	waiting, err := r.reactivateDisplaced(ctx, nh)
 	if err != nil || !waiting && !servingWaiting {
@@ -383,6 +387,8 @@ func (r *NodeHealthReconciler) displaceGPUWork(ctx context.Context, nh *platform
 	if err := cfg.APIReader.List(ctx, &pods, client.MatchingFields{"spec.nodeName": nh.Spec.NodeName}); err != nil {
 		return fmt.Errorf("list pods on faulted node %s: %w", nh.Spec.NodeName, err)
 	}
+	// An error on one Pod is kept and the others are still displaced, as displaceServing does.
+	var failed error
 	for i := range pods.Items {
 		p := &pods.Items[i]
 		if p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed || !requestsGPU(p) {
@@ -400,7 +406,8 @@ func (r *NodeHealthReconciler) displaceGPUWork(ctx context.Context, nh *platform
 		}
 		var wls kueuev1beta1.WorkloadList
 		if err := r.List(ctx, &wls, client.InNamespace(p.Namespace), client.MatchingLabels{kueueJobUIDLabel: string(owner.UID)}); err != nil {
-			return fmt.Errorf("list workloads for pod %s/%s: %w", p.Namespace, p.Name, err)
+			failed = errors.Join(failed, fmt.Errorf("list workloads for pod %s/%s: %w", p.Namespace, p.Name, err))
+			continue
 		}
 		if len(wls.Items) == 0 {
 			cfg.event(nh, corev1.EventTypeWarning, "GPUFaultPodNotDisplaced", "Displace",
@@ -409,7 +416,8 @@ func (r *NodeHealthReconciler) displaceGPUWork(ctx context.Context, nh *platform
 		}
 		handoff, err := r.restartLifecycleOwns(ctx, p.Namespace, owner)
 		if err != nil {
-			return err
+			failed = errors.Join(failed, fmt.Errorf("find the training job of pod %s/%s: %w", p.Namespace, p.Name, err))
+			continue
 		}
 		for j := range wls.Items {
 			wl := &wls.Items[j]
@@ -433,9 +441,10 @@ func (r *NodeHealthReconciler) displaceGPUWork(ctx context.Context, nh *platform
 			}
 			// Conditioned on the version the active check above read: an operator who deactivated the Workload since then
 			// stopped the job, and an unconditioned patch would add the handoff and have the restart lifecycle start it again.
-			// On a conflict the pass fails and the next one reads the Workload anew.
+			// On a conflict the pass reports it and the next one reads the Workload anew.
 			if err := r.Patch(ctx, wl, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
-				return fmt.Errorf("deactivate workload %s/%s: %w", wl.Namespace, wl.Name, err)
+				failed = errors.Join(failed, fmt.Errorf("deactivate workload %s/%s: %w", wl.Namespace, wl.Name, err))
+				continue
 			}
 			gpuFaultWorkloadActionsTotal.WithLabelValues("deactivated").Inc()
 			log.Info("Deactivated Workload on a faulted node", "workload", wl.Namespace+"/"+wl.Name, "node", nh.Spec.NodeName)
@@ -443,7 +452,7 @@ func (r *NodeHealthReconciler) displaceGPUWork(ctx context.Context, nh *platform
 				"its pod %s ran on node %s, which carries GPU fault %s", p.Name, nh.Spec.NodeName, fp)
 		}
 	}
-	return nil
+	return failed
 }
 
 // restartLifecycleOwns reports whether a Pod's Job belongs to a distributed MLTrainingJob that restarts.

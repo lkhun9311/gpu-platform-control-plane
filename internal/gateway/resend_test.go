@@ -435,10 +435,17 @@ var _ = Describe("sending an unanswered request again", func() {
 		first := newStandIn("late", 5, frozen(wake, true))
 		second := newStandIn("second", 7, nil)
 		gw := serve(after(3*resendSoon), nil, first.URL, second.URL)
-		ctx, cancel := context.WithTimeout(context.Background(), resendSoon)
+		// It leaves once the engine has its request, however long a busy machine takes to bring it there.
+		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
+		go func() {
+			for first.asked.Load() == 0 && ctx.Err() == nil {
+				time.Sleep(time.Millisecond)
+			}
+			cancel()
+		}()
 		_, _, err := post(ctx, gw, resendStream)
-		Expect(err).To(MatchError(context.DeadlineExceeded))
+		Expect(err).To(MatchError(context.Canceled))
 		Eventually(first.lost).Should(Receive())
 		Expect(done()).NotTo(HaveKey("resendPhase"))
 		Consistently(second.asked.Load, 3*resendSoon).Should(BeZero())

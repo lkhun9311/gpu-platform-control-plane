@@ -30,4 +30,5 @@ Each command below is the one a job of `.github/workflows/console.yml` runs, fro
 
 Two tests read files outside this directory: the gateway's metric names (`internal/gateway/metrics.go`) and the incident report's words (`internal/incident`).
 The workflow's path filter names both, so a change there runs these jobs too.
+A push to `dev` or `main` runs them for every change.
 CodeQL analyses the TypeScript without a build (`codeql.yml`).

@@ -1,0 +1,47 @@
+# A fixture of hack/test/check-workflow-limits.sh, not a workflow GitHub runs.
+name: good
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: good-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: A container by digest
+        uses: docker://ghcr.io/example/tool@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      - run: "true"
+  # A job that calls a workflow of this repository carries no timeout; the called file's jobs carry their own.
+  call:
+    uses: ./.github/workflows/called.yml
+  read-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    container:
+      image: ghcr.io/example/build@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    services:
+      db:
+        image: ghcr.io/example/db@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    permissions:
+      contents: read
+    concurrency:
+      group: read-only
+      cancel-in-progress: true
+    steps:
+      - run: "true"

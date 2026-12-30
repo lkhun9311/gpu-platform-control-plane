@@ -1,7 +1,7 @@
 name: Gate wiring
 
-# Holds the component gates to what they depend on: path filters to the files the tests read, READMEs to the commands
-# the jobs run, and the new workflows to one shape.
+# Holds the component gates to four rules: a merge runs every suite, READMEs name the commands the jobs run, the new
+# workflows have one shape, and an accepted library finding stays out of reach.
 # No path filter, because the rules read workflows, READMEs, Gradle builds and tests across the tree.
 on:
   push:

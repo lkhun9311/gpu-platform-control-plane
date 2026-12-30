@@ -116,9 +116,9 @@ var _ = Describe("kv telemetry freshness", func() {
 		base := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
 		now := base
 		m := newScraperManager(scraperConfig{clock: func() time.Time { return now }})
+		DeferCleanup(m.Stop)
 		backend := &BackendRef{Namespace: "ns", Name: "b", Model: testModel}
-		b := &backendScraper{}
-		b.snap.Store(&backendSnapshot{engaged: true, fresh: true, freshUntil: base.Add(6 * time.Second)})
+		b := idleScraper(&backendSnapshot{engaged: true, fresh: true, freshUntil: base.Add(6 * time.Second)})
 		m.mu.Lock()
 		m.scrapers[backendKey(backend)] = b
 		m.mu.Unlock()

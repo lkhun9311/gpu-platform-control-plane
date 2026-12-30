@@ -1,0 +1,265 @@
+{
+  "commit": "e9ac3cd2f6ccc73977f8910650fb60094792569d",
+  "dirtyFiles": 0,
+  "cluster": "mtls",
+  "checks": [
+    {
+      "name": "ready",
+      "result": "pass",
+      "facts": {
+        "serve-a": {
+          "phase": "Ready",
+          "engineTransport": "MTLS",
+          "condition": {
+            "status": "True",
+            "reason": "MTLSInForce",
+            "message": "every serving engine accepts only the gateway's certificate"
+          }
+        },
+        "serve-b": {
+          "phase": "Ready",
+          "engineTransport": "MTLS",
+          "condition": {
+            "status": "True",
+            "reason": "MTLSInForce",
+            "message": "every serving engine accepts only the gateway's certificate"
+          }
+        },
+        "plain": {
+          "phase": "Ready",
+          "engineTransport": "HTTP",
+          "condition": null
+        }
+      }
+    },
+    {
+      "name": "direct",
+      "result": "pass",
+      "facts": {
+        "asked": [
+          {
+            "to": "chat.serve-a.svc",
+            "certificate": "none",
+            "outcome": {
+              "status": 0,
+              "error": "Post \"https://chat.serve-a.svc:8090/v1/chat/completions\": remote error: tls: certificate required",
+              "serial": "71f2eff7a202eb1dbdb7428147091a67d35a4804",
+              "names": [
+                "chat.serve-a.svc"
+              ]
+            }
+          },
+          {
+            "to": "chat.serve-a.svc",
+            "certificate": "other",
+            "outcome": {
+              "status": 0,
+              "error": "Post \"https://chat.serve-a.svc:8090/v1/chat/completions\": remote error: tls: bad certificate",
+              "serial": "71f2eff7a202eb1dbdb7428147091a67d35a4804",
+              "names": [
+                "chat.serve-a.svc"
+              ]
+            }
+          },
+          {
+            "to": "chat.serve-a.svc",
+            "certificate": "plain",
+            "outcome": {
+              "status": 400,
+              "body": "Client sent an HTTP request to an HTTPS server.\n"
+            }
+          },
+          {
+            "to": "the Pod",
+            "certificate": "none",
+            "outcome": {
+              "status": 0,
+              "error": "Post \"https://<pod>:8090/v1/chat/completions\": remote error: tls: certificate required",
+              "serial": "71f2eff7a202eb1dbdb7428147091a67d35a4804",
+              "names": [
+                "chat.serve-a.svc"
+              ]
+            }
+          },
+          {
+            "to": "the Pod",
+            "certificate": "other",
+            "outcome": {
+              "status": 0,
+              "error": "Post \"https://<pod>:8090/v1/chat/completions\": remote error: tls: bad certificate",
+              "serial": "71f2eff7a202eb1dbdb7428147091a67d35a4804",
+              "names": [
+                "chat.serve-a.svc"
+              ]
+            }
+          },
+          {
+            "to": "the Pod",
+            "certificate": "plain",
+            "outcome": {
+              "status": 400,
+              "body": "Client sent an HTTP request to an HTTPS server.\n"
+            }
+          }
+        ],
+        "engineLogged": 0
+      }
+    },
+    {
+      "name": "open",
+      "result": "pass",
+      "facts": {
+        "status": 200,
+        "body": "data: {\"model\":\"plain\",\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\ndata: {\"model\":\"plain\",\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\ndata: [DONE]\n\n"
+      }
+    },
+    {
+      "name": "readers",
+      "result": "pass",
+      "facts": {
+        "metrics": 200,
+        "completion": {
+          "status": 404,
+          "body": "404 page not found\n"
+        }
+      }
+    },
+    {
+      "name": "gateway",
+      "result": "pass",
+      "facts": {
+        "began": 1798543787,
+        "ended": 1798543788,
+        "curl": 0,
+        "status": 200,
+        "done": true,
+        "tokens": 2,
+        "errorEvents": 0,
+        "error": ""
+      }
+    },
+    {
+      "name": "unarmed",
+      "result": "pass",
+      "facts": {
+        "began": 1798543800,
+        "ended": 1798543800,
+        "curl": 0,
+        "status": 503,
+        "done": false,
+        "tokens": 0,
+        "errorEvents": 1,
+        "error": "engine_tls_not_configured"
+      }
+    },
+    {
+      "name": "renewal",
+      "result": "pass",
+      "facts": {
+        "stream": {
+          "began": 1798543814,
+          "ended": 1798544054,
+          "curl": 0,
+          "status": 200,
+          "done": true,
+          "tokens": 600,
+          "errorEvents": 0,
+          "error": ""
+        },
+        "later": {
+          "began": 1798543879,
+          "ended": 1798543879,
+          "curl": 0,
+          "status": 200,
+          "done": true,
+          "tokens": 2,
+          "errorEvents": 0,
+          "error": ""
+        },
+        "renewedAt": 1798543815,
+        "laterAt": 1798543879,
+        "servedAfterwards": 3,
+        "streamStillRunning": true,
+        "restarts": 0,
+        "gateway": {
+          "before": [
+            {
+              "name": "gateway-555db66d7b-t767l",
+              "restarts": 0
+            }
+          ],
+          "after": [
+            {
+              "name": "gateway-555db66d7b-t767l",
+              "restarts": 0
+            }
+          ]
+        },
+        "enginePods": {
+          "before": [
+            "6d74069f-55de-417a-9fbd-57d1238db53b"
+          ],
+          "after": [
+            "6d74069f-55de-417a-9fbd-57d1238db53b"
+          ]
+        },
+        "certificates": {
+          "issuedBefore": "a6c11c985c3941fcb81072c20a6b9a1a74c60d9 71f2eff7a202eb1dbdb7428147091a67d35a4804",
+          "servedBefore": "a6c11c985c3941fcb81072c20a6b9a1a74c60d9 71f2eff7a202eb1dbdb7428147091a67d35a4804",
+          "issuedAfter": "799cb72072b3a3ec554b081876d6c6e0c6a44542 487c17dc18d0da74bd20aaa5d8d10b0db463c0a5",
+          "servedAfter": "799cb72072b3a3ec554b081876d6c6e0c6a44542 487c17dc18d0da74bd20aaa5d8d10b0db463c0a5"
+        }
+      }
+    },
+    {
+      "name": "stale",
+      "result": "pass",
+      "facts": {
+        "judged": [
+          "a6c11c985c3941fcb81072c20a6b9a1a74c60d9 71f2eff7a202eb1dbdb7428147091a67d35a4804",
+          "799cb72072b3a3ec554b081876d6c6e0c6a44542 71f2eff7a202eb1dbdb7428147091a67d35a4804",
+          "a6c11c985c3941fcb81072c20a6b9a1a74c60d9 487c17dc18d0da74bd20aaa5d8d10b0db463c0a5"
+        ],
+        "newPair": "799cb72072b3a3ec554b081876d6c6e0c6a44542 487c17dc18d0da74bd20aaa5d8d10b0db463c0a5"
+      }
+    },
+    {
+      "name": "cut",
+      "result": "pass",
+      "facts": {
+        "began": 1798544054,
+        "ended": 1798544058,
+        "curl": 18,
+        "status": 200,
+        "done": false,
+        "tokens": 11,
+        "errorEvents": 1,
+        "error": "upstream_aborted"
+      }
+    },
+    {
+      "name": "off",
+      "result": "pass",
+      "facts": {
+        "deployment": {
+          "phase": "Ready",
+          "engineTransport": "HTTP",
+          "condition": null
+        },
+        "asked": 20,
+        "lastRequest": {
+          "began": 1798544119,
+          "ended": 1798544120,
+          "curl": 0,
+          "status": 200,
+          "done": true,
+          "tokens": 4,
+          "errorEvents": 0,
+          "error": ""
+        },
+        "certificateLeft": ""
+      }
+    }
+  ],
+  "verdict": "pass"
+}

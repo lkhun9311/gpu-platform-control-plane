@@ -1,0 +1,8 @@
+target=throwaway
+steps=gate
+commit=31caaefd44fc249ec0e6bfbd2e820c3e0885f2ce
+go_and_config_diff_from_origin_dev=0 files
+release_namespace=relrh-serving
+r1=stub://profile/r1?tokens=8&ttft-ms=5&itl-ms=2
+r2=stub://profile/r2?tokens=8&ttft-ms=5&itl-ms=2
+operator=controller:grpc-release-rh-31caaefd44fc built from this commit

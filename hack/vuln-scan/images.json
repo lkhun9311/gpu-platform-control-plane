@@ -33,6 +33,7 @@
     {"dockerfile": "hack/eks-serve/release-study/fake-vllm/Dockerfile", "why": "A stand-in engine for one study."},
     {"dockerfile": "hack/serving-stub/Dockerfile", "why": "A stand-in engine for rehearsals."},
     {"dockerfile": "hack/takeover-drill/Dockerfile", "why": "The operator with a failpoint compiled in, for one drill."},
-    {"dockerfile": "hack/test/slurm-ec2/Dockerfile", "why": "A test fixture."}
+    {"dockerfile": "hack/test/slurm-ec2/Dockerfile", "why": "A test fixture."},
+    {"dockerfile": "hack/triton-wire/Dockerfile", "why": "Records Triton's answers once for a test fixture and is never deployed."}
   ]
 }
