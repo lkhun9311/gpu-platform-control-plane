@@ -15,6 +15,9 @@ from datetime import datetime
 FIRST_WEIGHT = 10
 GATEWAYS = 2
 ROLLBACK_BOUND_S = 10
+# The longest the client may be silent inside an interval a check speaks about.
+# The load sends 20 requests a second, and a request that hangs is given up after 10 seconds by one of four workers.
+MAX_SILENCE_S = 2
 
 
 def stamp(text):
@@ -62,6 +65,12 @@ def writes_once(events):
     return len(wrote) == len(set(wrote)), wrote
 
 
+def silence(rows, start, end):
+    """The longest time between start and end in which no request was sent."""
+    marks = [start] + sorted(r["sent"] for r in window(rows, start, end)) + [end]
+    return round(max(b - a for a, b in zip(marks, marks[1:])), 2)
+
+
 class Checks:
     def __init__(self):
         self.rows = []
@@ -88,6 +97,13 @@ def judge(scenario, d):
     figures["weight"] = final["weight"]
     once, wrote = writes_once(events)
     figures["decisionsWritten"] = [" ".join(w) for w in wrote]
+    # A client that died early leaves fewer rows, and fewer rows hold fewer failures.
+    ended = load(d + "/loadgen.exit")
+    c.add("the client sent until it was told to stop", ended == 0, ended)
+
+    def covered(what, start, end):
+        gap = silence(rows, start, end)
+        c.add("the client was never silent for more than %d seconds %s" % (MAX_SILENCE_S, what), start < end and gap <= MAX_SILENCE_S, gap)
 
     if scenario in ("good", "resume"):
         c.add("the release completed", rec["phase"] == "completed", rec["phase"])
@@ -172,6 +188,7 @@ def judge(scenario, d):
         c.add("no pass and no failure was recorded", all(x["verdict"] == "not-enough-evidence" for x in v), [x["verdict"] for x in v])
         bad = [r for r in rows if r["status"] >= 500]
         figures["failedRequests"] = len(bad)
+        covered("from the replacement until the hold ended", kill["at"], frozen["heldUntil"])
         # What ended the freeze is a person's abort, which is the one way out the command offers.
         c.add("an abort then rolled the candidate back", rec["phase"] == "rolled-back" and rec.get("cause") == "aborted", [rec["phase"], rec.get("cause")])
 
@@ -189,6 +206,7 @@ def judge(scenario, d):
         held = [t for t in timeline if blocked["at"] <= t["at"] <= blocked["heldUntil"]]
         c.add("the weight stayed while the old revision could not serve",
               len(held) >= 10 and all(t.get("weight", "").startswith("10/") for t in held), sorted({t.get("weight", "") for t in held}))
+        covered("while the rollback was owed", blocked["at"], blocked["heldUntil"])
         c.add("once the old revision served again the rollback was done", rec["phase"] == "rolled-back" and final["weight"] == 0, [rec["phase"], final["weight"]])
         c.add("the rollback came after the old revision was back", stamp(rec["since"]) >= figures["stableDown"]["restoredAt"],
               [rec["since"], figures["stableDown"]["restoredAt"]])

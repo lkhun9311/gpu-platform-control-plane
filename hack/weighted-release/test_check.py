@@ -24,7 +24,7 @@ def write(d, name, value):
             json.dump(value, f)
 
 
-def failing_run(d, failed_every=10, late_failures=0, weight=0, phase="rolled-back", affected=None, rollback_at=9.0, seen_at_zero=True, write_took=0.3):
+def failing_run(d, failed_every=10, late_failures=0, weight=0, phase="rolled-back", affected=None, rollback_at=9.0, seen_at_zero=True, write_took=0.3, client_exit=0):
     """A failing candidate at weight 10 until the rollback, at 20 requests a second for 40 seconds."""
     rows = []
     for i in range(800):
@@ -40,6 +40,23 @@ def failing_run(d, failed_every=10, late_failures=0, weight=0, phase="rolled-bac
     write(d, "timeline.jsonl", [{"at": T0 + 1, "weight": "10/d/failing.1"}] +
           ([{"at": T0 + rollback_at + write_took, "weight": "0/d/failing.2"}] if seen_at_zero else []))
     write(d, "driver-events.jsonl", [{"action": "roll-back", "epoch": "failing.2", "process": "a"}])
+    if client_exit is not None:
+        write(d, "loadgen.exit", client_exit)
+
+
+def frozen_run(d, silent_from=99):
+    """A release that froze at 5 seconds after a gateway was replaced, was held until 20, and was then aborted."""
+    failing_run(d, failed_every=10**9)
+    rows = [{"sent": T0 + i * 0.05, "ended": T0 + i * 0.05 + 0.01, "status": 200, "said": "stable"} for i in range(500)]
+    rows = [r for r in rows if not T0 + silent_from <= r["sent"] < T0 + 20]
+    write(d, "rows.jsonl", [r for r in rows if r["sent"] < T0 + 25])
+    verdicts = [{"step": 0, "epoch": "evidence.1", "verdict": "not-enough-evidence"}]
+    final = check.load(d + "/status-final.json")
+    final["record"].update(cause="aborted", verdicts=verdicts)
+    write(d, "status-final.json", final)
+    write(d, "timeline.jsonl", [{"at": T0 + i, "weight": "10/d/evidence.1"} for i in range(21)])
+    write(d, "kill.json", {"podGone": True, "phaseAtKill": "observing", "at": T0 + 5})
+    write(d, "status-frozen.json", {"heldUntil": T0 + 20, "record": {"phase": "frozen", "verdicts": verdicts}})
 
 
 class CheckTest(unittest.TestCase):
@@ -56,6 +73,20 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(out["result"], "pass", self.failed(out))
         self.assertEqual(out["figures"]["failedShareBeforeRollback"]["of"], 180)
         self.assertAlmostEqual(out["figures"]["failedShareBeforeRollback"]["share"], 0.10)
+
+    # Mutation that turns this red: drop the check of loadgen.exit in judge.
+    def test_a_client_that_died_or_ran_out_of_time_fails(self):
+        for code in (1, 3, 137):
+            self.assertEqual(self.failed(self.judge("failing", client_exit=code)), ["the client sent until it was told to stop"])
+        with self.assertRaises(OSError):
+            self.judge("failing", client_exit=None)
+
+    # Mutation that turns this red: drop covered from the evidence scenario.
+    def test_a_silent_client_during_the_freeze_fails(self):
+        for silent_from, failed in ((99, 0), (17, 1), (5, 1)):
+            with tempfile.TemporaryDirectory() as d:
+                frozen_run(d, silent_from)
+                self.assertEqual(len(self.failed(check.judge("evidence", d))), failed, silent_from)
 
     def test_a_larger_share_than_the_weight_allows_fails(self):
         name = "before the rollback the client's failed answers are at most the first weight's share of its requests, and one for each gateway process"

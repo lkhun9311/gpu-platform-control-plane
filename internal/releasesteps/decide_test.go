@@ -306,6 +306,8 @@ func TestBeginNeedsAProvenCandidateAndAPlan(t *testing.T) {
 	}
 	noWatch := plan3
 	noWatch.Steps = plan3.Steps[:2]
+	huge := plan3
+	huge.MinSamples = maxMinSamples + 1
 	falling := plan3
 	falling.Steps = []Step{{50, time.Minute}, {10, time.Minute}, {100, time.Minute}}
 	refused := map[string]func() (State, error){
@@ -318,6 +320,9 @@ func TestBeginNeedsAProvenCandidateAndAPlan(t *testing.T) {
 		},
 		"a plan that stops before 100": func() (State, error) {
 			return Begin("r1", noWatch, cand, stab, "rev-new", "rev-old", 2, candProof, 0, t0)
+		},
+		"a sample count that wraps the error rule": func() (State, error) {
+			return Begin("r1", huge, cand, stab, "rev-new", "rev-old", 2, candProof, 0, t0)
 		},
 		"a plan whose weights fall": func() (State, error) {
 			return Begin("r1", falling, cand, stab, "rev-new", "rev-old", 2, candProof, 0, t0)

@@ -47,7 +47,10 @@ type Plan struct {
 	ProofMaxAge time.Duration `json:"proofMaxAge"`
 }
 
-// Validate refuses a plan under which a rule would be empty.
+// maxMinSamples keeps the products of the error rule far from the end of an int64, where a healthy release would read as failed.
+const maxMinSamples = 1_000_000_000
+
+// Validate refuses a plan under which a rule would be empty or its arithmetic would wrap.
 func (p Plan) Validate() error {
 	if len(p.Steps) == 0 || p.Steps[len(p.Steps)-1].Weight != 100 {
 		return errors.New("the steps must end at weight 100")
@@ -58,6 +61,9 @@ func (p Plan) Validate() error {
 			return fmt.Errorf("step %+v: weights rise strictly from 1 to 100 and every step is observed for some time", s)
 		}
 		last = s.Weight
+	}
+	if p.MinSamples > maxMinSamples {
+		return fmt.Errorf("minSamples is at most %d, got %d", maxMinSamples, p.MinSamples)
 	}
 	if p.MinSamples < 1 || p.MaxErrorPermille < 0 || p.MaxErrorPermille >= 1000 || p.Grace <= 0 || p.ProofMaxAge <= 0 {
 		return fmt.Errorf("minSamples, grace and proofMaxAge must be positive and maxErrorPermille in 0..999, got %+v", p)
