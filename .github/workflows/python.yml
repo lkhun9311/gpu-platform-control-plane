@@ -47,6 +47,7 @@ on:
       - hack/wrong-answers/**
       - hack/meter-replicas/**
       - hack/triton-rollout/**
+      - hack/platform-metered/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf
@@ -96,6 +97,7 @@ on:
       - hack/wrong-answers/**
       - hack/meter-replicas/**
       - hack/triton-rollout/**
+      - hack/platform-metered/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf
