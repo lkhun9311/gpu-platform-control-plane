@@ -252,15 +252,34 @@ func TestTheKueueApplicationIgnoresWhatKueueWrites(t *testing.T) {
 
 // The shared flavor stays empty, because five kind harnesses apply it to workers with no train label; the EKS
 // placement is the kustomization's patch.
+// The class flavors beside it carry their class label and taint and nothing else, for the same reason: a harness
+// that applies the file gets class flavors that tolerate and select nothing of EKS's.
 //
-// Mutation that turns this red: put the nodeLabels into config/kueue/resourceflavor.yaml.
+// Mutation that turns this red: put the nodeLabels into the gpu flavor of config/kueue/resourceflavor.yaml.
 func TestTheSharedFlavorCarriesNoPlacement(t *testing.T) {
 	flavors := objects(t, "config/kueue/resourceflavor.yaml")
-	if len(flavors) != 1 || name(flavors[0]) != "gpu" {
-		t.Fatalf("config/kueue/resourceflavor.yaml holds %d objects, want the one gpu flavor", len(flavors))
+	plain := 0
+	for _, f := range flavors {
+		spec, _ := f["spec"].(map[string]any)
+		if name(f) == "gpu" {
+			plain++
+			if len(spec) != 0 {
+				t.Errorf("the shared gpu flavor has spec %v; placement belongs in %s's patch", spec, kueueDir)
+			}
+			continue
+		}
+		if !strings.HasPrefix(name(f), "gpu-") {
+			t.Errorf("config/kueue/resourceflavor.yaml holds %s, which is neither the gpu flavor nor a class flavor", name(f))
+		}
+		for field := range spec {
+			if field != "nodeLabels" && field != "nodeTaints" {
+				t.Errorf("class flavor %s sets spec.%s; anything beyond the class label and taint belongs in %s's patch",
+					name(f), field, kueueDir)
+			}
+		}
 	}
-	if spec, _ := flavors[0]["spec"].(map[string]any); len(spec) != 0 {
-		t.Errorf("the shared gpu flavor has spec %v; placement belongs in %s's patch", spec, kueueDir)
+	if plain != 1 {
+		t.Fatalf("config/kueue/resourceflavor.yaml holds the gpu flavor %d times, want once", plain)
 	}
 	kust := readRepoFile(t, kueueDir+"/kustomization.yaml")
 	for _, want := range []string{"platform.lkhun9311.github.io/train: \"true\"", "key: nvidia.com/gpu", "value: present", "effect: NoSchedule"} {
