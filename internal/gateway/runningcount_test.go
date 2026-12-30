@@ -192,6 +192,34 @@ func TestCountFilterKeepsABoundedName(t *testing.T) {
 	}
 }
 
+// Text between two members that never ends must be passed on too.
+// The count after it then reaches the client, which is the price of the bound.
+// Mutation that turns this red: drop the call of boundHeld from pass.
+func TestCountFilterBoundsWhatItHoldsBetweenMembers(t *testing.T) {
+	const tail = `"usage":{"prompt_tokens":3}}` + "\n\n"
+	for name, filler := range map[string]string{
+		"spaces":   strings.Repeat(" ", 1<<16),
+		"comments": "\n" + strings.Repeat(": still here\n", 1<<12) + "data: ",
+		"lines":    strings.Repeat("\ndata: ", 1<<13),
+	} {
+		var f countFilter
+		in := `data: {"id":1,` + filler + tail
+		var out []byte
+		held := 0
+		for i := range len(in) {
+			out = append(out, f.write([]byte(in[i:i+1]))...)
+			held = max(held, len(f.raw)+len(f.rest)+len(f.brk))
+		}
+		out = append(out, f.end()...)
+		if held > 2*maxHeldBytes+64 {
+			t.Errorf("%s: %d bytes were held", name, held)
+		}
+		if string(out) != in {
+			t.Errorf("%s: %d bytes came out of %d", name, len(out), len(in))
+		}
+	}
+}
+
 // Random streams, line ends and read sizes, against the text the engine would have sent without the counts.
 // Mutations that turn this red: any of those named above, forget the state of a string between two reads, or pass an
 // event too large to hold without filtering it.

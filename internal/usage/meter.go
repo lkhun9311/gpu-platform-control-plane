@@ -376,9 +376,12 @@ func (m *Meter) dispatch() {
 		Error   json.RawMessage `json:"error"`
 	}
 	var choices []streamChoice
+	// ofChoice is set when the chunk names any choice, readable or not, so its count is that choice's and not the request's.
+	ofChoice := false
 	var usageRaw, errorRaw json.RawMessage
 	if json.Unmarshal(data, &fast) == nil {
 		choices, usageRaw, errorRaw = fast.Choices, fast.Usage, fast.Error
+		ofChoice = len(choices) > 0
 	} else {
 		var c streamChunk
 		if json.Unmarshal(data, &c) != nil {
@@ -386,7 +389,8 @@ func (m *Meter) dispatch() {
 		}
 		usageRaw, errorRaw = c.Usage, c.Error
 		var raws []json.RawMessage
-		_ = json.Unmarshal(c.Choices, &raws)
+		// A member that is no array is not the empty one a closing chunk carries.
+		ofChoice = json.Unmarshal(c.Choices, &raws) != nil && len(c.Choices) > 0 || len(raws) > 0
 		for _, raw := range raws {
 			var ch streamChoice
 			if json.Unmarshal(raw, &ch) == nil {
@@ -398,7 +402,7 @@ func (m *Meter) dispatch() {
 		m.errored = true
 	}
 	finishes := false
-	if len(choices) > 0 {
+	if ofChoice {
 		m.atFinish = false
 	}
 	for _, ch := range choices {
@@ -427,7 +431,7 @@ func (m *Meter) dispatch() {
 		// Replaced, never added.
 		// vLLM's continuous_usage_stats puts a running total on every chunk, and a final usage chunk restates the
 		// whole request, so adding them would bill the same tokens many times over.
-		m.usage, m.running, m.atFinish = u, len(choices) > 0, finishes
+		m.usage, m.running, m.atFinish = u, ofChoice, finishes
 	}
 }
 

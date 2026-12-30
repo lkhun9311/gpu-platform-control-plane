@@ -184,6 +184,7 @@ func (f *countFilter) byte(c byte) {
 func (f *countFilter) lineBreak(c byte) {
 	if len(f.brk) > 0 || (f.piece != pieceNone && f.line == lineData) {
 		f.brk = append(f.brk, c)
+		f.boundHeld()
 		return
 	}
 	f.pass([]byte{c}, []byte{c})
@@ -217,8 +218,20 @@ func (f *countFilter) pass(raw, rest []byte) {
 		f.out = append(f.out, raw...)
 	case pieceHeld:
 		f.raw, f.rest = append(f.raw, raw...), append(f.rest, rest...)
+		f.boundHeld()
 	case pieceDropped:
 		f.out = append(f.out, rest...)
+	}
+}
+
+// maxHeldBytes bounds the text held while it is not known whether a member is the running count.
+// An engine puts a comma, a name and a colon there, and one that sent spaces or comments without end would otherwise grow the gateway.
+const maxHeldBytes = 4 << 10
+
+// boundHeld keeps a piece that is still undecided once it is that long, so whatever member follows it is passed on as it came.
+func (f *countFilter) boundHeld() {
+	if len(f.raw)+len(f.brk) > maxHeldBytes {
+		f.keep()
 	}
 }
 

@@ -70,6 +70,8 @@ func TestMeterRunningCountIsFinalOnlyForAWholeRequest(t *testing.T) {
 	const stop = `"stop"`
 	const plain = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\"},\"finish_reason\":\"stop\"}]}\n\n"
 	const ids = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"token_ids\":[42],\"finish_reason\":\"stop\"}]}\n\n"
+	const broken = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":42},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\n"
+	const odd = "data: {\"choices\":{\"index\":0},\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":6}}\n\n"
 	long := "data: " + strings.Repeat("a", maxEventBytes+10) + "\n\n"
 	split := "data: " + strings.Repeat("a", maxEventBytes-10) + "\ndata: " + strings.Repeat("a", 20) + "\n\n"
 	for name, c := range map[string]struct {
@@ -85,6 +87,9 @@ func TestMeterRunningCountIsFinalOnlyForAWholeRequest(t *testing.T) {
 		"one choice, its finish long in parts":   {1, chunk(0, 1, "null") + split + done, AccuracyEnginePartial, 1},
 		"one choice, its finish without a count": {1, chunk(0, 1, "null") + plain + done, AccuracyEnginePartial, 1},
 		"one choice, its finish only token ids":  {1, chunk(0, 7, "null") + ids + done, AccuracyEnginePartial, 7},
+		"one choice, its finish unreadable":      {1, chunk(0, 1, "null") + broken + done, AccuracyEnginePartial, 5},
+		"two choices, one unreadable":            {2, chunk(0, 5, stop) + broken + done, AccuracyEnginePartial, 5},
+		"choices that are no array":              {2, chunk(0, 5, stop) + odd + done, AccuracyEnginePartial, 6},
 		"one choice, ended with no finish":       {1, chunk(0, 1, "null") + done, AccuracyEnginePartial, 1},
 		"one choice, counted after a long event": {1, chunk(0, 1, "null") + long + chunk(0, 3, stop) + done, AccuracyEngineFinal, 3},
 		"two choices, cut after both finished":   {2, chunk(0, 5, stop) + chunk(1, 4, stop), AccuracyEnginePartial, 4},
