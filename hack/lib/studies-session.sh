@@ -95,8 +95,9 @@ studies_source_id() {
 # fork or a chart repository with a similar name does not count.
 # A field that nobody has taught the rehearsal, such as images set in the Application, counts as what it cannot do.
 # An orphan has no cascade finalizer, so what it deployed stays on the cluster when the Application is deleted.
-# Two things that the rehearsal cannot reproduce are refused: an object of another kind, which the root would deploy by
-# itself, and a cascade finalizer that names how it deletes, because the session waits for and strips only the plain one.
+# Three things that the rehearsal cannot reproduce are refused: an object of another kind, which the root would deploy by
+# itself; a cascade finalizer that names how it deletes, because the session waits for and strips only the plain one; and
+# automation that is written down and switched off, because the runbook would wait for that Application to sync.
 studies_seed_apps() {
   local url
   url="$(git config --get "remote.$STUDIES_SEED_REMOTE.url")" || { echo "the remote $STUDIES_SEED_REMOTE has no URL" >&2; return 1; }
@@ -127,6 +128,8 @@ for doc in docs:
     for f in doc["metadata"].get("finalizers") or []:
         if f.startswith(cascade) and f != cascade:
             sys.exit(f"{what} has the finalizer {f}, and the session knows only {cascade}")
+    if (((doc["spec"].get("syncPolicy") or {}).get("automated") or {}).get("enabled")) is False:
+        sys.exit(f"{what} has its automated sync switched off, and the runbook would wait for it; leave the block out")
 for doc in sorted(docs, key=lambda d: d["metadata"]["name"]):
     spec, meta = doc["spec"], doc["metadata"]
     path = os.path.join(sys.argv[2], meta["name"] + ".yaml")
@@ -135,14 +138,13 @@ for doc in sorted(docs, key=lambda d: d["metadata"]["name"]):
     source = spec.get("source") or {}
     own = repository(source.get("repoURL", "")) == repository(sys.argv[3]) and source.get("path")
     sync = spec.get("syncPolicy") or {}
-    auto = sync.get("automated")
     options = sync.get("syncOptions") or []
     other = sorted(spec.keys() - known) + ["source." + k for k in sorted(source.keys() - rendered)]
     how = ",".join(other) or ("client-side" if "ServerSideApply=true" not in options else ",".join(sorted(set(options) - plain)) or "server-side")
     print("\t".join([
         meta["name"], path,
         "cascade" if cascade in (meta.get("finalizers") or []) else "orphan",
-        "automated" if auto is not None and auto.get("enabled") is not False else "manual",
+        "automated" if sync.get("automated") is not None else "manual",
         source.get("targetRevision", "-") if own else "-", source.get("path", "-") if own else "-",
         (spec.get("destination") or {}).get("namespace", "-"),
         "makes-namespace" if "CreateNamespace=true" in options else "-",
@@ -166,6 +168,8 @@ studies_seed_lines() {
   printf 'main\t%s\n' "$root" >"$tmp/revs" || { echo "could not note the commit of $remote/main"; return 1; }
   apps="$(studies_seed_apps "$root" "$tmp/root" 2>&1)" || { echo "could not read the Applications of $remote/main: ${apps:0:200}"; return 1; }
   [[ -n "$apps" ]] || { echo "$remote/main declares no Application"; return 1; }
+  why="$(cut -f1 <<<"$apps" | grep -cx gpu-platform-root)"
+  [[ "$why" == 1 ]] || { echo "$remote/main declares $why Applications named gpu-platform-root, and the runbook starts from one"; return 1; }
   # The runbook waits for the Applications that this commit's files name, so one that main does not declare never comes.
   mkdir -p "$tmp/own" && git archive -o "$tmp/own.tar" HEAD config/argocd && tar -x -f "$tmp/own.tar" -C "$tmp/own" ||
     { echo "HEAD holds no config/argocd, which the runbook applies"; return 1; }
@@ -204,6 +208,10 @@ studies_seed_lines() {
         { echo "could not read config of $sha"; return 1; }
     fi
     render="$(kubectl kustomize "$tmp/$sha/$path" 2>&1)" || { echo "could not render $path of $rev: ${render:0:200}"; return 1; }
+    # Argo CD reads these from each object, over what the Application says, and the rehearsal applies every object alike.
+    # A sync wave is left alone: it orders the objects and does not change what is there afterwards.
+    why="$(grep -oE '^ +"?(argocd\.argoproj\.io|helm\.sh)/(sync-options|hook)[a-z-]*"?:.*' <<<"$render" | sort -u | head -n 3 | tr -s ' ' | paste -sd';')"
+    [[ -z "$why" ]] || { echo "$name deploys objects that say themselves how Argo CD applies them, which the rehearsal does not reproduce:$why"; return 1; }
     printf 'deployed\t%s\t%s\n' "$name" "$(sha256sum <<<"$render" | cut -d' ' -f1)"
   done <<<"$apps"
 }
@@ -269,6 +277,19 @@ studies_rehearsed() {
   else
     echo "no committed rehearsal passed for this source ($id)${seen:+; $seen is of this source and did not pass, is not committed or is not as it was sealed}; run hack/meter-replicas/rehearse-eks-path.sh on this commit and commit its record"
   fi
+  return 1
+}
+
+# studies_still_rehearsed: studies_rehearsed again, for the branches can move while images build and a cluster starts.
+# It asks three times, because one fetch that fails is not a reason to give up a cluster that is paid for.
+studies_still_rehearsed() {
+  local why="" try
+  for try in 1 2 3; do
+    why="$(studies_rehearsed)" && { echo "$why"; return 0; }
+    [[ "$why" == *"could not be read: could not fetch"* ]] || break
+    ((try == 3)) || sleep 10
+  done
+  echo "$why"
   return 1
 }
 
@@ -584,6 +605,8 @@ studies_run() {
   STUDIES_STARTED="$(date -u +%Y-%m-%dT%H:%M:%S)"
   why="$(studies_storage)" || { bad "kindstudies: $why; nothing is measured"; return 1; }
   ok "kindstudies: $why"
+  # What Argo CD deployed is about to be handed over, and only a handover from what was rehearsed is one that is known.
+  why="$(studies_still_rehearsed)" || { bad "kindstudies: $why; nothing is measured"; return 1; }
   e2e_clear_gitops || { bad "kindstudies: Argo CD's applications or the GitOps Kueue did not clear; nothing is measured"; return 1; }
   ok "kindstudies: what Argo CD deployed is gone, and the studies install their own"
   for s in "${STUDIES_BUILT[@]}"; do

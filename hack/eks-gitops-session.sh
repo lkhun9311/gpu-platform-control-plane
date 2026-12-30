@@ -1475,6 +1475,7 @@ fi
 if [[ "$STUDY" == kindstudies ]]; then
   why="$(studies_prepare)" || die "STUDY=kindstudies: $why; no cluster is built"
   log "STUDY=kindstudies: $why"
+  why="$(studies_still_rehearsed)" || die "STUDY=kindstudies: $why; no cluster is built"
 fi
 
 # --- The session lease, armed before the kill switch and before anything is created --------------------

@@ -268,14 +268,23 @@ sed -i 's|^  namespace: argocd$|&\n  finalizers: [resources-finalizer.argocd.arg
 gt -C "$work/remote" commit -qam "a deletion in the background"
 session "with an Application that deletes in the background" "gpu-platform-crds has the finalizer resources-finalizer.argocd.argoproj.io/background"
 sed -i '/^  finalizers: /d' "$crds"
-# Argo CD does not sync an Application whose automation is switched off, so nothing of it is there to rehearse from.
-for auto in "{enabled: false}:manual" "{enabled: true}:automated" "{}:automated"; do
-  sed -i "s/automated: {.*}, syncOptions/automated: ${auto%:*}, syncOptions/" "$crds"
-  gt -C "$work/remote" commit -q --allow-empty -am "automated ${auto%:*}"
-  rm -rf "$work/apps"
-  got="$(cd "$work/remote" && gt config remote.origin.url https://example.invalid/gpu-platform-control-plane.git && PATH="$work/bin:$PATH" STUB_CALLS=/dev/null studies_seed_apps main "$work/apps" | awk -F'\t' '$1 == "gpu-platform-crds" { print $4 }')"
-  if [[ "$got" == "${auto##*:}" ]]; then ok "automated: ${auto%:*} is read as $got"; else bad "automated: ${auto%:*} is read as '$got', want ${auto##*:}"; fi
-done
+sed -i 's/automated: {}, syncOptions/automated: {enabled: false}, syncOptions/' "$crds"
+gt -C "$work/remote" commit -qam "automation switched off"
+session "with an Application whose automation is switched off" "gpu-platform-crds has its automated sync switched off"
+sed -i 's/automated: {enabled: false}, syncOptions/automated: {}, syncOptions/' "$crds"
+sed -i '/root.yaml/d' "$work/remote/config/argocd/kustomization.yaml"
+gt -C "$work/remote" commit -qam "no root"
+session "with a main branch that no longer declares the root" "declares 0 Applications named gpu-platform-root"
+sed -i 's/^resources:$/&\n- root.yaml/' "$work/remote/config/argocd/kustomization.yaml"
+gt -C "$work/remote" commit -qam "the root again"
+# One object can overrule how its Application is applied.
+gt -C "$work/remote" checkout -q deploy
+cp "$work/remote/config/crd/definition.yaml" "$work/definition.yaml"
+printf 'metadata:\n  annotations:\n    argocd.argoproj.io/sync-options: ServerSideApply=false\n' >>"$work/remote/config/crd/definition.yaml"
+gt -C "$work/remote" commit -qam "an object with its own options" && gt -C "$work/remote" checkout -q main
+session "with an object that says itself how it is applied" "gpu-platform-crds deploys objects that say themselves how Argo CD applies them"
+gt -C "$work/remote" checkout -q deploy && cp "$work/definition.yaml" "$work/remote/config/crd/definition.yaml"
+gt -C "$work/remote" commit -qam "no options of its own" && gt -C "$work/remote" checkout -q main
 gt -C "$work/repo" remote set-url origin "$work/no-such-remote"
 session "with a remote that cannot be read" "what Argo CD would leave could not be read"
 gt -C "$work/repo" remote set-url origin https://example.invalid/gpu-platform-control-plane.git
@@ -405,6 +414,12 @@ sleep() { echo $(($(<"$C/clock") + $1)) >"$C/clock"; }
 date() { if [[ "$*" == +%s ]]; then echo $((1000000 + $(<"$C/clock"))); else command date "$@"; fi; }
 KILL_AT=$((1000000 + ${LEFT:-20000}))
 study_1145_seconds() { echo "${BUDGET:-60}"; }
+studies_rehearsed() {
+  echo asked >>"$C/asked"
+  [[ -z "${MOVED:-}" ]] || { echo "what Argo CD leaves has changed since"; return 1; }
+  (($(wc -l <"$C/asked") > ${NO_FETCH:-0})) || { echo "what Argo CD would leave could not be read: could not fetch main from origin"; return 1; }
+  echo rehearsed
+}
 e2e_clear_gitops() { echo clear-gitops >>"$ORDER"; [[ -z "${NO_CLEAR:-}" ]]; }
 clear_kueue_and_operator() { echo clear-kueue >>"$ORDER"; [[ -z "${NO_KUEUE:-}" ]]; }
 pvs() { local f; for f in "$C"/vol/*; do [[ -e "$f" ]] || continue; case "$(cat "$f")" in *in-use*) echo "${f##*/} $(cut -d" " -f4 "$f")" ;; esac; done; }
@@ -546,6 +561,14 @@ storage "a volume the probe cannot write to" "a claim got no volume" "class prob
 
 run FAILURES=1
 expect "a failed baseline starts nothing" "destroy failures 2"
+# The branches can move while the cluster starts, and a fetch can fail once without meaning that.
+run MOVED=1
+expect "a branch that moved after the cluster was built" "class probe delete studies-probe destroy failures 1"
+says "a branch that moved after the cluster was built" "bad kindstudies: what Argo CD leaves has changed since; nothing is measured"
+run NO_FETCH=3
+expect "a remote that cannot be read before the handover" "class probe delete studies-probe destroy failures 1"
+run NO_FETCH=2 NO_CLEAR=1
+expect "a remote that is read at the third try" "class probe delete studies-probe clear-gitops destroy failures 1"
 run NO_CLEAR=1
 expect "GitOps that does not clear" "class probe delete studies-probe clear-gitops destroy failures 1"
 run LEFT=1300
