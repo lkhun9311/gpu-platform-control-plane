@@ -354,7 +354,7 @@ class Refuted(unittest.TestCase):
 class Pick(unittest.TestCase):
     """Which request the report is asked about."""
 
-    def pick(self, short=(), unseen=(), unproven=()):
+    def pick(self, short=(), unseen=(), unproven=(), killed=0):
         with tempfile.TemporaryDirectory() as d:
             with open(d + "/load", "w", encoding="utf-8") as f, open(d + "/stored", "w", encoding="utf-8") as g, open(d + "/ledger", "w", encoding="utf-8") as h:
                 for i in range(100):
@@ -366,7 +366,7 @@ class Pick(unittest.TestCase):
                 h.write(json.dumps({"pull": T0 + 200, "ok": True}) + "\n" + json.dumps({"closed": 101}) + "\n")
                 f.write(json.dumps({"closed": 200}) + "\n")
                 g.write(json.dumps({"closed": 0}) + "\n")
-            return client.pick(types.SimpleNamespace(load=d + "/load", ledger=d + "/ledger", stored=d + "/stored", at=T0 + 30))
+            return client.pick(types.SimpleNamespace(load=d + "/load", ledger=d + "/ledger", stored=d + "/stored", at=T0 + 30, killed=killed))
 
     # Mutations that turn this red: ask about the time given although lines were lost later; ask about a request that lost one.
     # The time given is that of the fault in a cell with one, and a loss long after it is outside the minute that a report covers.
@@ -380,6 +380,11 @@ class Pick(unittest.TestCase):
 
     def test_a_cell_without_a_loss_is_asked_about_at_the_time_given(self):
         self.assertEqual(self.pick(), "r34")
+
+    # Mutation that turns this red: take a request that ended with its node for the first loss.
+    def test_a_request_that_ended_with_its_node_is_no_loss_to_ask_about(self):
+        self.assertEqual(self.pick(short=[20], killed=T0 + 20.9), "r34")
+        self.assertEqual(self.pick(short=[10, 20], killed=T0 + 20.9), "r9")
 
     # Mutations that turn this red: choose among the requests whose end the client saw; choose among the proven ones alone.
     def test_a_cell_whose_client_saw_no_answer_is_asked_about_too(self):
@@ -475,6 +480,26 @@ class Refuses(unittest.TestCase):
             del c.ledger[i]
             c.load[i] |= {"done": False, "status": None, "error": "timeout"}
         self.no_result(c, f"22 of {2 * 4 * BEFORE_S + 2} requests")
+
+    # Mutation that turns this red: ask whether the check covers the end that the client saw of a request the ledger ended later.
+    def test_the_check_must_cover_the_end_that_the_ledger_gives(self):
+        c = Cell("healthy")
+        i = max((r["ended"], i) for i, r in c.load.items())[1]
+        c.load[i] |= {"done": False, "status": None, "error": "timeout"}
+        c.score()
+        c.ledger[i]["ended_at"] = iso(c.checked - s.SETTLE_S + 1)
+        self.no_result(c, "after the last lines had settled")
+
+    # Mutation that turns this red: round the catch-up before it is compared.
+    def test_the_catch_up_is_compared_as_it_was_seen(self):
+        c = Cell("store")
+        c.edit["watch.jsonl"] = lambda watch: [w | {"until": w["t"] + 0.14} if "until" in w else w for w in watch]
+        with tempfile.TemporaryDirectory() as d:
+            c.write(d)
+            lines, watch = s.rows(d + "/stored.jsonl"), s.rows(d + "/watch.jsonl")
+        got = s.catch_up(c.meta, lines, watch)
+        self.assertAlmostEqual(got * 100 % 10, 4, places=3)
+        self.assertEqual(c.score()["catch_up_s"], round(got, 1))
 
     # Mutation that turns this red: judge a request that only the ledger proves by the time its client gave up.
     def test_a_request_that_the_ledger_ended_before_the_kill_is_judged_whenever_its_client_gave_up(self):

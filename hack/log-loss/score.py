@@ -17,14 +17,12 @@ import os
 import re
 import sys
 
-from cells import AFTER_S, BEFORE_S, CELLS, FAULT_S, FLOODER, FRESH_S, LITTLE_S, TENANTS
+from cells import AFTER_S, BEFORE_S, CELLS, EDGE_S, FAULT_S, FLOODER, FRESH_S, LITTLE_S, TENANTS
 
 REPS = 3
 WRITES = ("request accepted", "request handed to backend", "request finished")
 # The gateway writes a mark this often, and a mark can be among the lost lines and is no request's.
 MARK_S = 10
-# A request that ended this close before its gateway was killed may not have written its last line.
-EDGE_S = 1.0
 UNSETTLED_SHARE = 0.01
 # The ledger is read every second, so its last reading before its node was lost is not older than this.
 READ_S = 5
@@ -93,7 +91,7 @@ def requests(d, meta, cell):
 
 
 def written(d, meta, cell, sent):
-    """IDs whose three lines were written for certain, and how many others may have written some.
+    """The requests whose three lines were written for certain with the time each ended, and the others, which may have written some.
 
     The client saw the whole answer, or the usage ledger has the row; neither passes through a log.
     """
@@ -102,6 +100,10 @@ def written(d, meta, cell, sent):
     if held - sent.keys():
         raise NoResult("the usage ledger has requests that the client did not send")
     done = {i for i, r in sent.items() if r["done"]}
+    # A client that gave up says nothing of when the gateway finished, which can be earlier or later, and the ledger does.
+    unseen = held - done
+    finished = {r["id"]: seconds(r.get("ended_at", "")) for r in ledger if r.get("id") in unseen}
+    finished |= {i: sent[i]["ended"] for i in done}
     dies = cell["fault"] == "node"
     if dies:
         # The ledger goes with the node, so what it had to hold is what was answered before its last reading.
@@ -115,15 +117,12 @@ def written(d, meta, cell, sent):
         silent = before - done - held
         if len(silent) > UNSETTLED_SHARE * len(before):
             raise NoResult(f"{len(silent)} of {len(before)} requests have no answer and no row")
-        # A client that gave up after the kill says nothing of when the gateway finished, and the ledger does.
-        finished = {r["id"]: seconds(r.get("ended_at", "")) for r in ledger if r.get("id") in held - done}
-        finished |= {i: sent[i]["ended"] for i in done}
-        sure = {i for i, t in finished.items() if t <= meta["fault"] - EDGE_S}
+        sure = {i: t for i, t in finished.items() if t <= meta["fault"] - EDGE_S}
         unsettled = sent.keys() - sure
     else:
         if done - held:
             raise NoResult(f"the usage ledger has no row of {len(done - held)} answered requests")
-        sure = done | held
+        sure = finished
         unsettled = sent.keys() - sure
         if len(unsettled) > UNSETTLED_SHARE * len(sent):
             raise NoResult(f"{len(unsettled)} of {len(sent)} requests have no answer and no row")
@@ -211,7 +210,7 @@ def catch_up(meta, lines, watch):
         if held < final:
             caught = None
         elif caught is None:
-            caught = round(w["until"] - meta["restored"], 1)
+            caught = w["until"] - meta["restored"]
     # Lines can still be on their way after the last question, so it has to be from the end of the cell.
     if meta["end"] - last > WATCH_GAP_S:
         raise NoResult("the store was not asked until the end of the cell")
@@ -327,10 +326,10 @@ def score(d, name):
     if catch is not None and checked < meta["restored"] + catch + SETTLE_S:
         raise NoResult("the log check had no answer after the store caught up, so its numbers are old")
     # A match can come at once and hold while requests go on, so the check must also cover the last line that is wanted.
-    if checked < max(sent[i]["ended"] for i in sure) + SETTLE_S:
+    if checked < max(sure.values()) + SETTLE_S:
         raise NoResult("the log check had no answer after the last lines had settled, so its numbers are old")
     refuted = judge(cell, tenants, alerts, missing, named, len(unsettled), meta["end"] - meta["begin"])
-    return {"tenants": tenants, "unsettled_requests": len(unsettled), "catch_up_s": catch, "alerts": alerts,
+    return {"tenants": tenants, "unsettled_requests": len(unsettled), "catch_up_s": None if catch is None else round(catch, 1), "alerts": alerts,
             "missing_by_number": missing, "report": named, "rotations": len(rotations(meta, cell)), "refuted": refuted}
 
 

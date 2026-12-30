@@ -255,9 +255,12 @@ It was, at fbb2c4417 on 2026-12-30, and [every prediction held](2026-12-28-lost-
 | A request that only the ledger proves ended when its client gave up | In a `node` cell a client that gave up after the kill took the lines of a request that had finished before it out of the count | The ledger's own time counts for it |
 | The report of a cell with a fault was asked about a request from the time of the fault | A loss more than a minute from there is outside what the report covers, and the report was then refuted for not naming it | Where lines were lost it is asked about the last request that finished before the first lost one was sent, in every cell |
 | The request was chosen among those whose answer the client saw | A cell without one stopped the runner before its evidence was copied | It is chosen among all proven requests, and among all sent ones where none is proven |
+| The check had to cover the last end that the client saw | A gateway can finish after its client gave up, and a check from before that shows old numbers | The ledger's own time counts for a request that only it proves |
+| The catch-up was rounded to a tenth of a second before it was compared | A check that was asked up to 0.05 s too early passed | It is rounded only where it is printed |
+| A request that ended with its node could be the first loss | The scorer expects no line of it, so the report was asked about a loss that is not counted | The runner leaves out what ended less than 1 s before the kill, as the scorer does |
 
-The first and the third change the scorer, and the third run was scored again with both: every figure and every verdict is the same.
 The second is a change to the product.
-The last two change the runner.
-The reports of the third run were made before these three and were not made again.
-In 9 of its 24 cells the runner would now ask about another request, sent at most 8 s before the one it asked about.
+The fourth, the fifth and the last change the runner, and the others change the scorer.
+The third run was scored again with them: every figure and every verdict is the same.
+The reports of the third run were made before the changes to the product and to the runner and were not made again.
+In 6 of its 24 cells the runner would now ask about another request, sent at most 8 s before the one it asked about.

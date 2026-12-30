@@ -17,7 +17,7 @@ MUTANTS = (
     ("refused requests are accepted", "    if refused:", "    if False:"),
     ("a load that sent too little is accepted", "if n < 0.95 * owed:", "if False:"),
     ("the ledger may hold strangers", "if held - sent.keys():", "if False:"),
-    ("the ledger proves nothing", "sure = done | held\n", "sure = done\n"),
+    ("the ledger proves nothing", "unseen = held - done\n", "unseen = set()\n"),
     ("the last second of a killed gateway is expected", 'if t <= meta["fault"] - EDGE_S}', "}"),
     ("an answer without a row is accepted", "if done - held:", "if False:"),
     ("many unsettled requests are accepted", "if len(unsettled) > UNSETTLED_SHARE * len(sent):", "if False:"),
@@ -47,7 +47,8 @@ MUTANTS = (
     ("the store need not be asked", 'if w["t"] - last > WATCH_GAP_S:', "if False:"),
     ("the first answer is the catch-up", "if held < final:", "if False:"),
     ("a match stands though lines came later", "            caught = None\n        elif", "            pass\n        elif"),
-    ("an answer counts from when it was asked", 'round(w["until"] - meta["restored"], 1)', 'round(w["t"] - meta["restored"], 1)'),
+    ("an answer counts from when it was asked", 'w["until"] - meta["restored"]', 'w["t"] - meta["restored"]'),
+    ("the catch-up is compared as it is printed", 'caught = w["until"] - meta["restored"]', 'caught = round(w["until"] - meta["restored"], 1)'),
     ("nobody need read the silent gauge", ', ("silent", meta["end"])', ""),
     ("a new line stands for an old one", 'held, final = sum(w["old"].values())', 'held, final = sum(w["held"].values())'),
     ("the watch may stop before the end", 'if meta["end"] - last > WATCH_GAP_S:', "if False:"),
@@ -61,7 +62,7 @@ MUTANTS = (
     ("the store may have started again", 'if any("held" in w and w["t"] < meta["store_started"] + 1 for w in asked):', "if False:"),
     ("the store started at the beginning of its second", 'meta["store_started"] + 1 for', 'meta["store_started"] for'),
     ("the client says when a request of the ledger ended", 'seconds(r.get("ended_at", ""))', 'sent[r["id"]]["ended"]'),
-    ("the check may have left the last lines out", 'if checked < max(sent[i]["ended"] for i in sure) + SETTLE_S:', "if False:"),
+    ("the check may have left the last lines out", 'if checked < max(sure.values()) + SETTLE_S:', "if False:"),
     ("a series may begin whenever it likes", "if not inside or any(", "if inside and any("),
     ("the first minute must be scraped too", 'since = min(meta["begin"] + FOUND_S,', 'since = min(meta["begin"],'),
     ("a store that does not answer is asked for its lines", '        if "held" not in w:\n            continue\n', ""),
@@ -95,6 +96,7 @@ MUTANTS = (
 )
 # The report is asked about one request, and one from before the loss would say that a named loss was not named.
 CLIENT_MUTANTS = (
+    ("a request that ended with its node is a loss", " and not (a.killed and t > a.killed - EDGE_S)", ""),
     ("a loss is asked about at a time before it", "min(sent[i] for i in lost) if lost else a.at + 5", "a.at + 5"),
     ("a request that only the ledger proves is left out", "{i: seconds(t) for i, t in proven.items() if i in sent} | ended", "ended"),
     ("a cell without a proven request stops the runner", "for i in ended or sent)", "for i in ended)"),

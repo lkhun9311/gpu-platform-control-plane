@@ -23,7 +23,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from cells import FLOODER, FRESH_S, TENANTS
+from cells import EDGE_S, FLOODER, FRESH_S, TENANTS
 
 STORE = "http://log-store.incident-logs.svc:9428/select/logsql/query"
 WORKERS = 16
@@ -195,7 +195,8 @@ def pick(a):
         for r in map(json.loads, f):
             if "_msg" in r:
                 have.setdefault(r["request_id"], set()).add(r["_msg"])
-    lost = [i for i in ended if len(have.get(i, ())) < 3]
+    # score.py expects no line of a request that ended with its gateway's node, so such a one is no loss to ask about.
+    lost = [i for i, t in ended.items() if len(have.get(i, ())) < 3 and not (a.killed and t > a.killed - EDGE_S)]
     before = min(sent[i] for i in lost) if lost else a.at + 5
     earlier = [(t, i) for i, t in ended.items() if t < before]
     # The first request of all can be the one that lost a line, and then no other one was finished before it.
@@ -227,6 +228,7 @@ def main():
     p.add_argument("--load", default="")
     p.add_argument("--stored", default="")
     p.add_argument("--at", type=float, default=0)
+    p.add_argument("--killed", type=float, default=0, help="when the node of the gateway was killed, in the cell that does so")
     a = p.parse_args()
     {"load": load, "ledger": ledger, "watch": watch, "dump": dump, "pick": lambda a: print(pick(a)), "report": report}[a.command](a)
 

@@ -33,6 +33,8 @@ CELLS = {
 LITTLE_S = 5
 # How old a line is before the catch-up expects it: a batch waits half a second and the reader polls five times a second.
 FRESH_S = 5
+# A request that ended this close before its gateway was killed may not have written its last line.
+EDGE_S = 1.0
 TENANTS = ("team-a", "team-b")
 # The tenant that floods, and with it the other one, whose lines the question is about.
 FLOODER = "team-b"
