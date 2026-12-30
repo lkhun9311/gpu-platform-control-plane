@@ -175,6 +175,48 @@ func TestAPodTheLedgerAlreadyTimesIsNotUnplaced(t *testing.T) {
 	}
 }
 
+// A status that is corrected after the pod was recorded as unplaced gives the pod an interval.
+// Mutation that turns this red: drop the DELETE FROM unplaced_pods in Store.Apply.
+func TestAnUnplacedPodThatIsLaterTimedIsNoLongerUnplaced(t *testing.T) {
+	s := openLedger(t)
+	listAt(t, s, 100, Observation{UID: "u-back", Namespace: "ns-a", Name: "back", Attribution: teamA, GPUs: 1, Created: at(42),
+		Unplaceable: UnplacedEndBeforeStart})
+	listAt(t, s, 115, Observation{UID: "u-back", Namespace: "ns-a", Name: "back", Attribution: teamA, GPUs: 1, Created: at(42),
+		Terminal: true, Start: at(50), End: at(60)})
+	page, err := s.Export(context.Background(), "team-a", at(0), at(200))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Unplaced) != 0 || len(page.Intervals) != 1 || page.Intervals[0].State != StateObserved {
+		t.Fatalf("page = %+v, want one observed interval and no unplaced pod", page)
+	}
+}
+
+// A terminal pod first listed with a start and no finish may have held its GPUs until that list.
+// Mutation that turns this red: pass false for withUnbounded in Store.Export.
+func TestARowWhoseEndNothingBoundsIsExportedForThePeriodItMayReach(t *testing.T) {
+	s := openLedger(t)
+	listAt(t, s, 100, Observation{UID: "u-noend", Namespace: "ns-a", Name: "noend", Attribution: teamA, GPUs: 1,
+		Terminal: true, Start: at(95), Created: at(90)})
+	// The period starts after the pod did, within the largest list gap.
+	page, err := s.Export(context.Background(), "team-a", at(98), at(400))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Intervals) != 1 || page.Intervals[0].State != StateEndUnknown || page.Intervals[0].LastSeenRunning != nil {
+		t.Fatalf("intervals = %+v, want the row whose end nothing bounds", page.Intervals)
+	}
+	// Past the largest list gap a complete list has been taken since the start, and the pod was not running at it.
+	gap := int(DefaultMaxListGap / time.Second)
+	if p, _ := s.Export(context.Background(), "team-a", at(95+gap+1), at(400)); len(p.Intervals) != 0 {
+		t.Fatalf("a period %d s after the start was sent %+v", gap+1, p.Intervals)
+	}
+	// The report's own selection is unchanged: it counts the row only in the period it started in.
+	if ivs, _ := s.Intervals(context.Background(), at(98), at(400), "team-a"); len(ivs) != 0 {
+		t.Fatalf("Intervals returned %+v for a period after the start", ivs)
+	}
+}
+
 // The meter itself hands a pod whose finish precedes its start to the ledger.
 // Mutation that turns this red: drop the append of an unplaceable observation in Meter.Poll.
 func TestMeterRecordsAPodWhoseFinishPrecedesItsStart(t *testing.T) {

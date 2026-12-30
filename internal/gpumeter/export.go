@@ -142,7 +142,7 @@ func (s *Store) Export(ctx context.Context, tenant string, from, to time.Time) (
 		return page, fmt.Errorf("read gpu meter coverage from %s: %w", s.path, err)
 	}
 
-	ivs, err := s.intervals(ctx, tx, from, to, tenant, MaxExportIntervals+1)
+	ivs, err := s.intervals(ctx, tx, from, to, tenant, MaxExportIntervals+1, true)
 	if err != nil {
 		return page, err
 	}

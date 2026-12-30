@@ -524,6 +524,11 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 			_, err = tx.ExecContext(ctx, upsertEndUnknown, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
 				o.Start.UnixNano(), incomplete)
 		}
+		// A pod the ledger could not time and now can has its time on its row.
+		// Its unplaced record would otherwise refuse the pod's windows for good beside a complete interval.
+		if err == nil && unplaced == "" && !o.Start.IsZero() {
+			_, err = tx.ExecContext(ctx, `DELETE FROM unplaced_pods WHERE uid = ?`, o.UID)
+		}
 		if err == nil && unplaced != "" {
 			var r sql.Result
 			if r, err = tx.ExecContext(ctx, recordUnplaced, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
@@ -675,7 +680,7 @@ func checkRepresentable(t time.Time) error {
 // The selection is the one Summarize applies, made in the query so that history outside the period and other
 // tenants' rows are never loaded.
 func (s *Store) Intervals(ctx context.Context, from, to time.Time, tenant string) ([]Interval, error) {
-	return s.intervals(ctx, s.db, from, to, tenant, -1)
+	return s.intervals(ctx, s.db, from, to, tenant, -1, false)
 }
 
 type rowQueryer interface {
@@ -683,7 +688,14 @@ type rowQueryer interface {
 }
 
 // intervals is Intervals over q, which may be a transaction, returning at most limit rows; a negative limit is none.
-func (s *Store) intervals(ctx context.Context, q rowQueryer, from, to time.Time, tenant string, limit int) ([]Interval, error) {
+//
+// withUnbounded adds the rows whose end nothing bounds: no finish and no list that saw the pod running.
+// Such a row that started before the period is otherwise left out, although the pod may have held its GPUs into it.
+// It is added only when it started within maxListGap before the period.
+// A reader that requires the coverage to hold the period knows a complete list was taken in the last maxListGap before
+// its start, and a pod that started earlier than that and was not seen running by that list had ended by then.
+func (s *Store) intervals(ctx context.Context, q rowQueryer, from, to time.Time, tenant string, limit int,
+	withUnbounded bool) ([]Interval, error) {
 	if err := checkRepresentable(from); err != nil {
 		return nil, err
 	}
@@ -697,9 +709,11 @@ func (s *Store) intervals(ctx context.Context, q rowQueryer, from, to time.Time,
 		WHERE started_at_unix_nanos < ?
 		AND (started_at_unix_nanos >= ? OR state = 'open'
 			OR (state = 'observed' AND ended_at_unix_nanos > ?)
-			OR (state IN ('unobserved_end', 'end_unknown') AND last_seen_running_unix_nanos > ?))
+			OR (state IN ('unobserved_end', 'end_unknown') AND last_seen_running_unix_nanos > ?)
+			OR (? AND state IN ('unobserved_end', 'end_unknown') AND last_seen_running_unix_nanos IS NULL
+				AND started_at_unix_nanos >= ?))
 		AND (? = '' OR tenant = ?)
-		ORDER BY uid LIMIT ?`, t, f, f, f, tenant, tenant, limit)
+		ORDER BY uid LIMIT ?`, t, f, f, f, withUnbounded, f-int64(s.maxListGap), tenant, tenant, limit)
 	if err != nil {
 		return nil, fmt.Errorf("read gpu intervals from %s: %w", s.path, err)
 	}
