@@ -28,13 +28,15 @@ def write(d, name, value):
             json.dump(value, f)
 
 
-def failing_run(d, failed_every=10, late_failures=0, weight=0, phase="rolled-back", affected=None, rollback_at=9.0, seen_at_zero=True, write_took=0.3, client_exit=0):
+def failing_run(d, failed_every=10, late_failures=0, weight=0, phase="rolled-back", affected=None, rollback_at=9.0, seen_at_zero=True, write_took=0.3, client_exit=0,
+                silent=(0, 0)):
     """A failing candidate at weight 10 until the rollback, at 20 requests a second for 40 seconds."""
     rows = []
     for i in range(800):
         sent = T0 + i * 0.05
         bad = (sent < T0 + rollback_at and i % failed_every == failed_every - 1) or (sent >= T0 + 25 and i < 500 + late_failures)
         rows.append({"sent": sent, "ended": sent + 0.01, "status": 503 if bad else 200, "said": "" if bad else "stable"})
+    rows = [r for r in rows if not T0 + silent[0] <= r["sent"] < T0 + silent[1]]
     failed = sum(1 for r in rows if r["status"] == 503)
     plan = {"steps": [{"weight": 10, "observe": 1}, {"weight": 50, "observe": 1}, {"weight": 100, "observe": 1}]}
     record = {"plan": plan, "phase": phase, "step": 0, "stepSince": at(0), "since": at(rollback_at),
@@ -48,17 +50,17 @@ def failing_run(d, failed_every=10, late_failures=0, weight=0, phase="rolled-bac
         write(d, "loadgen.exit", client_exit)
 
 
-def frozen_run(d, silent_from=99, last=30):
+def frozen_run(d, silent_from=99, last=30, silent=(0, 0)):
     """A release that froze at 5 seconds after a gateway was replaced, was held until 20, and was then aborted."""
     failing_run(d, failed_every=10**9)
     rows = [{"sent": T0 + i * 0.05, "ended": T0 + i * 0.05 + 0.01, "status": 200, "said": "stable"} for i in range(600)]
-    rows = [r for r in rows if not T0 + silent_from <= r["sent"] < T0 + 20]
+    rows = [r for r in rows if not T0 + silent_from <= r["sent"] < T0 + 20 and not T0 + silent[0] <= r["sent"] < T0 + silent[1]]
     write(d, "rows.jsonl", [r for r in rows if r["sent"] < T0 + last])
     verdicts = [{"step": 0, "epoch": "evidence.1", "verdict": "not-enough-evidence"}]
     final = check.load(d + "/status-final.json")
     final["record"].update(cause="aborted", verdicts=verdicts, since=at(21))
     write(d, "status-final.json", final)
-    write(d, "timeline.jsonl", [{"at": T0 + i, "weight": "10/d/evidence.1"} for i in range(21)])
+    write(d, "timeline.jsonl", [{"at": T0 + i, "weight": "10/d/evidence.1" if i < 21 else "0/d/evidence.2"} for i in range(30)])
     write(d, "kill.json", {"podGone": True, "phaseAtKill": "observing", "at": T0 + 5})
     write(d, "status-frozen.json", {"heldUntil": T0 + 20, "record": {"phase": "frozen", "verdicts": verdicts}})
 
@@ -73,7 +75,7 @@ def good_run(d, silent=(0, 0)):
         if not silent[0] <= s < silent[1]:
             rows.append({"sent": T0 + s, "ended": T0 + s + 0.01, "status": 200, "said": "candidate" if i % 10 < w / 10 else "stable"})
     write(d, "rows.jsonl", rows)
-    write(d, "timeline.jsonl", [{"at": T0 + s, "weight": "%d/d/good.%d" % (steps[min(s // 25, 2)]["weight"], 2 * min(s // 25, 2) + 1)} for s in range(76)])
+    write(d, "timeline.jsonl", [{"at": T0 + s, "weight": "%d/d/good.%d" % (steps[min(s // 25, 2)]["weight"], 2 * min(s // 25, 2) + 1)} for s in range(90)])
     write(d, "driver-events.jsonl", [])
     write(d, "loadgen.exit", 0)
     write(d, "status-final.json", {"weight": 100, "affected": 0, "record": {
@@ -114,7 +116,22 @@ class CheckTest(unittest.TestCase):
     def test_a_frozen_release_without_traffic_after_its_rollback_fails(self):
         with tempfile.TemporaryDirectory() as d:
             frozen_run(d, last=21)
-            self.assertEqual(self.failed(check.judge("evidence", d)), ["from three seconds after the rollback every answer is the old revision's"])
+            self.assertEqual(self.failed(check.judge("evidence", d)), [
+                "the client was never silent for more than 2 seconds after the rollback",
+                "from three seconds after the rollback every answer is the old revision's"])
+
+    # Mutation that turns this red: drop covered from answers_after, or end its window at the client's own last request.
+    def test_a_silent_client_after_the_last_transition_fails(self):
+        for run, scenario, silent, what in ((good_run, "good", (79, 82), "after completion"), (good_run, "good", (86, 99), "after completion"),
+                                            (failing_run, "failing", (13, 16), "after the rollback"), (frozen_run, "evidence", (24.5, 27), "after the rollback"),
+                                            (frozen_run, "evidence", (26.5, 99), "after the rollback")):
+            with self.subTest(scenario=scenario, silent=silent), tempfile.TemporaryDirectory() as d:
+                run(d, silent=silent)
+                self.assertIn("the client was never silent for more than 2 seconds " + what, self.failed(check.judge(scenario, d)))
+
+    # Mutation that turns this red: drop covered from the failing scenario.
+    def test_a_silent_client_before_the_rollback_fails(self):
+        self.assertEqual(self.failed(self.judge("failing", silent=(3, 6))), ["the client was never silent for more than 2 seconds before the rollback"])
 
     # Mutation that turns this red: leave the exception in the worker's thread.
     def test_a_crashed_worker_fails_the_load(self):

@@ -105,6 +105,13 @@ def judge(scenario, d):
         gap = silence(rows, start, end)
         c.add("the client was never silent for more than %d seconds %s" % (MAX_SILENCE_S, what), start < end and gap <= MAX_SILENCE_S, gap)
 
+    def answers_after(what):
+        """The answers from three seconds after the last transition, which the client has to have asked for until the end of the run.
+        The weight watch is another process that runs until the client is told to stop, so its last look bounds a client that fell silent."""
+        start = stamp(rec["since"]) + 3
+        covered(what, start, max([t["at"] for t in timeline] + [r["sent"] for r in rows], default=start))
+        return window(rows, start, math.inf)
+
     if scenario in ("good", "resume"):
         c.add("the release completed", rec["phase"] == "completed", rec["phase"])
         c.add("the candidate ends at weight 100", final["weight"] == 100, final["weight"])
@@ -112,7 +119,7 @@ def judge(scenario, d):
               [[v["step"], v["epoch"], v["verdict"]] for v in rec.get("verdicts", [])])
         c.add("no decision was written twice", once, figures["decisionsWritten"])
         c.add("no request of the candidate was touched by a failure", final["affected"] == 0, final["affected"])
-        after = window(rows, stamp(rec["since"]) + 3, math.inf)
+        after = answers_after("after completion")
         s, n = share(after, lambda r: r["said"] == "candidate")
         figures["candidateShareAfterCompletion"] = {"share": s, "of": n}
         c.add("after completion every answer is the candidate's", n > 0 and s == 1.0, figures["candidateShareAfterCompletion"])
@@ -149,6 +156,7 @@ def judge(scenario, d):
               [[x["step"], x["verdict"], x.get("reason", "")] for x in v])
         c.add("the weight never went above the first step", all(int(w.split("/")[0]) in (10, 0) for w in weights), sorted(set(weights)))
         start, back = stamp(rec["stepSince"]), stamp(rec["since"])
+        covered("before the rollback", start, back)
         inside = window(rows, start, back)
         s, n = share(inside, lambda r: r["status"] >= 500)
         bad = [r for r in inside if r["status"] >= 500]
@@ -166,7 +174,7 @@ def judge(scenario, d):
         figures["secondsFromFirstFailureToRollback"] = took
         c.add("the weight was seen at 0 within %d seconds of the first failed answer" % ROLLBACK_BOUND_S,
               took is not None and took <= ROLLBACK_BOUND_S, took)
-        late = window(rows, back + 3, math.inf)
+        late = answers_after("after the rollback")
         s2, n2 = share(late, lambda r: r["status"] != 200 or r["said"] != "stable")
         figures["requestsNotStableAfterRollback"] = {"share": s2, "of": n2}
         c.add("from three seconds after the rollback every answer is the old revision's", n2 >= 50 and s2 == 0.0, figures["requestsNotStableAfterRollback"])
@@ -175,7 +183,7 @@ def judge(scenario, d):
         c.add("the record's count of touched requests is the client's count of failed answers", failed == final["affected"], [failed, final["affected"]])
 
     def stable_again():
-        after = window(rows, stamp(rec["since"]) + 3, math.inf)
+        after = answers_after("after the rollback")
         s, n = share(after, lambda r: r["status"] != 200 or r["said"] != "stable")
         figures["requestsNotStableAfterRollback"] = {"share": s, "of": n}
         c.add("from three seconds after the rollback every answer is the old revision's", n >= 20 and s == 0.0, figures["requestsNotStableAfterRollback"])

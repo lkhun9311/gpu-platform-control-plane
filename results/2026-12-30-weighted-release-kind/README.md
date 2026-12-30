@@ -67,3 +67,6 @@ The first ended in the setup, before any scenario, because an update of the gate
 Later ones passed on code that a review then changed.
 In the last one before this, one check of the evidence scenario failed on the client and not on the release: its four workers all waited ten seconds for the replica that had been taken away, so it sent nothing for 9.9 s.
 The client now starts each request on schedule whatever the others wait for, and this is the run with that client.
+`check.py` got a stricter rule after this run: the client must not be silent for more than two seconds before the rollback and after the last change of weight.
+The stored rows were judged again with it and all five scenarios still pass, with 0.05 s as the longest silence in those windows.
+The `checks.json` files are the ones the run wrote, so they do not list the added checks.
