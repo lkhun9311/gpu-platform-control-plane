@@ -48,6 +48,10 @@ const (
 	rememberedEpochs = 512
 )
 
+// unreleasedShare is the share of a backend that carries the weight annotation without the release owner's label.
+// It reads as a weight of zero in no epoch, because it has no percent and no epoch to read.
+const unreleasedShare trafficShare = "unreleased"
+
 // trafficShare is the weight a backend declares, as the gateway applies it: "" for none, else "<percent>/<epoch>".
 //
 // It is one string so that a BackendRef stays comparable field by field, which the grant relies on.
@@ -61,6 +65,10 @@ func declaredShare(weight int, epoch string) trafficShare {
 
 // Declared says the backend carries the weight annotation, readable or not.
 func (t trafficShare) Declared() bool { return t != "" }
+
+// Released says the annotation is on a deployment that was handed over to a release, so nobody but a release wrote it.
+// Only such a share may say that the model is routed by weight, and in which epoch.
+func (t trafficShare) Released() bool { return t != "" && t != unreleasedShare }
 
 // Weight is the percent of the model's requests the backend is picked for.
 // A value this package did not write is zero, like everything else that cannot be trusted.
@@ -84,16 +92,20 @@ func (t trafficShare) Epoch() string {
 // A value that cannot be read is a weight of zero, so a mistake takes traffic away from a candidate and never gives it any.
 // So is a value given to another spec: the weight was earned by what the deployment served when it was judged.
 // So is one on a deployment without the release owner's label, because only a release may give a weight.
+// Nothing else of that one is read: whoever may edit the deployment wrote it, and an epoch from there would close a release's cohort or open another.
 func trafficOf(d *platformv1.InferenceDeployment) trafficShare {
 	v, ok := d.Annotations[releasesteps.WeightAnnotation]
 	if !ok {
 		return ""
 	}
+	if d.Labels[releasesteps.OwnerLabel] != releasesteps.OwnerValue {
+		return unreleasedShare
+	}
 	sh, ok := releasesteps.ParseShare(v)
 	if !ok {
 		return declaredShare(0, "")
 	}
-	if sh.Digest != releasesteps.ArtifactDigest(&d.Spec) || d.Labels[releasesteps.OwnerLabel] != releasesteps.OwnerValue {
+	if sh.Digest != releasesteps.ArtifactDigest(&d.Spec) {
 		return declaredShare(0, sh.Epoch)
 	}
 	return declaredShare(sh.Weight, sh.Epoch)
@@ -104,7 +116,8 @@ func trafficOf(d *platformv1.InferenceDeployment) trafficShare {
 // A step from one weight to the next would otherwise end every request waiting for the candidate.
 // A weight that goes to zero still ends them, because that is a rollback and the candidate is to get nothing more.
 func asGranted(b BackendRef) BackendRef {
-	if b.Traffic.Declared() {
+	// A share no release gave says the same at every weight, so there is nothing to take off it.
+	if b.Traffic.Released() {
 		b.Traffic = declaredShare(min(b.Traffic.Weight(), 1), "")
 	}
 	return b
@@ -117,22 +130,23 @@ const (
 )
 
 // sentNothing reports whether the weights keep every request from b while its model has these backends.
-// It follows routeByWeight: a HoldCap backend sets the weights aside, and so does a model with nothing else to serve.
+// It follows routeByWeight: a HoldCap backend sets the weights aside, and so does a model with nothing else to serve or with no release.
 func sentNothing(refs []*BackendRef, b *BackendRef) bool {
 	if !b.Traffic.Declared() || b.Traffic.Weight() > 0 {
 		return false
 	}
-	another := false
+	another, released := false, b.Traffic.Released()
 	for _, r := range refs {
 		if r.Admission == AdmissionHoldCap {
 			return false
 		}
+		released = released || r.Traffic.Released()
 		// b is not one of these itself, because it declares a weight of zero.
 		if !r.Traffic.Declared() || r.Traffic.Weight() > 0 {
 			another = true
 		}
 	}
-	return another
+	return another && released
 }
 
 // stepKey names the picks of one backend in one epoch.
@@ -248,7 +262,8 @@ type stepView struct {
 // Looks taken under the lock follow the cache, which only moves forward, so the epochs are met in the order they were written.
 // Nil takes the candidates' own view, which is what a caller with nothing newer has.
 func (r *router) routeByWeight(targets []*BackendRef, model string, fresh func() (stepView, bool)) ([]*BackendRef, routingDecision, bool) {
-	declared := slices.IndexFunc(targets, func(t *BackendRef) bool { return t.Traffic.Declared() })
+	// A weight no release gave does not make the model a weighted one, and its backend is not asked for the epoch.
+	declared := slices.IndexFunc(targets, func(t *BackendRef) bool { return t.Traffic.Released() })
 	if declared < 0 {
 		return nil, routingDecision{}, false
 	}
@@ -459,7 +474,7 @@ func (c *releaseStepCollector) Collect(ch chan<- prometheus.Metric) {
 		}
 		return 0
 	})
-	// The epoch of a model is its oldest weighted backend's, as routeByWeight reads it.
+	// The epoch of a model is that of its oldest backend a release gave a weight, as routeByWeight reads it.
 	byModel := map[string][]*BackendRef{}
 	for i := range list.Items {
 		ref := backendRefOf(&list.Items[i])
@@ -467,7 +482,7 @@ func (c *releaseStepCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	seen := map[string]bool{}
 	for key, refs := range byModel {
-		if i := slices.IndexFunc(refs, func(t *BackendRef) bool { return t.Traffic.Declared() }); i >= 0 {
+		if i := slices.IndexFunc(refs, func(t *BackendRef) bool { return t.Traffic.Released() }); i >= 0 {
 			seen[key] = true
 			r.creditEpoch(key, refs[i].Traffic.Epoch(), weightsOf(refs))
 		}
@@ -492,7 +507,7 @@ func (c *releaseStepCollector) Collect(ch chan<- prometheus.Metric) {
 }
 
 // weightsNow looks again at the backends that declared a weight when the request read them.
-// It reports false when none of them is there and declaring one any more.
+// It reports false when none of them is there with a weight a release gave any more.
 func (s *Server) weightsNow(ctx context.Context, targets []*BackendRef) (stepView, bool) {
 	var now []*BackendRef
 	for _, t := range targets {
@@ -504,10 +519,11 @@ func (s *Server) weightsNow(ctx context.Context, targets []*BackendRef) (stepVie
 			now = append(now, ref)
 		}
 	}
-	if len(now) == 0 {
+	released := slices.IndexFunc(now, func(t *BackendRef) bool { return t.Traffic.Released() })
+	if released < 0 {
 		return stepView{}, false
 	}
-	return stepView{epoch: now[0].Traffic.Epoch(), weights: weightsOf(now)}, true
+	return stepView{epoch: now[released].Traffic.Epoch(), weights: weightsOf(now)}, true
 }
 
 // RegisterReleaseStepMetric adds the release step counts to the registry /metrics serves.
