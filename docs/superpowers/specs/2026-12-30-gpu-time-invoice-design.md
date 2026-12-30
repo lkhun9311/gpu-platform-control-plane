@@ -36,6 +36,9 @@ The work is two parts, and the first is finished before the second starts.
 
 - **Coverage.** The meter ledger gains `meter_coverage` spans (schema version 3, and a version 2 file is migrated in place with no span, so its past is uncovered). A complete list extends the latest span when it comes within `--gpu-meter-max-list-gap` (default four intervals) of that span's end, and starts a new span otherwise. Time outside every span is time the ledger cannot vouch for. A pause shorter than the gap is not a gap: a pod alive at either list is still recorded with kubelet times, and a pod that lived wholly inside the pause is the blind spot listing always had.
 - **Pods the meter saw and could not time.** A terminal GPU pod whose runs lost every start, or whose finish precedes its start, has no row today. It is written to `unplaced_pods` with its creation time and first sighting, and it blocks every window that meets that span.
+  A pod still waiting whose status does not account for every attempt is recorded the same way, and its span has no end until it is gone.
+  An attempt the runtime could not start is reported with a start at the Unix epoch, so it is accounted for and held nothing.
+  A later start removes the record only when no run is lost any more; otherwise the record stays and ends just before that start.
 - **Export.** The operator serves `GET /gpu-meter/intervals?tenant=&from=&to=` on its own listener behind a bearer token file, as the gateway serves its usage ledger. An empty tenant is refused. The answer echoes the tenant and bounds and carries the metered resource, the coverage spans, the tenant's intervals and its unplaced pods that meet the window, all read in one snapshot. More rows than the limit is an error, never a truncated page. A golden file pins the JSON for both the Go writer and the Kotlin reader.
 - **Class.** The GPU class of a row is the resource name the ledger meters, which is all the ledger can supply today. A class with no price at the invoice's price version is a refusal. Issue #1191 adds finer classes on another branch and is not relied on.
 - **Rating.** A new step `rateGpuTime` runs before the token rows are rated. It refuses, and leaves the invoice OPEN with an INCOMPLETE record committed on its own that names every reason, unless one coverage span holds the whole window and no row is refused. Otherwise it replaces the invoice's GPU lines with one line per pod: `gpus × nanoseconds held inside the window × price`.
@@ -110,7 +113,7 @@ The same reviewer read the branch's diff, without running tests, and gave seven 
 |---|---|
 | A terminal row with no finish and no sighting that started before the window is left out of the export | True. The export adds such a row when the list that first saw it ended was taken after the window began. |
 | A retry without a meter makes GPU lines of an earlier attempt final | True. The GPU step refuses it. |
-| An unplaced record outlives a later interval for the same pod | True. Writing the interval removes the record. |
+| An unplaced record outlives a later interval for the same pod | True. Writing an interval that lost no run removes the record. |
 | GPU lines hold an invoice at a version that lacks a token price | True. A move removes them, see Pinning. |
 | A start day that could not be stored lets a day before the configured start be rated | True. The run leaves such a day out. |
 | A list with a refused row is bridged by the next list | Half true. A refused pod that has a row keeps its last sighting and is billed to it as `list_time`, as intended. One with no row left nothing behind; it is now recorded as unplaced with the reason `refused`. |
@@ -131,6 +134,8 @@ A second read of the fixed branch gave eight findings.
 ## Limits
 
 - A pod that lives wholly between two lists is not metered; the list gap bounds how long it can have run.
+- A status shows at most two attempts, so a pod that failed to start more often than that is recorded as unplaced although it may have used no GPU.
+- A pod first listed with a start and an earlier run already lost has no unplaced record; its line is marked `start_incomplete`, and a lost run in an earlier window is not reported there.
 - `list_time` and `running_at_window_end` rest on the API showing the pod not terminal, which is not proof its containers ran.
 - A row whose policy changed is billed to its first tenant.
 - Unattributed GPU time and idle capacity are not billed.
