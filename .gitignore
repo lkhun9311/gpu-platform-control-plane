@@ -60,6 +60,8 @@ docs/superpowers/*
 !/hack/eks-serve/rollback-case/runs/*/README.md
 # The Triton wire capture's README says what in a capture is the pinned image's own and what is not.
 !/hack/triton-wire/README.md
+# The vLLM wire capture's README says the same of the CPU build it records.
+!/hack/vllm-wire/README.md
 # The engine mutual TLS run's README says which files are raw and what was replaced in them.
 !/hack/engine-mtls/runs/*/README.md
 # The GPU release gate's registration, committed before its paid run so the run cannot move what it claims.
