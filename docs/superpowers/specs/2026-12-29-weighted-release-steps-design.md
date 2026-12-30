@@ -26,6 +26,9 @@ A backend that declares a weight is picked for that percent of the model's reque
 The pick is a credit counter per model and epoch, so the candidate's picks differ from `n × weight / 100` by less than one request per gateway process and epoch.
 A weight that cannot be read, or whose digest is not the object's own, is 0.
 A backend at 0 gets no request, not as a fallback either, while another backend can serve.
+An annotation on a deployment without the release owner's label is 0 as well, and nothing else of it is read.
+It does not make the model a weighted one and it names no epoch: both are taken from the oldest backend whose weight a release gave.
+A model whose only annotations are of that kind is routed as if it had none.
 
 **Each pick belongs to one epoch, and a closed epoch takes no more.**
 The gateway counts picks per backend and epoch: started, ok, failed, unjudged.
@@ -78,9 +81,29 @@ It starts only beside an old revision that is proven too and carries no weight o
 A rollback needs a proof for the old revision whose answering replicas are at least those that answered when the release began.
 It also needs the model to have no third backend, because the rest of the traffic would go there unproven.
 A step that passed is held while there is one, so a release neither goes on nor completes beside a deployment nobody judged.
-A held step goes on only in a look that read every gateway replica, because the requests of the hold are judged by the look for a failure alone.
+**A step is left only on whole readings of both watched epochs.**
+The picks made after a cohort is closed are in the open epoch, and they are judged by the look for a failure alone.
+That look finds nothing in counts that were lost.
+So the next weight, and the end of the release, need one look in which every gateway replica answered and both the closed and the open epoch were read whole.
+This holds from a pass straight on and from a hold alike; a pass beside a reading that is not whole is written down and held with `evidence-unread`.
 
-**The record** is one JSON annotation on the candidate, `platform.lkhun9311.github.io/release-steps`: plan, both identities, step, phase, epoch number, phase start, verdicts with their counts.
+A reading is whole when all of these hold.
+
+| Part | Why |
+|---|---|
+| no replica unread, and every process on record among those read | a process that is gone took its counts with it |
+| every process read is older than the step | a younger one took the place of a process nobody can ask |
+| each process whose failures are on record reports at least as many | the reader's memory of earlier counts ends with the controller |
+| the epoch is not on record as lost | later picks raise a count past what went missing |
+
+The record keeps three witnesses for this, for the epochs watched now, and drops them when the step is left.
+`gateways` names every process seen in the step, and now also those first seen during a hold.
+`failures` is the most failed picks each of those processes ever reported, by epoch.
+`lost` names an epoch once a process reported fewer than before, or the reader saw any of its counts go back.
+A look that would write nothing else writes these by themselves.
+
+**The record** is one JSON annotation on the candidate, `platform.lkhun9311.github.io/release-steps`: plan, both identities, step, phase, epoch number, phase start, verdicts with their counts, and the three witnesses above.
+A record without `failures` and `lost`, as the version before them wrote it, is read as one that has seen none yet.
 The weight and the record change in one update guarded by the resourceVersion that was read.
 The decision is a pure function of the record and the inputs, so a restart reads the record and decides again; a decision that was not written did not happen.
 
@@ -179,6 +202,10 @@ The candidate must be the younger deployment because the gateway orders a model'
 | Two controllers | one update wins, the other reads again |
 | Observation of an earlier epoch or release arrives late | refused: the epoch differs |
 | Gateway restarts in a step | counts no longer cover the epoch: no pass, so frozen at the end of the grace |
+| Gateway restarts, joins or leaves during a hold | the process goes on record; the hold does not end, and waits with `evidence-unread` until a person aborts |
+| A counter starts again in its process, with the controller replaced at the same time | the process reports fewer failures than the record holds: the epoch is lost, and the step is not left |
+| The open epoch cannot be read when the closed cohort passes | the pass is recorded and the step is held until both are read whole |
+| A deployment no release owns carries a weight annotation | weight 0 beside a release, ordinary routing without one; it never names the epoch |
 | Request waiting in admission, or streaming, when the step ends | already started in its epoch; open at the verdict counts against the pass |
 | Small weight, few requests | not enough evidence, unless the failures alone already exceed what `minSamples` allows |
 | Old revision broken too | frozen with `rollback-target-unproven`, no switching back and forth |
@@ -192,11 +219,14 @@ The other choice is to serve an artifact nobody evaluated, and #1016 asks that i
 
 - A run of the model check in which a weight rises without a pass on a closed epoch, a step is skipped, or the controller writes weight 0 without a valid proof.
 - A share outside one request per epoch, or a pick credited to an epoch the process had left, in the gateway tests.
+- A trace of the lost-failure check in which a step is left while a failure that happened in it is in no gateway's counts.
 
 ## Tests
 
 - Table test of the decision, one row per rule above.
 - Randomized model check: random plans, evidence (stale, partial, wrong epoch, not left), budgets, proofs and restarts, compared with a small oracle, asserting the three safety properties.
+- Lost-failure check: random sequences of picks, restarts, Pods that join and leave, replicas that give no answer, counters that start again and a replaced controller, run through the real reader; its oracle is the failures that happened against those the gateways still hold when a step is left.
+- A record written by the version before the witnesses loads and is held to the new rules.
 - envtest: the record and the weight change together, a stale writer loses, a restart resumes the same step.
 - Gateway: share per epoch, weight 0, foreign digest, a late reply, a rescued attempt, a pick with a stale view after the epoch was left.
 - Admission, on a real API server: each of the two annotations added, changed and removed by the owner, a tenant and the release identity; creation and hand-over with them.
@@ -247,6 +277,10 @@ The design and the diff were each read by a second engine that was asked to refu
 | A Pod with two addresses counts as two replicas of the old revision | fixed: a Pod is counted once, and an answer that names no Pod counts with those that differ |
 | An address that ends in `@v2` reads like another address at revision `v2` | fixed: the address is escaped in the artifact's name |
 | The reader keeps the counts of releases that are over | fixed: the loop drops them when a release ends or its candidate is gone |
+| Which annotation makes a model weighted and names its epoch | fixed: only a weight a release gave does either |
+| A hold ends after a gateway restart, or beside a process that came and went | fixed: processes seen in a hold go on record, and a step is left only on whole readings of both epochs |
+| A pass goes on without a reading of the open epoch | fixed: the same rule, from a pass and from a hold |
+| A count that went back is mended by the picks that follow, or forgotten with the controller | fixed: failures are on record by process, and a loss once seen stays |
 | A pass seen after the grace still promotes | rejected: the cohort is closed, so the evidence is whole; the grace bounds the wait |
 | A gateway that cannot speak the candidate's TLS charges the candidate | rejected: the requests picked for it fail, and that is what the verdict is about |
 | A model whose policy the shared store refuses is refused with weights too | rejected: it was refused before, and the weights do not change it |
@@ -256,6 +290,12 @@ The design and the diff were each read by a second engine that was asked to refu
 - No latency rule: the verdict reads outcomes only.
 - Counts live in each gateway process; every replica must be read, or the evidence is partial.
 - A gateway process is known to a cohort from the first look that reads it; the driver looks every two seconds.
+- A Pod that joins and leaves between two looks is seen by none, and neither are its counts.
+- A counter that starts again before any look read what it held looks like a process that served nothing.
+- A decision that was not written recorded nothing, so failures read only by a controller that died before its write are known to nobody.
+- A hold or a step that saw a gateway restart, join or leave cannot go on: it waits or freezes, and the release is aborted and started again.
+- A request still open in the open epoch when a step is left is not followed any further.
+- The record holds one number per gateway process and watched epoch, for at most 64 processes.
 - Until its release starts, a candidate is an ordinary second deployment of the model and is reached as the routing policy says.
 - A candidate that cannot be proven before a higher weight is held, not rolled back; its requests are judged by the counts only.
 - The control API does not call the driver yet: a release in steps is started and aborted with `platformctl` under the release identity.
