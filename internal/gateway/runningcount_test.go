@@ -178,6 +178,20 @@ func (p *streamPair) chunk() {
 	p.both(p.gap() + "}" + p.nl + p.nl)
 }
 
+// A member name that never ends must not be kept whole, or an engine that sends one grows the gateway without limit.
+// Mutation that turns this red: append every byte of the name.
+func TestCountFilterKeepsABoundedName(t *testing.T) {
+	var f countFilter
+	in := `data: {"` + strings.Repeat("a", 1<<16)
+	out := len(f.write([]byte(in)))
+	if len(f.name) > 6*len(usageMember)+1 || cap(f.raw) > 1<<10 {
+		t.Fatalf("a name of %d bytes left %d bytes of name and %d of held text", 1<<16, len(f.name), cap(f.raw))
+	}
+	if out != len(in) {
+		t.Fatalf("%d of %d bytes were passed on", out, len(in))
+	}
+}
+
 // Random streams, line ends and read sizes, against the text the engine would have sent without the counts.
 // Mutations that turn this red: any of those named above, forget the state of a string between two reads, or pass an
 // event too large to hold without filtering it.

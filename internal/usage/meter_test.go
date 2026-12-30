@@ -57,8 +57,8 @@ func TestMeterReplacesCumulativeUsage(t *testing.T) {
 // A running count is the whole request's only when the request has one choice and nothing failed after it.
 // vLLM counts each choice by itself on its own chunks, and it can end a failed stream with an error event and [DONE].
 // A stream that ended either way without the usage chunk keeps the count as the lower bound it is.
-// So does one whose last output came in an event that was too long to read or carried no count.
-// Mutations that turn this red: call the running count of two choices final, that of a stream that failed, or that of one with uncounted output.
+// So does one whose finish came in an event that was too long to read or carried no count, whether or not it showed text.
+// Mutations that turn this red: call the running count of two choices final, that of a stream that failed, or that of one whose finish carried no count.
 func TestMeterRunningCountIsFinalOnlyForAWholeRequest(t *testing.T) {
 	chunk := func(index, n int, finish string) string {
 		return fmt.Sprintf("data: {\"choices\":[{\"index\":%d,\"delta\":{\"content\":\"x\"},\"finish_reason\":%s}],"+
@@ -69,6 +69,7 @@ func TestMeterRunningCountIsFinalOnlyForAWholeRequest(t *testing.T) {
 	const whole = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":9}}\n\n"
 	const stop = `"stop"`
 	const plain = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\"},\"finish_reason\":\"stop\"}]}\n\n"
+	const ids = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"token_ids\":[42],\"finish_reason\":\"stop\"}]}\n\n"
 	long := "data: " + strings.Repeat("a", maxEventBytes+10) + "\n\n"
 	split := "data: " + strings.Repeat("a", maxEventBytes-10) + "\ndata: " + strings.Repeat("a", 20) + "\n\n"
 	for name, c := range map[string]struct {
@@ -83,6 +84,8 @@ func TestMeterRunningCountIsFinalOnlyForAWholeRequest(t *testing.T) {
 		"one choice, its finish too long":        {1, chunk(0, 1, "null") + long + done, AccuracyEnginePartial, 1},
 		"one choice, its finish long in parts":   {1, chunk(0, 1, "null") + split + done, AccuracyEnginePartial, 1},
 		"one choice, its finish without a count": {1, chunk(0, 1, "null") + plain + done, AccuracyEnginePartial, 1},
+		"one choice, its finish only token ids":  {1, chunk(0, 7, "null") + ids + done, AccuracyEnginePartial, 7},
+		"one choice, ended with no finish":       {1, chunk(0, 1, "null") + done, AccuracyEnginePartial, 1},
 		"one choice, counted after a long event": {1, chunk(0, 1, "null") + long + chunk(0, 3, stop) + done, AccuracyEngineFinal, 3},
 		"two choices, cut after both finished":   {2, chunk(0, 5, stop) + chunk(1, 4, stop), AccuracyEnginePartial, 4},
 		"two choices, ended without a total":     {2, chunk(0, 5, stop) + chunk(1, 4, stop) + done, AccuracyEnginePartial, 4},

@@ -272,8 +272,10 @@ func (f *countFilter) json(c byte) {
 			f.at = placeColon
 		}
 		if f.at == placeInName {
-			f.name = append(f.name, c)
-			// No spelling of the name is longer than an escape of six bytes for each letter.
+			// No spelling of the name is longer than an escape of six bytes for each letter, so one byte past that settles it.
+			if len(f.name) <= 6*len(usageMember) {
+				f.name = append(f.name, c)
+			}
 			if len(f.name) > 6*len(usageMember) {
 				f.keep()
 			}
