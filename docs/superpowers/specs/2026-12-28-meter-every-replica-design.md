@@ -6,7 +6,9 @@ Scope: `config/gateway-ha-metered`, `cmd/gateway` (one start-up line), `services
 which hold an invoice), and the kind rehearsal in `hack/meter-replicas`.
 No CRD, no ledger schema in the gateway and no change in billing.
 
-Status: the code and its tests are done, and **the kind rehearsal has not been run**, so no figure below is a result.
+Status: the code and its tests are done.
+Its cells ran on kind on 2026-12-29, in [the rehearsal of the EKS run](2026-12-28-kind-studies-eks-registration.md#the-rehearsal-a-paid-run-needs), and that record passed.
+A rehearsal is not a result, so no figure below is one.
 
 ## Question
 

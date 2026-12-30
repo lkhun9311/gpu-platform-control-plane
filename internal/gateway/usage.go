@@ -259,7 +259,8 @@ func (u *usageTrace) requestUsage(r *http.Request, meta RequestMeta) error {
 			u.strip = true
 		}
 		opts["include_usage"] = json.RawMessage("true")
-		b, err := json.Marshal(opts)
+		// Encoded as the body is, so the caller's other options are no longer than they came.
+		b, err := encodeFields(opts)
 		if err != nil {
 			u.strip = false
 			return
@@ -280,10 +281,11 @@ func (u *usageTrace) clientWriter(w http.ResponseWriter) http.ResponseWriter {
 }
 
 // endStream sends whatever the strip writer still holds, which is only ever a last event with no blank line after it.
-func (u *usageTrace) endStream() {
+func (u *usageTrace) endStream() error {
 	if u != nil && u.stripper != nil {
-		u.stripper.end()
+		return u.stripper.end()
 	}
+	return nil
 }
 
 // observe wraps the response body hook so the meter sees every byte that reaches the client.
@@ -479,11 +481,12 @@ func (w *usageStripWriter) flushHeld() error {
 }
 
 // end sends a last event that never got its blank line.
-func (w *usageStripWriter) end() {
-	if len(w.held) > 0 && !isUsageOnlyEvent(w.held) {
-		_ = w.flushHeld()
+func (w *usageStripWriter) end() error {
+	if isUsageOnlyEvent(w.held) {
+		w.held = w.held[:0]
+		return nil
 	}
-	w.held = w.held[:0]
+	return w.flushHeld()
 }
 
 // Flush forwards to the client, so the strip writer does not turn a stream into a buffered response.

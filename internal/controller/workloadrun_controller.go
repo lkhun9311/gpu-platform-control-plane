@@ -291,7 +291,14 @@ func (r *WorkloadRunReconciler) record(run *platformv1.WorkloadRun, now time.Tim
 	// The first end-to-end run against a real cluster reported exactly that, verdict Recovered at 0s, while
 	// its own trail showed the failure arriving ten seconds later. envtest missed it because those specs
 	// start the target already degraded, which is the one shape where the two readings agree.
+	//
+	// A reading taken after the window closed is kept in the trail above and decides nothing here.
+	// The poll that closes a run lands past the window whenever the window is not a multiple of the poll interval, and
+	// a late poll lands further still.
+	// The run declared the window it would judge, so a failure or a return first read after it is outside the claim.
+	// The bound is the one firstRelapse uses, so a reading at the window's last second still counts.
 	switch {
+	case elapsed > run.Spec.ObservationWindowSeconds:
 	case !healthy:
 		run.Status.ObservedUnhealthy = true
 	case run.Status.ObservedUnhealthy && run.Status.RecoveredAtSeconds == nil:
