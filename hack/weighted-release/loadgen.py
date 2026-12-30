@@ -50,10 +50,20 @@ def main():
     deadline = time.time() + a.max_s
     gap = a.workers / a.rate
 
+    crashed = []
+
     with open(a.rows, "a", buffering=1) as out:
         def work(offset):
+            try:
+                send(offset)
+            except BaseException as e:
+                # A thread's exception ends the thread alone, and the other workers would hide the missing share of the load.
+                crashed.append(e)
+                raise
+
+        def send(offset):
             nxt = time.time() + offset
-            while time.time() < deadline and not os.path.exists(a.stop_file):
+            while time.time() < deadline and not os.path.exists(a.stop_file) and not crashed:
                 wait = nxt - time.time()
                 if wait > 0:
                     time.sleep(wait)
@@ -67,6 +77,8 @@ def main():
             t.start()
         for t in threads:
             t.join()
+    if crashed:
+        raise SystemExit(4)
     # Ending at the deadline means nobody stopped it, so the scenario ran longer than the load covered.
     raise SystemExit(0 if os.path.exists(a.stop_file) else 3)
 

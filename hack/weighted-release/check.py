@@ -173,6 +173,12 @@ def judge(scenario, d):
         figures["clientFailures"], figures["recordAffected"] = failed, final["affected"]
         c.add("the record's count of touched requests is the client's count of failed answers", failed == final["affected"], [failed, final["affected"]])
 
+    def stable_again():
+        after = window(rows, stamp(rec["since"]) + 3, math.inf)
+        s, n = share(after, lambda r: r["status"] != 200 or r["said"] != "stable")
+        figures["requestsNotStableAfterRollback"] = {"share": s, "of": n}
+        c.add("from three seconds after the rollback every answer is the old revision's", n >= 20 and s == 0.0, figures["requestsNotStableAfterRollback"])
+
     if scenario == "evidence":
         kill = load(d + "/kill.json")
         frozen = load(d + "/status-frozen.json")
@@ -192,6 +198,8 @@ def judge(scenario, d):
         # What ended the freeze is a person's abort, which is the one way out the command offers.
         c.add("an abort then rolled the candidate back", rec["phase"] == "rolled-back" and rec.get("cause") == "aborted", [rec["phase"], rec.get("cause")])
 
+        stable_again()
+
     if scenario == "unproven":
         blocked = load(d + "/status-blocked.json")
         b = blocked["record"]
@@ -210,6 +218,7 @@ def judge(scenario, d):
         c.add("once the old revision served again the rollback was done", rec["phase"] == "rolled-back" and final["weight"] == 0, [rec["phase"], final["weight"]])
         c.add("the rollback came after the old revision was back", stamp(rec["since"]) >= figures["stableDown"]["restoredAt"],
               [rec["since"], figures["stableDown"]["restoredAt"]])
+        stable_again()
     return {"scenario": scenario, "result": c.result(), "checks": c.rows, "figures": figures}
 
 
