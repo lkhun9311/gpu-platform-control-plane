@@ -63,6 +63,7 @@ One key, `platform.lkhun9311.github.io/gpu-class`, in package `internal/gpuclass
 | Replace `gpu` with class flavors for every policy | A plain limit of four would become four of each class or need a guessed split, and neither is what the policy admitted. |
 | A Go list of known classes | A second list beside the flavors, which is the disagreement to avoid. |
 | A ClusterQueue for each tenant and class | The job's queue and its class could then disagree, and the tenant would hold more objects for the same rule. |
+| A unit test that runs Kueue's flavor assigner | Importing `sigs.k8s.io/kueue/pkg/scheduler/flavorassigner` adds twelve modules to go.mod, `k8s.io/kubernetes` among them, for one test. |
 
 ## Failure cases
 
@@ -86,8 +87,8 @@ One key, `platform.lkhun9311.github.io/gpu-class`, in package `internal/gpuclass
 
 | Acceptance | Where |
 |---|---|
-| Full class waits, other class free | Kueue's own flavor assigner (go.mod version) run on the shipped flavors, the rendered ClusterQueue and `BuildJob`'s Pod; the kind script on two labelled workers. |
-| One class does not take from the other | Same two places. |
+| Full class waits, other class free | `hack/gpu-class-kind.sh` on two labelled workers, which needs a running Kueue. A unit test applies Kueue's taint rule, through the helper Kueue calls, to the shipped flavors and `BuildJob`'s Pod: a job is offered the flavor of its class and the plain one, and no other. |
+| One class does not take from the other | The same kind script; the unit test above shows the flavors are separate, and Kueue keeps quota by flavor. |
 | Unknown class refused | Webhook unit test and envtest through the API server. |
 | Old policy admits the same | Unit test pinning the rendered ClusterQueue spec, envtest on a stored policy. |
 | Node labels out of a flavor | Test over `config/kueue/resourceflavor.yaml` and `gpuclass.Of`. |
@@ -97,7 +98,8 @@ One key, `platform.lkhun9311.github.io/gpu-class`, in package `internal/gpuclass
 - Under a plain limit nothing changes: the class still does not place the job and four still means four of any kind.
 - Serving Pods get no class toleration here, so a namespace with class limits admits no serving Pods until inference deployments carry their class.
 - The taint is an admission key only; nodes are not tainted, so a Pod that bypasses Kueue is not kept off a class by this change.
-- The flavor assigner test runs Kueue v0.20.7 code, and the cluster runs v0.18.3; the two were compared by reading, not by running.
+- No test here runs Kueue's quota arithmetic: that a full class waits and that classes do not share quota is shown only by the kind script.
+- Kueue v0.18.3 and v0.20.7 were compared by reading their flavor assigner, not by running both.
 - Nothing labels nodes: on EKS the node groups need the class label, which is a change to the infrastructure code and is not made here.
 - The policy controller does not watch flavors, so a Degraded policy recovers at its one minute requeue.
 - Every GPU job's Pod template changes by one toleration, so the termination canary must be taken again.
