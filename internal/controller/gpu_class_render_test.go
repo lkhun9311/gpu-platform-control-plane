@@ -39,8 +39,8 @@ import (
 
 func classJob(class string, gpus int32) *platformv1.MLTrainingJob {
 	return &platformv1.MLTrainingJob{
-		ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "ns"},
-		Spec:       platformv1.MLTrainingJobSpec{Queue: "q", Image: "busybox:1.36", GPUClass: class, GPUCount: gpus},
+		Name: "j", Namespace: "ns",
+		Spec: platformv1.MLTrainingJobSpec{Queue: "q", Image: "busybox:1.36", GPUClass: class, GPUCount: gpus},
 	}
 }
 
