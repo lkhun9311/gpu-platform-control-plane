@@ -1,0 +1,30 @@
+# The Argo CD root for the metered platform, beside config/argocd and built from it.
+#
+# config/argocd is taken whole, so an Application added there arrives here without an edit.
+# Two of its objects are removed: gpu-platform-root, which would deploy config/argocd itself, and gpu-platform-gateway,
+# whose single gateway keeps no ledger and would serve behind the same Service as the metered replicas.
+# Two are added: this directory's own root and the metered platform.
+#
+# config/argocd is not changed by any of this, so the root that existing clusters run deploys what it did.
+# hack/test/check-platform-metered.sh holds the two roots to exactly that difference.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../argocd
+- root.yaml
+- platform.yaml
+patches:
+- patch: |-
+    $patch: delete
+    apiVersion: argoproj.io/v1alpha1
+    kind: Application
+    metadata:
+      name: gpu-platform-root
+      namespace: argocd
+- patch: |-
+    $patch: delete
+    apiVersion: argoproj.io/v1alpha1
+    kind: Application
+    metadata:
+      name: gpu-platform-gateway
+      namespace: argocd
