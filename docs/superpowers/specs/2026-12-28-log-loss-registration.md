@@ -2,7 +2,8 @@
 
 Issue #1144.
 Status: **the first registered run, at 3eb3029fe on kind, refuted the prediction for `flood` in all three repetitions.**
-[The amendment](#amended-after-the-first-registered-run) says why and what was changed; the changed system is registered again and has not been run.
+[The amendment](#amended-after-the-first-registered-run) says why and what was changed.
+The second run is no result, and in [the third](2026-12-28-lost-log-lines-design.md#the-third-registered-run), at fbb2c4417, every prediction held.
 A kind rehearsal with one repetition is no result.
 Any change to a prediction, a bound or a rule after the first registered run is an amendment and is written as one.
 Two predictions and nine rules were changed before any registered run, and [the last section](#changed-after-the-rehearsal) says why.
@@ -243,3 +244,4 @@ Smaller batches from the collector and an earlier garbage collection in the stor
 
 The second is a change to the product.
 No prediction, bound or rule of refutation is changed, and the whole study of 24 cells has to be run again.
+It was, at fbb2c4417 on 2026-12-30, and [every prediction held](2026-12-28-lost-log-lines-design.md#the-third-registered-run).

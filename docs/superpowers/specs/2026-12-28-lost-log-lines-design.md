@@ -6,7 +6,7 @@ Scope: `internal/gateway` (request lines), `internal/incident`, `platformctl log
 
 Status: the code and its tests are done.
 The study is [registered](2026-12-28-log-loss-registration.md), and [its first run](#the-first-registered-run) refuted one prediction.
-What it found is changed, and the changed system has only been rehearsed.
+What it found was changed, the second run was no result, and in [the third](#the-third-registered-run) every prediction held.
 
 ## Problem
 
@@ -203,15 +203,42 @@ Lines lost in each repetition:
 The flood lost none of 1,112,445 lines and the store was not killed.
 `rotate-stopped` lost 36,333 of 81,000 lines of each tenant.
 
+## The third registered run
+
+Three repetitions of all eight cells on kind, at fbb2c4417, on 2026-12-30.
+**Verdict: every prediction held.**
+The second run is [no result](2026-12-28-log-loss-registration.md#amended-after-the-second-registered-run), and its cells are not used here.
+
+Lines lost in each repetition:
+
+| Cell | Tenant | Lines sent in each | First | Second | Third | Alerts |
+|---|---|---:|---:|---:|---:|---|
+| `healthy` | each | 19,800 | 0 | 0 | 0 | none |
+| `rotate` | each | 99,000 | 0 | 0 | 0 | none |
+| `flood` | `team-a` | 19,800 | 0 | 0 | 0 | none |
+| `flood` | `team-b`, the flooder | 1,182,576 to 1,240,080 | 0 | 0 | 0 | none |
+| `store` | each | 19,800 | 0 | 0 | 0 | `GatewayLogNotChecked` |
+| `collector` | each | 19,800 | 0 | 0 | 0 | `GatewayLogSilent` |
+| `collector-kill` | each | 19,800 | 24 | 12 | 24 | `GatewayLogLinesMissing` |
+| `rotate-stopped` | `team-a` | 99,000 | 32,339 | 34,647 | 33,765 | `GatewayLogLinesMissing`, `GatewayLogSilent` |
+| `rotate-stopped` | `team-b` | 99,000 | 32,337 | 34,646 | 33,765 | `GatewayLogLinesMissing`, `GatewayLogSilent` |
+| `node` | each | 5,325 to 5,328 | 0 | 0 | 0 | `GatewayLogSilent` |
+
+- **The quiet tenant lost no line in any flood**, where the first run lost 540, 146 and 960.
+- Lines are still lost when a collector is killed and when files rotate while no collector runs.
+  An alert fired in each of those six cells.
+- In `rotate-stopped` the numbers showed 64,686, 69,304 and 67,541 missing lines, where the client's record showed 64,676, 69,293 and 67,530.
+- `collector` stored 5,385 to 5,390 lines of each tenant twice, and no line was lost.
+- In `node` 1,030, 971 and 1,021 requests around the fault are unsettled, and whether a line of them was lost is not known.
+
 ## Limits
 
-- The changed system has no registered run.
+- The third run is three repetitions on one machine.
 - **A reader's question can still kill the store**, because the store has no bound on the memory of one question, and then the lines of the last second or more are lost.
   The alert and the report name them.
 - After the store was away, old lines went on arriving for up to 53 s.
   A report made in that time can name lines as missing that are still on their way.
 - A log path that is broken for under two minutes and loses nothing may raise no alert.
-- In the rehearsals of `node` 42, 40 and 40 requests of the last second and after it are unsettled, and whether a line of them was lost is not known.
 - The flood was limited by 32 connections to stub engines on one machine.
   A faster gateway can fill a file sooner than the collector reads it.
 - On kind the client, the nodes and the store share one clock.
