@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/tracing"
@@ -42,6 +43,7 @@ import (
 	kueuev1beta1 "sigs.k8s.io/kueue/apis/kueue/v1beta1"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gpuclass"
 )
 
 const (
@@ -432,6 +434,8 @@ func (r *GPUQuotaPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&corev1.Namespace{},
 			handler.EnqueueRequestsFromMapFunc(r.mapNamespaceToPolicies),
 			builder.WithPredicates(predicate.NewPredicateFuncs(namespaceNotEnforced))).
+		// A class flavor that was edited out of shape would otherwise go unseen until the policy is next touched.
+		Watches(&kueuev1beta1.ResourceFlavor{}, handler.EnqueueRequestsFromMapFunc(r.mapFlavorToPolicies)).
 		Named("gpuquotapolicy").
 		// One span per reconcile, so a slow one can be found in a trace (issue #717); off unless the environment turns tracing on.
 		Complete(tracing.Reconciler("gpuquotapolicy", r, nil))
@@ -455,6 +459,24 @@ func (r *GPUQuotaPolicyReconciler) mapNamespaceToPolicies(ctx context.Context, o
 	var reqs []reconcile.Request
 	for i := range list.Items {
 		if list.Items[i].Spec.TargetNamespace == obj.GetName() {
+			reqs = append(reqs, reconcile.Request{Name: list.Items[i].Name})
+		}
+	}
+	return reqs
+}
+
+// mapFlavorToPolicies enqueues every policy that limits the class of the given flavor.
+func (r *GPUQuotaPolicyReconciler) mapFlavorToPolicies(ctx context.Context, obj client.Object) []reconcile.Request {
+	var list platformv1.GPUQuotaPolicyList
+	if err := r.List(ctx, &list); err != nil {
+		logf.FromContext(ctx).Error(err, "Could not list GPUQuotaPolicies for ResourceFlavor event", "flavor", obj.GetName())
+		return nil
+	}
+	var reqs []reconcile.Request
+	for i := range list.Items {
+		if slices.ContainsFunc(list.Items[i].Spec.Limits.Classes, func(c platformv1.GPUClassLimit) bool {
+			return gpuclass.FlavorName(c.Class) == obj.GetName()
+		}) {
 			reqs = append(reqs, reconcile.Request{Name: list.Items[i].Name})
 		}
 	}

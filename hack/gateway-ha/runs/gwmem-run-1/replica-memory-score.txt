@@ -1,0 +1,26 @@
+study gateway-replica-memory-2026-12-30 commit 36b48ee575739a99cf49f79c8d605328be2260ae reps 3 rates [800, 1200, 1600, 2000, 2500, 3000, 4000, 5000]
+
+asis: REPRODUCED: OOM killed in 3 of 3
+  ramp-asis-r1: restarts 3 cause oom | cgroup oom_kill 8 pod peak 258.1 MiB of limit 256.0 MiB | held peak 1718.0 rss max 229.5 MiB (22 of 87 scrapes unanswered) | scheduled 603000 completed 203481 refused by the bound 0 failed 399519 | highest rate meeting the objective 2000
+  ramp-asis-r2: restarts 4 cause oom | cgroup oom_kill 10 pod peak 257.3 MiB of limit 256.0 MiB | held peak 1965.0 rss max 235.7 MiB (45 of 116 scrapes unanswered) | scheduled 603000 completed 227301 refused by the bound 0 failed 375699 | highest rate meeting the objective 2000
+  ramp-asis-r3: restarts 4 cause oom | cgroup oom_kill 10 pod peak 259.1 MiB of limit 256.0 MiB | held peak 2082.0 rss max 238.0 MiB (44 of 117 scrapes unanswered) | scheduled 603000 completed 236024 refused by the bound 0 failed 366976 | highest rate meeting the objective 2000
+
+mem: DOES NOT STOP THE RESTART: restarted in 3 of 3, 3 from an OOM kill
+  ramp-mem-r1: restarts 3 cause oom | cgroup oom_kill 8 pod peak 513.9 MiB of limit 512.0 MiB | held peak 3414.0 rss max 392.2 MiB (32 of 98 scrapes unanswered) | scheduled 603000 completed 218605 refused by the bound 0 failed 384395 | highest rate meeting the objective 2000
+  ramp-mem-r2: restarts 3 cause oom | cgroup oom_kill 8 pod peak 514.4 MiB of limit 512.0 MiB | held peak 4160.0 rss max 460.8 MiB (42 of 115 scrapes unanswered) | scheduled 603000 completed 246070 refused by the bound 0 failed 356930 | highest rate meeting the objective 2000
+  ramp-mem-r3: restarts 3 cause oom | cgroup oom_kill 8 pod peak 513.4 MiB of limit 512.0 MiB | held peak 4769.0 rss max 470.9 MiB (37 of 111 scrapes unanswered) | scheduled 603000 completed 242626 refused by the bound 0 failed 360374 | highest rate meeting the objective 1200
+
+cpu: DOES NOT STOP THE RESTART: restarted in 3 of 3, 3 from an OOM kill
+  ramp-cpu-r1: restarts 4 cause oom | cgroup oom_kill 10 pod peak 257.7 MiB of limit 256.0 MiB | held peak 2056.0 rss max 224.8 MiB (61 of 96 scrapes unanswered) | scheduled 603000 completed 99425 refused by the bound 0 failed 503575 | highest rate meeting the objective 800
+  ramp-cpu-r2: restarts 3 cause oom | cgroup oom_kill 8 pod peak 256.9 MiB of limit 256.0 MiB | held peak 3134.0 rss max 220.8 MiB (33 of 116 scrapes unanswered) | scheduled 603000 completed 382755 refused by the bound 0 failed 220245 | highest rate meeting the objective 800
+  ramp-cpu-r3: restarts 3 cause oom | cgroup oom_kill 8 pod peak 256.9 MiB of limit 256.0 MiB | held peak 2434.0 rss max 228.9 MiB (32 of 114 scrapes unanswered) | scheduled 603000 completed 382155 refused by the bound 0 failed 220845 | highest rate meeting the objective 800
+
+gomemlimit: DOES NOT STOP THE RESTART: restarted in 3 of 3, 3 from an OOM kill
+  ramp-gomemlimit-r1: restarts 3 cause oom | cgroup oom_kill 8 pod peak 256.5 MiB of limit 256.0 MiB | held peak 3297.0 rss max 218.0 MiB (38 of 87 scrapes unanswered) | scheduled 603000 completed 127213 refused by the bound 0 failed 475787 | highest rate meeting the objective 1200
+  ramp-gomemlimit-r2: restarts 4 cause oom | cgroup oom_kill 10 pod peak 256.5 MiB of limit 256.0 MiB | held peak 2601.0 rss max 211.9 MiB (43 of 109 scrapes unanswered) | scheduled 603000 completed 206593 refused by the bound 0 failed 396407 | highest rate meeting the objective 2000
+  ramp-gomemlimit-r3: restarts 3 cause oom | cgroup oom_kill 8 pod peak 256.6 MiB of limit 256.0 MiB | held peak 2880.0 rss max 221.6 MiB (40 of 108 scrapes unanswered) | scheduled 603000 completed 202636 refused by the bound 0 failed 400364 | highest rate meeting the objective 2000
+
+bound: STOPS THE RESTART: restarted in 0 of 3
+  ramp-bound-r1: restarts 0 cause None | cgroup oom_kill 0 pod peak 256.1 MiB of limit 256.0 MiB | held peak 1024.0 rss max 254.4 MiB (0 of 102 scrapes unanswered) | scheduled 603000 completed 322206 refused by the bound 280794 failed 0 | highest rate meeting the objective 800
+  ramp-bound-r2: restarts 0 cause None | cgroup oom_kill 0 pod peak 256.9 MiB of limit 256.0 MiB | held peak 1024.0 rss max 229.8 MiB (0 of 110 scrapes unanswered) | scheduled 603000 completed 404481 refused by the bound 198519 failed 0 | highest rate meeting the objective 2000
+  ramp-bound-r3: restarts 0 cause None | cgroup oom_kill 0 pod peak 256.4 MiB of limit 256.0 MiB | held peak 1024.0 rss max 232.9 MiB (0 of 111 scrapes unanswered) | scheduled 603000 completed 427953 refused by the bound 175047 failed 0 | highest rate meeting the objective 2000

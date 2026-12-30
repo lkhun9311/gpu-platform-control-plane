@@ -1,0 +1,68 @@
+name: Image scan
+
+# Every production image, built from the tree and scanned on each pull request.
+# hack/vuln-scan/images.json is the list: the images scanned, and each other Dockerfile with the reason it is not.
+# No path filter, because an image changes with the Go module, a base digest or a service, and a filter would have to name them all.
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+
+permissions: {}
+
+# A newer push to the same ref makes the older run's result moot, so it stops and frees the runner.
+concurrency:
+  group: image-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  images:
+    name: List the images
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A Dockerfile added without a decision fails here, so the list cannot fall behind the tree.
+      - name: Every Dockerfile is scanned or listed with a reason
+        run: python3 -I hack/vuln-scan.py check
+
+      - name: List
+        id: list
+        run: echo "matrix=$(python3 -I hack/vuln-scan.py list)" >> "$GITHUB_OUTPUT"
+
+  scan:
+    name: Scan (${{ matrix.name }})
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.images.outputs.matrix) }}
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The JVM images copy a jar built outside the image, so those two need a JDK first.
+      - name: Setup Java
+        if: matrix.java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Build and scan
+        env:
+          IMAGE: ${{ matrix.name }}
+        run: python3 -I hack/vuln-scan.py image "$IMAGE"

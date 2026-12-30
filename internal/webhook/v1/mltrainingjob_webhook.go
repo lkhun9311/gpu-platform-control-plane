@@ -22,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gpuclass"
 )
 
 // +kubebuilder:webhook:path=/validate-platform-lkhun9311-github-io-v1-mltrainingjob,mutating=false,failurePolicy=fail,sideEffects=None,groups=platform.lkhun9311.github.io,resources=mltrainingjobs,verbs=create;update,versions=v1,name=vmltrainingjob.kb.io,admissionReviewVersions=v1
@@ -88,10 +89,57 @@ func (v *MLTrainingJobValidator) ValidateCreate(
 		return nil, fmt.Errorf("read the state volume claim of %s/%s: %w", mltj.Namespace, mltj.Name, err)
 	}
 	errs = append(errs, claimErrs...)
+	classErrs, err := v.knownClass(ctx, mltj)
+	if err != nil {
+		return nil, fmt.Errorf("check the GPU class of %s/%s: %w", mltj.Namespace, mltj.Name, err)
+	}
+	errs = append(errs, classErrs...)
 	if len(errs) > 0 {
 		return nil, apierrors.NewInvalid(mltjGroupKind, mltj.Name, errs)
 	}
 	return nil, nil
+}
+
+// statedClass is the class a job asks Kueue for, or "" when it asks for none.
+//
+// It mirrors the condition under which the controller renders the class toleration.
+// A job with no device carries no toleration, so whatever its gpuClass says is not a request.
+func statedClass(spec *platformv1.MLTrainingJobSpec) string {
+	if spec.GPUCount <= 0 {
+		return ""
+	}
+	return spec.GPUClass
+}
+
+// +kubebuilder:rbac:groups=kueue.x-k8s.io,resources=resourceflavors,verbs=get;list;watch
+
+// knownClass refuses a job that names a GPU class no ResourceFlavor defines.
+//
+// Such a job tolerates a taint no flavor has.
+// Under a policy with class limits it fits no flavor and waits for ever, and under a plain limit it runs on whatever card is free while its spec records a class that does not exist.
+// Refusing it here says so once, with the classes that do exist.
+//
+// The classes are read from the flavors on every create, through the same function the quota policy controller uses, so the two cannot hold different lists.
+// A read error refuses the write: an unreadable list is not an empty one, and letting the job through would skip the check exactly when the API is unwell.
+func (v *MLTrainingJobValidator) knownClass(ctx context.Context, mltj *platformv1.MLTrainingJob) (field.ErrorList, error) {
+	class := statedClass(&mltj.Spec)
+	if class == "" {
+		return nil, nil
+	}
+	known, err := gpuclass.Known(ctx, v.Reader)
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains(known, class) {
+		return nil, nil
+	}
+	path := field.NewPath("spec", "gpuClass")
+	if len(known) == 0 {
+		// NotSupported prints nothing after the value for an empty list, which would read as if the list were missing by mistake.
+		return field.ErrorList{field.Invalid(path, class,
+			"no ResourceFlavor on this cluster defines a GPU class; the known classes are the flavors of config/kueue/resourceflavor.yaml")}, nil
+	}
+	return field.ErrorList{field.NotSupported(path, class, known)}, nil
 }
 
 // jobName refuses, before any child exists, a name the job's Job could not be created under.
@@ -243,6 +291,15 @@ func (v *MLTrainingJobValidator) ValidateUpdate(
 	// It is read from the stored object, which a client cannot rewrite through this update.
 	if exists || len(oldJob.Status.Attempts) > 0 {
 		errs = append(errs, bakedFieldEdits(&oldJob.Spec, &newJob.Spec)...)
+	} else if statedClass(&oldJob.Spec) != statedClass(&newJob.Spec) {
+		// A class is checked when it is first stated or changed, and not on every update.
+		// The update that removes a finalizer must still pass after the class's flavor is gone.
+		// Once the Job exists the class and the device count are both frozen above, so only this branch can change it.
+		classErrs, err := v.knownClass(ctx, newJob)
+		if err != nil {
+			return nil, fmt.Errorf("check the GPU class of %s/%s: %w", newJob.Namespace, newJob.Name, err)
+		}
+		errs = append(errs, classErrs...)
 	}
 
 	if len(errs) > 0 {

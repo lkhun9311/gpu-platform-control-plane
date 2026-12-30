@@ -1,0 +1,71 @@
+Name:             gwha-gateway-774987d6d5-dsfpj
+Namespace:        gateway-ha
+Priority:         0
+Service Account:  gwha-gateway
+Node:             gwmem-worker/<ip>
+Start Time:       Wed, 30 Dec 2026 18:17:47 +0900
+Labels:           app.kubernetes.io/component=gateway
+                  app.kubernetes.io/name=gpu-platform-control-plane
+                  pod-template-hash=774987d6d5
+Annotations:      kubectl.kubernetes.io/default-container: gateway
+Status:           Running
+SeccompProfile:   RuntimeDefault
+IP:               <ip>
+IPs:
+  IP:           <ip>
+Controlled By:  ReplicaSet/gwha-gateway-774987d6d5
+Containers:
+  gateway:
+    Container ID:  containerd://e7f1d1dd8efd85968061ffaeb0a2ee9625b64dbafe78ca1b1e9acec5ba475b9a
+    Image:         gateway:gwmem
+    Image ID:      docker.io/library/import-2026-12-30@sha256:bbfff9189686f4c638c9fd9094bb2577f7d2d618f250d4723bbfbe3ced340745
+    Ports:         8080/TCP (http), 8081/TCP (metrics)
+    Host Ports:    0/TCP (http), 0/TCP (metrics)
+    Command:
+      /gateway
+    Args:
+      --rate-limit-store=memory
+      --tenant-max-inflight=tenant-load=100000,tenant-gcap=100000,tenant-cap=20
+      --replica-max-requests=1024
+    State:          Running
+      Started:      Wed, 30 Dec 2026 18:17:47 +0900
+    Ready:          True
+    Restart Count:  0
+    Limits:
+      cpu:     500m
+      memory:  256Mi
+    Requests:
+      cpu:      10m
+      memory:   64Mi
+    Liveness:   http-get http://:8081/readyz delay=15s timeout=1s period=20s #success=1 #failure=6
+    Readiness:  http-get http://:8081/readyz delay=5s timeout=1s period=10s #success=1 #failure=3
+    Environment:
+      GATEWAY_NAMESPACE:       gateway-ha (v1:metadata.namespace)
+      GATEWAY_API_KEY_SECRET:  gateway-api-keys
+    Mounts:
+      /var/run/secrets/kubernetes.io/serviceaccount from kube-api-access-6ftv8 (ro)
+Conditions:
+  Type                        Status
+  PodReadyToStartContainers   True 
+  Initialized                 True 
+  Ready                       True 
+  ContainersReady             True 
+  PodScheduled                True 
+Volumes:
+  kube-api-access-6ftv8:
+    Type:                    Projected (a volume that contains injected data from multiple sources)
+    TokenExpirationSeconds:  3607
+    ConfigMapName:           kube-root-ca.crt
+    Optional:                false
+    DownwardAPI:             true
+QoS Class:                   Burstable
+Node-Selectors:              <none>
+Tolerations:                 node.kubernetes.io/not-ready:NoExecute op=Exists for 300s
+                             node.kubernetes.io/unreachable:NoExecute op=Exists for 300s
+Events:
+  Type    Reason     Age    From               Message
+  ----    ------     ----   ----               -------
+  Normal  Scheduled  4m22s  default-scheduler  Successfully assigned gateway-ha/gwha-gateway-774987d6d5-dsfpj to gwmem-worker
+  Normal  Pulled     4m22s  kubelet            spec.containers{gateway}: Container image "gateway:gwmem" already present on machine and can be accessed by the pod
+  Normal  Created    4m22s  kubelet            spec.containers{gateway}: Container created
+  Normal  Started    4m22s  kubelet            spec.containers{gateway}: Container started

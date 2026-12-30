@@ -27,6 +27,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // ErrKeyStoreUnavailable reports that the api-keys Secret could not be read, which is a different fact from
@@ -71,16 +72,30 @@ func (s *Server) resolveTenant(ctx context.Context, r *http.Request) (string, bo
 	if key == "" {
 		return "", false, nil
 	}
+	return s.tenantOfCredential(ctx, key)
+}
+
+// tenantOfCredential looks key up in the api-keys Secret and returns the tenant it belongs to.
+//
+// It is the one place in the gateway that reads a cached object without a copy.
+// That keeps what one lookup allocates the same however many keys the platform holds, for a key that is in the
+// Secret and for one that is not.
+//
+// The Secret read here is the cache's own object, shared with every other request.
+// So it is only read, nothing of it is kept, and what leaves is a new string and never the entry's bytes.
+// TestOnlyTheKeyLookupReadsTheCacheWithoutACopy holds this function to that shape.
+func (s *Server) tenantOfCredential(ctx context.Context, key string) (string, bool, error) {
 	var sec corev1.Secret
-	if err := s.Client.Get(ctx, types.NamespacedName{Name: s.APIKeySecret, Namespace: s.Namespace}, &sec); err != nil {
+	name := types.NamespacedName{Name: s.APIKeySecret, Namespace: s.Namespace}
+	if err := s.Client.Get(ctx, name, &sec, client.UnsafeDisableDeepCopy); err != nil {
 		return "", false, fmt.Errorf("%w: %v", ErrKeyStoreUnavailable, err)
 	}
-	if tenant := sec.Data[HashedKeyEntry(key)]; len(tenant) > 0 {
-		return string(tenant), true, nil
+	hashed := HashedKeyEntry(key)
+	if len(sec.Data[hashed]) > 0 {
+		return string(sec.Data[hashed]), true, nil
 	}
 	if strings.HasPrefix(key, HashedKeyPrefix) {
 		return "", false, nil
 	}
-	tenant, ok := sec.Data[key]
-	return string(tenant), ok && len(tenant) > 0, nil
+	return string(sec.Data[key]), len(sec.Data[key]) > 0, nil
 }

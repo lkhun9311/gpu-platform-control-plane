@@ -197,12 +197,39 @@ var requestLinesWithheld = promauto.With(metrics.Registry).NewCounter(prometheus
 
 // lineBudget is how many lines of requests that ask no backend may still be written, for each tenant and for no tenant.
 // Each tenant has its own, so one tenant's refusals never withhold another's lines.
-// It holds one entry per tenant the gateway authenticated, which its keys bound.
+// It holds an entry for each tenant whose budget is not full or whose withheld lines are not all told, and forgets the rest.
 type lineBudget struct {
 	out         *numberedLines
 	noticeEvery time.Duration
 	mu          sync.Mutex
 	byTenant    map[string]*tenantLines
+	// swept is when forgetIdle last went through byTenant.
+	swept time.Time
+	// now is the clock; nil is the wall clock.
+	now func() time.Time
+}
+
+// clock reads now, or the wall clock when a test set none.
+func (b *lineBudget) clock() time.Time {
+	if b.now != nil {
+		return b.now()
+	}
+	return time.Now()
+}
+
+// forgetIdle drops every tenant whose budget has refilled completely and who has no notice owed; the caller holds mu.
+// A full budget and a new one are the same, so a tenant that comes back may write what it could have written anyway.
+// One with lines still untold is kept, because the notice that names them is written from its entry.
+func (b *lineBudget) forgetIdle(now time.Time) {
+	if now.Sub(b.swept) < idleSweepEvery {
+		return
+	}
+	b.swept = now
+	for tenant, t := range b.byTenant {
+		if !t.telling && t.untold == 0 && t.left+now.Sub(t.at).Seconds()*perSecond(tenant) >= requestBurst {
+			delete(b.byTenant, tenant)
+		}
+	}
 }
 
 // tenantLines is a token bucket that can be given a token back, which rate.Limiter does not do for one already spent.
@@ -225,7 +252,7 @@ func perSecond(tenant string) float64 {
 func (b *lineBudget) of(tenant string) *tenantLines {
 	t := b.byTenant[tenant]
 	if t == nil {
-		t = &tenantLines{left: requestBurst, at: time.Now()}
+		t = &tenantLines{left: requestBurst, at: b.clock()}
 		b.byTenant[tenant] = t
 	}
 	return t
@@ -235,7 +262,9 @@ func (b *lineBudget) of(tenant string) *tenantLines {
 func (b *lineBudget) take(tenant string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	t, now := b.of(tenant), time.Now()
+	now := b.clock()
+	b.forgetIdle(now)
+	t := b.of(tenant)
 	t.left = min(requestBurst, t.left+now.Sub(t.at).Seconds()*perSecond(tenant))
 	t.at = now
 	if t.left < 1 {

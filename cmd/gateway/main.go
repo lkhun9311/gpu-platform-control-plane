@@ -219,7 +219,18 @@ func main() {
 		rateLimit rateLimitFlags
 		// inflight is the tenant in-flight cap, kept on whichever store rateLimit selects; empty caps nobody.
 		inflight inflightFlags
+		// replica bounds what this one process holds, whatever the store; zero, the default, bounds nothing.
+		// Off by default because no run has yet shown which number stops the restart of issue #1154 or what it costs.
+		replica gateway.ReplicaLimits
 	)
+	flag.IntVar(&replica.Requests, "replica-max-requests", 0,
+		"the most completion requests this replica holds at once, counted from the moment a request arrives and before its "+
+			"body is read; above it a request is answered 503 replica_full with Retry-After. 0, the default, sets no bound. "+
+			"The count is this process's own, so each replica has its own bound on either --rate-limit-store.")
+	flag.IntVar(&replica.TenantRequests, "replica-tenant-max-requests", 0,
+		"the most of --replica-max-requests one tenant may hold, so a tenant uploading slowly or streaming for long cannot "+
+			"take every slot; above it the tenant is answered 503 replica_tenant_full. 0, the default, lets one tenant fill "+
+			"the replica. --tenant-max-inflight does not do this: it is taken after the body is read.")
 	flag.StringVar(&inflight.caps, "tenant-max-inflight", "",
 		"the most requests a tenant may have being served at once, as tenant=N pairs separated by commas, with *=N for every "+
 			"tenant not named; empty, the default, caps nobody. Kept on the --rate-limit-store: memory counts in this process, "+
@@ -525,9 +536,9 @@ func main() {
 			log.Error(err, "close the rate limit store")
 		}
 	}()
-	closeInflight, err := installInflightLimiter(s, rateLimit, inflight)
+	closeInflight, err := installHeldLimits(s, replica, rateLimit, inflight)
 	if err != nil {
-		log.Error(err, "configure the tenant in-flight cap", "store", rateLimit.store)
+		log.Error(err, "configure the replica bound and the tenant in-flight cap", "store", rateLimit.store)
 		os.Exit(1)
 	}
 	// Closed after serve returns for the same reason: a draining request still renews and releases its reservation.
@@ -906,6 +917,15 @@ func checkInflightKeyPrefix(rateLimitPrefix, inflightPrefix string) error {
 			rateLimitPrefix)
 	}
 	return nil
+}
+
+// installHeldLimits sets the two limits on requests being held: the replica's own bound, then the tenant in-flight cap.
+// They are set together so that main has one failure to report, which keeps it under the complexity bound.
+func installHeldLimits(s *gateway.Server, replica gateway.ReplicaLimits, rl rateLimitFlags, f inflightFlags) (func() error, error) {
+	if err := s.SetReplicaLimits(replica); err != nil {
+		return nil, fmt.Errorf("--replica-max-requests and --replica-tenant-max-requests: %w", err)
+	}
+	return installInflightLimiter(s, rl, f)
 }
 
 // installInflightLimiter puts the tenant in-flight cap on the store --rate-limit-store names.

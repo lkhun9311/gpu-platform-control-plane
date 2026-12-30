@@ -530,9 +530,9 @@ func TestTheSeriesAreTheCountersTheGatewayExported(t *testing.T) {
 	// Given in the wrong order, because a restart is known by its time and not by its place on the command line.
 	series := mustSeries(t, second.process(), first.process())
 
-	// Ten outcomes, a count and a bucket for each of the two tenants.
-	if len(series) != 24 {
-		t.Fatalf("%d series, want 24", len(series))
+	// Ten outcomes for each of the two tenants, and a count and a bucket for the model they share.
+	if len(series) != 22 {
+		t.Fatalf("%d series, want 22", len(series))
 	}
 	minutes := func(s *Series) []int64 {
 		var out []int64
@@ -563,7 +563,10 @@ func TestTheSeriesAreTheCountersTheGatewayExported(t *testing.T) {
 		t.Fatalf("client_left_late is %s", got)
 	}
 	// A first content is counted when it was flushed, which is before its stream ended, and is in the bucket at exactly the bar and not after it.
-	count, bucket := find(t, series, seriesCount, "tenant", "a"), find(t, series, seriesBucket, "tenant", "a")
+	count, bucket := find(t, series, seriesCount, "model", "m"), find(t, series, seriesBucket, "model", "m")
+	if tenant, has := count.Labels["tenant"]; has {
+		t.Fatalf("the first content count names the tenant %q, and the gateway's histogram has no tenant", tenant)
+	}
 	if got := fmt.Sprintf("%v %v %s", count.V, bucket.V, bucket.Labels["le"]); got != "[1 2 2 2 1] [1 1 1 1 1] 1.5" {
 		t.Fatalf("the first content count and bucket are %s", got)
 	}
