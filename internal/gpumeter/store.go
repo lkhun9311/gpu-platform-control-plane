@@ -117,7 +117,16 @@ var schema = []string{
 // status lost every start, and one whose finish is before its start.
 // Such a pod held devices at some moment between its creation and the list that first saw it, and without this row
 // a complete list would vouch for that time while a pod was left out of it.
+//
+// ended_by holds, for a pod first listed as ended without a finish, the list that saw it so.
+// Nothing else bounds such an end: the largest list gap is a setting, and a later one says nothing about an earlier list.
 var schemaV3 = []string{
+	`CREATE TABLE ended_by (
+		uid                TEXT NOT NULL PRIMARY KEY,
+		listed_unix_nanos  INTEGER NOT NULL,
+		CHECK (length(uid) > 0),
+		CHECK (listed_unix_nanos > 0)
+	) STRICT`,
 	`CREATE TABLE meter_coverage (
 		started_at_unix_nanos INTEGER NOT NULL PRIMARY KEY,
 		through_unix_nanos    INTEGER NOT NULL,
@@ -278,7 +287,7 @@ func (s *Store) verify(ctx context.Context, q queryer) (corev1.ResourceName, err
 				s.path, have, schemaVersion)
 		}
 	}
-	for _, table := range []string{"schema_migrations", "meter_meta", "gpu_intervals", "meter_coverage", "unplaced_pods"} {
+	for _, table := range []string{"schema_migrations", "meter_meta", "gpu_intervals", "meter_coverage", "unplaced_pods", "ended_by"} {
 		ok, err := tableExists(ctx, q, table)
 		if err != nil {
 			return "", fmt.Errorf("read gpu meter ledger %s schema: %w", s.path, err)
@@ -523,6 +532,10 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 		default:
 			_, err = tx.ExecContext(ctx, upsertEndUnknown, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
 				o.Start.UnixNano(), incomplete)
+			if err == nil {
+				// The first such list is the bound, and later ones only repeat it.
+				_, err = tx.ExecContext(ctx, `INSERT INTO ended_by VALUES (?, ?) ON CONFLICT (uid) DO NOTHING`, o.UID, seen)
+			}
 		}
 		// A pod the ledger could not time and now can has its time on its row.
 		// Its unplaced record would otherwise refuse the pod's windows for good beside a complete interval.
@@ -708,9 +721,8 @@ type rowQueryer interface {
 //
 // withUnbounded adds the rows whose end nothing bounds: no finish and no list that saw the pod running.
 // Such a row that started before the period is otherwise left out, although the pod may have held its GPUs into it.
-// It is added only when it started within maxListGap before the period.
-// A reader that requires the coverage to hold the period knows a complete list was taken in the last maxListGap before
-// its start, and a pod that started earlier than that and was not seen running by that list had ended by then.
+// It is added when the list that first saw the pod ended was taken after the period began.
+// A row of a ledger that did not keep that list yet is added when it started within maxListGap before the period.
 func (s *Store) intervals(ctx context.Context, q rowQueryer, from, to time.Time, tenant string, limit int,
 	withUnbounded bool) ([]Interval, error) {
 	if err := checkRepresentable(from); err != nil {
@@ -728,9 +740,10 @@ func (s *Store) intervals(ctx context.Context, q rowQueryer, from, to time.Time,
 			OR (state = 'observed' AND ended_at_unix_nanos > ?)
 			OR (state IN ('unobserved_end', 'end_unknown') AND last_seen_running_unix_nanos > ?)
 			OR (? AND state IN ('unobserved_end', 'end_unknown') AND last_seen_running_unix_nanos IS NULL
-				AND started_at_unix_nanos >= ?))
+				AND COALESCE((SELECT listed_unix_nanos FROM ended_by WHERE ended_by.uid = gpu_intervals.uid),
+					started_at_unix_nanos + ?) > ?))
 		AND (? = '' OR tenant = ?)
-		ORDER BY uid LIMIT ?`, t, f, f, f, withUnbounded, f-int64(s.maxListGap), tenant, tenant, limit)
+		ORDER BY uid LIMIT ?`, t, f, f, f, withUnbounded, int64(s.maxListGap), f, tenant, tenant, limit)
 	if err != nil {
 		return nil, fmt.Errorf("read gpu intervals from %s: %w", s.path, err)
 	}

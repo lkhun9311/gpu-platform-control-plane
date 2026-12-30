@@ -129,6 +129,25 @@ class MissedDayCatchUpTest : PostgresTest() {
         assertThat(store.billingStart(t)).isEqualTo(date(7))
     }
 
+    /** Mutation that turns this red: compare the run's own day with the configured start alone in `RateCommand.run`. */
+    @Test
+    fun `the nights before a stored start day rate nothing and do not fail`() {
+        val t = "starts-later"
+        fake.set(t, rows(oct(13).first, 2) + rows(oct(14).first, 2))
+        seedRates(1112, 13, 14)
+        store.ensureBillingStart(t, date(14))
+
+        val before = nightAfter(13, t, startDay = date(1))
+        before.run(DefaultApplicationArguments())
+        assertThat(before.exitCode).isEqualTo(0)
+        assertThat(invoicedWindows(t)).isEmpty()
+
+        val first = nightAfter(14, t, startDay = date(1))
+        first.run(DefaultApplicationArguments())
+        assertThat(first.exitCode).isEqualTo(0)
+        assertThat(invoicedWindows(t)).containsExactly(oct(14).first)
+    }
+
     @Test
     fun `a window that begins before the start day is refused by the database, by hand too`() {
         val t = "refused-early"

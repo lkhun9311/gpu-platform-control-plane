@@ -59,12 +59,12 @@ class RateCommand(
         val starts = if (scheduled) billingStarts(planned.map { it.key.tenant }) else emptyMap()
         // Only a tenant known to have no start day is left out.
         // One whose start day could not be read keeps its own day, which the database still refuses if it is too early.
-        // The database knows no start day when it was the write of the first one that failed, so a day before the
-        // configured start is left out here too; the next run that stores the day rates what was skipped.
-        val configured = props.run.startDay?.atStartOfDay()?.toInstant(ZoneOffset.UTC)
+        // A day before the start is not owed, and the database would refuse it and fail every night until the first billed day.
+        // The database knows no start day when it was the write of the first one that failed, so the configured start
+        // stands in for it here; the next run that stores the day rates what was skipped.
         planned = planned.filter {
-            it.key.tenant !in refused &&
-                !(scheduled && it.key.tenant !in starts && configured != null && it.key.from.isBefore(configured))
+            val start = (starts[it.key.tenant] ?: props.run.startDay)?.atStartOfDay()?.toInstant(ZoneOffset.UTC)
+            it.key.tenant !in refused && !(scheduled && start != null && it.key.from.isBefore(start))
         }
         // The run's own day goes first, so a backlog of earlier windows cannot use up the Pod's deadline before it, and a
         // failure to read that backlog cannot keep the day from being rated.

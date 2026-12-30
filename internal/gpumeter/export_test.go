@@ -230,14 +230,45 @@ func TestARowWhoseEndNothingBoundsIsExportedForThePeriodItMayReach(t *testing.T)
 	if len(page.Intervals) != 1 || page.Intervals[0].State != StateEndUnknown || page.Intervals[0].LastSeenRunning != nil {
 		t.Fatalf("intervals = %+v, want the row whose end nothing bounds", page.Intervals)
 	}
-	// Past the largest list gap a complete list has been taken since the start, and the pod was not running at it.
-	gap := int(DefaultMaxListGap / time.Second)
-	if p, _ := s.Export(context.Background(), "team-a", at(95+gap+1), at(400)); len(p.Intervals) != 0 {
-		t.Fatalf("a period %d s after the start was sent %+v", gap+1, p.Intervals)
+	// The list at 100 saw the pod ended, so nothing of it reaches a later period.
+	if p, _ := s.Export(context.Background(), "team-a", at(100), at(400)); len(p.Intervals) != 0 {
+		t.Fatalf("a period after the list that saw the pod ended was sent %+v", p.Intervals)
 	}
 	// The report's own selection is unchanged: it counts the row only in the period it started in.
 	if ivs, _ := s.Intervals(context.Background(), at(98), at(400), "team-a"); len(ivs) != 0 {
 		t.Fatalf("Intervals returned %+v for a period after the start", ivs)
+	}
+}
+
+// The bound is the list and not the setting: a gap that was lowered since, and a start long before the list, hide nothing.
+// Mutation that turns this red: bound the row by its start and maxListGap alone.
+func TestAnUnboundedEndReachesToTheListThatSawIt(t *testing.T) {
+	s := openLedger(t)
+	noend := Observation{UID: "u-late", Namespace: "ns-a", Name: "late", Attribution: teamA, GPUs: 1,
+		Terminal: true, Start: at(100), Created: at(90)}
+	listAt(t, s, 95)
+	listAt(t, s, 150, noend)
+	listAt(t, s, 165, noend)
+	if err := s.SetMaxListGap(15 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	for from, want := range map[int]int{149: 1, 150: 0, 160: 0} {
+		page, err := s.Export(context.Background(), "team-a", at(from), at(400))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Intervals) != want {
+			t.Errorf("a period from %d was sent %d rows, want %d", from, len(page.Intervals), want)
+		}
+	}
+	// A row written before the ledger kept that list falls back to the setting.
+	if _, err := s.db.Exec(`DELETE FROM ended_by`); err != nil {
+		t.Fatal(err)
+	}
+	for from, want := range map[int]int{114: 1, 115: 0} {
+		if page, _ := s.Export(context.Background(), "team-a", at(from), at(400)); len(page.Intervals) != want {
+			t.Errorf("without the list a period from %d was sent %d rows, want %d", from, len(page.Intervals), want)
+		}
 	}
 }
 

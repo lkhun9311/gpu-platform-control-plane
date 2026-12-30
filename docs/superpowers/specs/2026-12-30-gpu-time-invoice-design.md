@@ -108,7 +108,7 @@ The same reviewer read the branch's diff, without running tests, and gave seven 
 
 | Finding | Verdict |
 |---|---|
-| A terminal row with no finish and no sighting that started before the window is left out of the export | True. The export adds such a row when it started within the largest list gap before the window. |
+| A terminal row with no finish and no sighting that started before the window is left out of the export | True. The export adds such a row when the list that first saw it ended was taken after the window began. |
 | A retry without a meter makes GPU lines of an earlier attempt final | True. The GPU step refuses it. |
 | An unplaced record outlives a later interval for the same pod | True. Writing the interval removes the record. |
 | GPU lines hold an invoice at a version that lacks a token price | True. A move removes them, see Pinning. |
@@ -124,13 +124,11 @@ A second read of the fixed branch gave eight findings.
 | A refused pod with no row disappears inside a joined span | True. See the row above. |
 | Scheduled retries keep a GPU-only invoice at its version | True. See Pinning. |
 | An open invoice with token lines at a version without a GPU price cannot finish | True. See Pinning. |
-| A lowered list gap hides an unresolved pod from a window covered under the larger one | True and not fixed. See Limits. |
+| A lowered list gap hides an unresolved pod from a window covered under the larger one | True. Fixed: the ledger keeps the list that first saw the pod ended, and that list is the bound. |
 | A day rated as two adjacent windows makes the scheduled run fail on its own day | True, and as before this change: the run's own day is launched whole. Not fixed here. |
 | The kind rehearsal counted ten checks and makes eight | True. Fixed, and the second run's Job must now have ended. |
 
 ## Limits
-
-- The export bounds a row whose end nothing bounds by the list gap now configured. After the gap is lowered, such a pod that started within the old gap before a window is no longer sent for it, and at most the old gap of its GPU time goes unbilled.
 
 - A pod that lives wholly between two lists is not metered; the list gap bounds how long it can have run.
 - `list_time` and `running_at_window_end` rest on the API showing the pod not terminal, which is not proof its containers ran.
