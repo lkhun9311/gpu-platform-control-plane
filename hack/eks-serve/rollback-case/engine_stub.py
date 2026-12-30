@@ -89,7 +89,8 @@ def main(argv=None):
     server = serve(a.revision, a.port, a.chunk_delay, pod)
 
     def term(*_):
-        print(f"{time.time():.3f} SIGTERM: closing the listener", flush=True)
+        # The signal can arrive while the main thread is inside print, and a second print on the same buffer raises.
+        os.write(sys.stdout.fileno(), f"{time.time():.3f} SIGTERM: closing the listener\n".encode())
         threading.Thread(target=server.shutdown, daemon=True).start()
         # A daemon timer, so an idle stub exits as soon as the listener closes and only a stream still draining is
         # cut at --grace; a timer started here would otherwise inherit the main thread's non-daemon status.
