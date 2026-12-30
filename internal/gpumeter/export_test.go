@@ -32,6 +32,9 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clocktesting "k8s.io/utils/clock/testing"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func openLedger(t *testing.T) *Store {
@@ -526,4 +529,44 @@ func TestAVersion2LedgerIsMigratedInPlaceWithNoCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = ro.Close()
+}
+
+// answersLate moves the clock past midnight while the pods are being listed.
+type answersLate struct {
+	client.Reader
+	clock *clocktesting.FakePassiveClock
+	to    time.Time
+}
+
+func (c answersLate) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if _, ok := list.(*corev1.PodList); ok {
+		c.clock.SetTime(c.to)
+	}
+	return c.Reader.List(ctx, list, opts...)
+}
+
+// A list that starts before midnight and is answered after it may show a pod that ended in between, so the new day is told of it.
+// Mutations that turn this red: give ended_by, or recordUnplaced, the start of the list.
+func TestAListAnsweredAfterMidnightReachesTheNewDay(t *testing.T) {
+	noend := finish(gpuPod("ns-a", "noend", "u-noend", 1, 90), 90, 0)
+	noend.Status.ContainerStatuses[0].State.Terminated.FinishedAt = metav1.Time{}
+	back := finish(gpuPod("ns-a", "back", "u-back", 1, 95), 95, 80)
+	r := newRig(t, policy("pol-a", "team-a", "ns-a"), noend, back)
+	r.meter.Reader = answersLate{Reader: r.client, clock: r.clock, to: at(103)}
+	r.pollAt(99)
+	const midnight = 100
+	page, err := r.store.Export(context.Background(), "team-a", at(midnight), at(400))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Intervals) != 1 || page.Intervals[0].UID != "u-noend" {
+		t.Errorf("intervals of the new day = %+v, want the pod whose end nothing bounds before the answer", page.Intervals)
+	}
+	if len(page.Unplaced) != 1 || page.Unplaced[0].UID != "u-back" {
+		t.Errorf("unplaced pods of the new day = %+v, want the pod whose finish precedes its start", page.Unplaced)
+	}
+	// Nothing the answer showed happened after it.
+	if page, _ = r.store.Export(context.Background(), "team-a", at(104), at(400)); len(page.Intervals)+len(page.Unplaced) != 0 {
+		t.Errorf("a period after the answer was sent %+v and %+v", page.Intervals, page.Unplaced)
+	}
 }

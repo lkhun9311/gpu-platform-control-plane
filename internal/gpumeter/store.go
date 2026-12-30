@@ -118,7 +118,7 @@ var schema = []string{
 // Such a pod held devices at some moment between its creation and the list that first saw it, and without this row
 // a complete list would vouch for that time while a pod was left out of it.
 //
-// ended_by holds, for a pod first listed as ended without a finish, the list that saw it so.
+// ended_by holds, for a pod first listed as ended without a finish, a moment no earlier than the answer that showed it.
 // Nothing else bounds such an end: the largest list gap is a setting, and a later one says nothing about an earlier list.
 var schemaV3 = []string{
 	`CREATE TABLE ended_by (
@@ -508,6 +508,12 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 		if _, err := tx.ExecContext(ctx, `SAVEPOINT observation`); err != nil {
 			return res, fmt.Errorf("begin recording pod %s/%s (%s): %w", o.Namespace, o.Name, o.UID, err)
 		}
+		// A list that starts before midnight can show a pod that ended after it.
+		// The start of the list would then leave the pod out of the new day.
+		answeredBy := seen
+		if o.AnsweredBy.After(listedAt) {
+			answeredBy = o.AnsweredBy.UnixNano()
+		}
 		unplaced := ""
 		switch {
 		case o.Unplaceable != "":
@@ -534,7 +540,7 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 				o.Start.UnixNano(), incomplete)
 			if err == nil {
 				// The first such list is the bound, and later ones only repeat it.
-				_, err = tx.ExecContext(ctx, `INSERT INTO ended_by VALUES (?, ?) ON CONFLICT (uid) DO NOTHING`, o.UID, seen)
+				_, err = tx.ExecContext(ctx, `INSERT INTO ended_by VALUES (?, ?) ON CONFLICT (uid) DO NOTHING`, o.UID, answeredBy)
 			}
 		}
 		// A pod the ledger could not time and now can has its time on its row.
@@ -545,7 +551,7 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 		if err == nil && unplaced != "" {
 			var r sql.Result
 			if r, err = tx.ExecContext(ctx, recordUnplaced, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
-				unplaced, o.Created.UnixNano(), seen, o.UID); err == nil {
+				unplaced, o.Created.UnixNano(), answeredBy, o.UID); err == nil {
 				var n int64
 				n, err = r.RowsAffected()
 				res.Unplaced += int(n)
@@ -568,7 +574,7 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 				created = o.Created.UnixNano()
 			}
 			r, uerr := tx.ExecContext(ctx, recordUnplaced, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
-				UnplacedRefused, created, seen, o.UID)
+				UnplacedRefused, created, answeredBy, o.UID)
 			switch {
 			case uerr == nil:
 				n, _ := r.RowsAffected()

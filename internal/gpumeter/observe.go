@@ -176,6 +176,10 @@ type Observation struct {
 	End time.Time
 	// Created is when the pod object was created, the earliest moment it can have held anything.
 	Created time.Time
+	// AnsweredBy is a moment no earlier than the API server's answer that showed the pod.
+	// What the pod did by then can be later than the start of the list, so an unknown end is bounded by this.
+	// Zero means the start of the list.
+	AnsweredBy time.Time
 	// Unplaceable is set when the pod was seen and nothing it shows can be turned into an interval.
 	// Such an observation changes no interval and is recorded as an unplaced pod.
 	Unplaceable string

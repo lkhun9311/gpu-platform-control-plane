@@ -118,10 +118,13 @@ func (m *Meter) Poll(ctx context.Context) (PollResult, error) {
 		if err := m.Reader.List(ctx, &pods, client.Limit(pageSize), client.Continue(cont)); err != nil {
 			return res, fmt.Errorf("list pods: %w", err)
 		}
+		// Taken after the page's answer, so nothing the page shows happened later.
+		answeredBy := m.Clock.Now()
 		for i := range pods.Items {
 			p := &pods.Items[i]
 			listed[string(p.UID)] = true
 			o, skip := Observe(p, resource, attr)
+			o.AnsweredBy = answeredBy
 			// Counted for a skipped pod too: one whose every run failed to start is skipped as not started.
 			if skip != SkipNoGPU {
 				res.UnstartedRuns += unstartedRuns(p)
