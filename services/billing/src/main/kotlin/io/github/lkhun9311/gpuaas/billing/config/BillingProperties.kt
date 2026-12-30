@@ -1,6 +1,7 @@
 package io.github.lkhun9311.gpuaas.billing.config
 
 import java.time.Duration
+import java.time.LocalDate
 import org.springframework.boot.context.properties.ConfigurationProperties
 
 enum class Role { ADMIN, TENANT_ADMIN, VIEWER }
@@ -68,6 +69,8 @@ data class BillingProperties(
      *   StaleAfterDeadlineTest checks against the shipped manifest with a 5-minute margin
      * @param retryOpenFor how far back a scheduled run looks for windows whose invoice an earlier run left not final,
      *   which it rates again after its own day; zero turns that off, and it is a setting, not a measurement
+     * @param startDay the first UTC day billed for a tenant that has no stored start day yet; it is written once per
+     *   tenant and the stored day is what later runs read, so changing it afterwards moves nothing
      */
     data class Run(
         val enabled: Boolean = false,
@@ -75,5 +78,6 @@ data class BillingProperties(
         val priceVersion: Long = 0,
         val staleAfter: Duration = Duration.ofMinutes(40),
         val retryOpenFor: Duration = Duration.ofDays(7),
+        val startDay: LocalDate? = null,
     )
 }

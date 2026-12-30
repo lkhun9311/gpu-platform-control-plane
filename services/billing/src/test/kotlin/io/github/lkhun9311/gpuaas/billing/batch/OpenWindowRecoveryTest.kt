@@ -91,7 +91,13 @@ class OpenWindowRecoveryTest : PostgresTest() {
         rateLauncher,
         BillingProperties(
             controlApi = BillingProperties.ControlApi("dns:///x:1", "u", "p"),
-            run = BillingProperties.Run(enabled = true, tenants = listOf(tenant), priceVersion = priceVersion),
+            run = BillingProperties.Run(
+                enabled = true,
+                tenants = listOf(tenant),
+                priceVersion = priceVersion,
+                // Billing starts with the day the first of a test's runs rates, so no earlier day is owed.
+                startDay = LocalDate.ofInstant(now, ZoneOffset.UTC).minusDays(1),
+            ),
         ),
         Clock.fixed(now, ZoneOffset.UTC),
         store,

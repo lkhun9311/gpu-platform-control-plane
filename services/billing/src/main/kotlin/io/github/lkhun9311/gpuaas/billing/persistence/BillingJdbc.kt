@@ -20,6 +20,7 @@ import java.time.ZoneOffset
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
+import org.springframework.transaction.annotation.Transactional
 
 @Repository
 class JdbcTokenPriceSource(private val jdbc: JdbcClient) : TokenPriceSource {
@@ -124,10 +125,46 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
         ).params(to, key.tenant, utc(key.from), utc(key.to), from).update() == 1
     }
 
+    /** The first UTC day [tenant] is billed for, or null when none is stored. */
+    fun billingStart(tenant: String): LocalDate? =
+        jdbc.sql("SELECT start_day FROM tenant_billing_starts WHERE tenant_id = ?").param(tenant)
+            .query { rs, _ -> rs.getObject(1, LocalDate::class.java) }.optional().orElse(null)
+
     /**
-     * The windows of [tenants] that start at or after [since], end at or before [until] and have an invoice that is
-     * not final, oldest first.
+     * Stores [day] as the tenant's start day unless one is stored, and returns the day that now stands.
+     * The day of the tenant's earliest invoice is taken when it is earlier, so no invoice is left before the start.
+     * The lock is the one a new invoice takes, so an invoice for an earlier window cannot be written beside this insert
+     * unseen.
+     * It is one transaction because the lock lasts only as long as the transaction that took it.
+     */
+    @Transactional
+    fun ensureBillingStart(tenant: String, day: LocalDate): LocalDate {
+        jdbc.sql("SELECT lock_billing_start(?)").param(tenant).query { _, _ -> 0 }.list()
+        jdbc.sql(
+            """
+            INSERT INTO tenant_billing_starts (tenant_id, start_day)
+            SELECT ?, LEAST(CAST(? AS date), (SELECT (min(window_from) AT TIME ZONE 'UTC')::date FROM invoices WHERE tenant_id = ?))
+            ON CONFLICT (tenant_id) DO NOTHING""",
+        ).params(tenant, day, tenant).update()
+        return billingStart(tenant) ?: error("the billing start day of $tenant vanished after its insert")
+    }
+
+    /** The windows of every invoice of [tenant] that meets [from, until), final or not. */
+    fun windowsMeeting(tenant: String, from: Instant, until: Instant): List<Pair<Instant, Instant>> =
+        jdbc.sql(
+            """
+            SELECT window_from, window_to FROM invoices
+            WHERE tenant_id = ? AND tstzrange(window_from, window_to) && tstzrange(?, ?) ORDER BY window_from""",
+        ).params(tenant, utc(from), utc(until)).query { rs, _ ->
+            rs.getObject(1, OffsetDateTime::class.java).toInstant() to rs.getObject(2, OffsetDateTime::class.java).toInstant()
+        }.list()
+
+    /**
+     * The windows of [tenants] that end at or before [until] and have an invoice that is not final, oldest first.
+     * A window counts while it starts at or after [since] or its invoice was made at or after [since].
      * Such an invoice is what a failed rating leaves behind, so these are the windows a later run owes a retry.
+     * The second arm is for a day far in the past that a catch-up opened last night: by its window alone it would be
+     * outside every later night's reach from the first failure on.
      * Each comes with the price version its lines were rated at, or null when it holds no line and so follows the run.
      */
     fun notFinal(tenants: List<String>, since: Instant, until: Instant): List<Pair<InvoiceKey, Long?>> =
@@ -137,9 +174,9 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
                 CASE WHEN EXISTS (SELECT 1 FROM invoice_lines l WHERE l.tenant_id = i.tenant_id
                     AND l.window_from = i.window_from AND l.window_to = i.window_to) THEN i.price_version END
             FROM invoices i
-            WHERE NOT i.final AND i.tenant_id = ANY (?) AND i.window_from >= ? AND i.window_to <= ?
+            WHERE NOT i.final AND i.tenant_id = ANY (?) AND (i.window_from >= ? OR i.created_at >= ?) AND i.window_to <= ?
             ORDER BY i.window_from, i.tenant_id""",
-        ).params(tenants.toTypedArray(), utc(since), utc(until)).query { rs, _ ->
+        ).params(tenants.toTypedArray(), utc(since), utc(since), utc(until)).query { rs, _ ->
             InvoiceKey(
                 rs.getString(1),
                 rs.getObject(2, OffsetDateTime::class.java).toInstant(),

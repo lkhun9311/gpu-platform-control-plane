@@ -103,8 +103,10 @@ spec:
   # A second run while one is still going would race it for the same JobInstances; the JobRepository would refuse one,
   # but Forbid keeps it from starting at all.
   concurrencyPolicy: Forbid
-  # A run missed by more than this (the controller was down) is skipped; the next day's run does not rate the missed day,
-  # so a missed day is rated by hand, as a Job built from this template with an explicit window:
+  # A run missed by more than this (the controller was down) is skipped.
+  # The next night's run makes it up: after its own day it rates every closed UTC day since the tenant's stored start
+  # day that no invoice meets, oldest first, so a second run of the same night finds nothing left to do.
+  # A window that is not a whole missed day is still rated by hand, as a Job built from this template:
   #   kubectl --context kind-control-api -n billing create job billing-rate-20261201 --from=cronjob/billing-rate \
   #     --dry-run=client -o json \
   #   | jq '.spec.template.spec.containers[0].args = ["--from=2026-12-01T00:00:00Z", "--to=2026-12-02T00:00:00Z"]' \
@@ -148,6 +150,10 @@ spec:
                 - {name: SPRING_MAIN_WEB_APPLICATION_TYPE, value: none}
                 - {name: BILLING_RUN_TENANTS, value: "load,probe"}
                 - {name: BILLING_RUN_PRICE_VERSION, value: "1"}
+                # The first UTC day billed for a tenant that has no stored start day yet, as YYYY-MM-DD.
+                # It is empty here because a rehearsal passes its own window; a scheduled run refuses a tenant that
+                # has neither a stored day nor this one, since a guessed start would hide the nights before it.
+                - {name: BILLING_RUN_START_DAY, value: ""}
                 - {name: BILLING_DB_URL, value: "jdbc:postgresql://billing-postgres:5432/billing"}
                 - {name: BILLING_DB_USER, value: billing}
                 - name: BILLING_DB_PASSWORD

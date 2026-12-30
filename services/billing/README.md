@@ -93,12 +93,33 @@ An invoice with no line yet follows the price version of the run, so a window th
 is rated once a version that lists the model is configured.
 An invoice that holds lines is retried at the version of those lines, and lines rated at one version are refused once
 the invoice names another.
-`--from=<instant> --to=<instant>` rate another window, for a day the schedule missed, and `--tenant=<name>` narrows the
-run; the manifest's comment has the kubectl command.
+`--from=<instant> --to=<instant>` rate another window and nothing else, and `--tenant=<name>` narrows the run; the
+manifest's comment has the kubectl command.
+
+### A night that never ran
+
+Each tenant has a stored billing start day (`tenant_billing_starts`), the first UTC day it is billed for.
+A scheduled run writes it from `BILLING_RUN_START_DAY` for a tenant that has none, and refuses a tenant that has neither.
+After its own day the run rates every closed UTC day since the start day that no invoice meets, oldest first, and then
+the invoices that are not final.
+So a day whose night never ran gets its invoice from the next night that does, and a second run finds nothing to do.
+
+| Rule | Where it is enforced |
+|---|---|
+| No invoice begins before the tenant's start day | trigger `invoices_not_before_billing_start` |
+| The start day moves only earlier and is never deleted | triggers on `tenant_billing_starts` |
+| An invoice never changes its tenant or window | trigger `invoices_key_is_fixed` |
+| Two runs cannot make two invoices for one day | the primary key, the exclusion constraint and the JobRepository |
+
+A day that an invoice covers only in part is not rated: the run names it and exits non-zero until the rest is rated
+with `--from` and `--to`.
+A not-final invoice is retried while its window, or the day it was made, is inside `BILLING_RUN_RETRY_OPEN_FOR`.
+To bill earlier days, move the day back: `UPDATE tenant_billing_starts SET start_day = '2026-11-01' WHERE tenant_id = 'load'`.
+The catch-up has no limit on how far back it reaches, and a backlog longer than the Pod's deadline continues the next night.
 
 ## Tests
 
-81 tests: `SettledWindowTest` (7, a window closed by an administrator's decision), `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (17), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
+91 tests: `MissedDayCatchUpTest` (10, a night that never ran and the billing start day), `SettledWindowTest` (7, a window closed by an administrator's decision), `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (17), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
 `InvoiceApiTest` (9), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
 `StaleAfterDeadlineTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
