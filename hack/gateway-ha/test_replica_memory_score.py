@@ -71,7 +71,7 @@ def write_run(d, arm, rep, oom=False, **kw):
     files = {
         "gate.json": {"ok": kw.get("gate_ok", True), "attempts": [],
                       "pods": {"gw": {"uid": kw.get("gate_uid", uid), "restarts": kw.get("gate_restarts", 0)}}},
-        "meta.json": {"rates": RATES, "step_s": kw.get("step_s", STEP_S), "steps_run": kw.get("steps_run", len(RATES)), "interrupted": kw.get("interrupted", False),
+        "meta.json": {"rates": RATES, "step_s": kw.get("step_s", STEP_S), "start_unix_ms": kw.get("start_ms", T0), "steps_run": kw.get("steps_run", len(RATES)), "interrupted": kw.get("interrupted", False),
                       "rows_written": kw.get("rows_written", len(rs)), "rows_expected": kw.get("rows_expected", len(rs))},
         "arm.json": {**settings, "arm": arm, **kw.get("arm_record", {})},
         "pod-final.json": {"items": [{"metadata": {"name": "gw", "uid": uid}, "spec": {"containers": [{
@@ -210,6 +210,9 @@ class RefusalTest(unittest.TestCase):
         "a row is at another step's rate": ({"rows": swapped(lambda r: dict(r, rate=800), 1, 7)}, "it was run at 4000"),
         "a step has a row too few and another one too many": ({"rows": swapped(lambda r: dict(r, step=0, rate=800, seq=40), 1, 199)},
                                                                "step 0"),
+        "the rows are of an earlier run": ({"start_ms": T0 + 500}, "they are of two runs"),
+        "the rows are of a later run": ({"start_ms": T0 - 60000}, "they are of two runs"),
+        "the Pod was first read after the load began": ({"readings": [(T0 + 10, 0), (T0 + 90000, 0)]}, "the first cgroup reading is from after the load began"),
         "each step was shorter than registered": ({"step_s": 0.01}, "the manifest registers 0.05 s"),
         "the container waits": ({"state": {"waiting": {"reason": "ContainerCreating"}}}, "neither running nor stopped"),
         "the container has no state": ({"state": {}}, "neither running nor stopped"),

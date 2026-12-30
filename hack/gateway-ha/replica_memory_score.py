@@ -37,6 +37,8 @@ REFUSAL_CODES = ("replica_full", "replica_tenant_full")
 OOM_REASON = "OOMKilled"
 # A final cgroup reading this much before the last request was sent could miss a kill at the end of the load.
 END_SLACK_MS = 1000
+# The load takes its first request from the schedule at once; the stored runs differ by at most a few milliseconds.
+START_SLACK_MS = 1000
 # The step rule is the registered ramp's: hack/gateway-ha/score.py holds the numbers.
 SLO_ERROR_RATE = score.SLO_ERROR_RATE
 SLO_TTFT_P99_MS = score.SLO_TTFT_P99_MS
@@ -97,7 +99,7 @@ def seconds(q: str) -> float:
 
 def read_steps(d: str, name: str, meta: dict) -> dict:
     """Per step: scheduled, completed, refused by the bound, failed otherwise, and whether the step met the objective."""
-    steps, n, last_sent = {}, 0, 0.0
+    steps, n, last_sent, first_due = {}, 0, 0.0, float("inf")
     try:
         with open_rows(d, name) as f:
             for line in f:
@@ -115,6 +117,7 @@ def read_steps(d: str, name: str, meta: dict) -> dict:
                 s["completed"] += done
                 s["refused"] += refused
                 s["rows"].append((float(r["sched_unix_ms"]), done, float(r.get("ttft_ms") or 0)))
+                first_due = min(first_due, float(r["sched_unix_ms"]))
                 last_sent = max(last_sent, float(r.get("sent_unix_ms") or 0))
     except (OSError, ValueError, KeyError, TypeError, EOFError) as e:
         raise Refused(f"the rows of {name} cannot be read: {e!r}") from None
@@ -122,6 +125,10 @@ def read_steps(d: str, name: str, meta: dict) -> dict:
         raise Refused(f"{name} has no rows")
     if n != meta.get("rows_written"):
         raise Refused(f"{name} has {n} rows and its metadata says {meta.get('rows_written')} were written")
+    # The rows and the metadata are two files, so a copied one is told by the start the load wrote into the other.
+    lag = first_due - float(meta["start_unix_ms"])
+    if not 0 <= lag <= START_SLACK_MS:
+        raise Refused(f"the first row of {name} is due {lag:.0f} ms after the start its metadata gives, so they are of two runs")
     # The total alone would let a row of one step, or a second copy of a row, stand in for a missing one.
     if sorted(steps) != list(range(len(meta["rates"]))):
         raise Refused(f"{name} has rows of the steps {sorted(steps)}, not of every step once")
@@ -148,7 +155,7 @@ def read_steps(d: str, name: str, meta: dict) -> dict:
         if not s["met_objective"]:
             break
         met = s["rate"]
-    return {"steps": out, "rows": n, "last_sent_ms": last_sent, "max_rate_meeting_objective": met}
+    return {"steps": out, "rows": n, "first_due_ms": first_due, "last_sent_ms": last_sent, "max_rate_meeting_objective": met}
 
 
 def read_cgroup(d: str, name: str) -> dict:
@@ -297,6 +304,8 @@ def score_run(d: str, name: str, rates: list, step_s: float, arm_name: str, regi
         cg = read_cgroup(d, name)
         if cg["oom_kills_before"] != 0:
             raise Refused(f"the Pod's cgroup already counted {cg['oom_kills_before']} OOM kill(s) before the ramp")
+        if cg["first_ms"] > load["first_due_ms"]:
+            raise Refused("the first cgroup reading is from after the load began, so this Pod is not shown to have served all of it")
         if cg["last_ms"] < load["last_sent_ms"] - END_SLACK_MS:
             raise Refused("the last cgroup reading is from before the load ended, so a later kill would be missed")
         if got["memory_limit_bytes"] not in cg["container_limits_bytes"]:
