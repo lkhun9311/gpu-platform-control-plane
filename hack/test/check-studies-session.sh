@@ -197,6 +197,10 @@ rehearsal PASS
 gt -C "$work/repo" rm -q "$STUDIES_REHEARSALS/t/studies/1145/run/cells.tar.xz" && gt -C "$work/repo" commit -qm "no archive"
 rehearsed "a record whose archive of cells is gone"
 rehearsal PASS
+sed -i '/cells.tar.xz/d' "$work/repo/$STUDIES_REHEARSALS/t/SHA256SUMS" && echo other | xz >"$packed/cells.tar.xz"
+gt -C "$work/repo" commit -qam "a shorter seal"
+rehearsed "a record whose seal leaves out the archive"
+rehearsal PASS
 : >"$work/repo/$STUDIES_REHEARSALS/t/SHA256SUMS"
 gt -C "$work/repo" commit -qam "no seal"
 rehearsed "a record whose seal names nothing"
@@ -267,7 +271,10 @@ crds="$work/remote/config/argocd/crds.yaml"
 sed -i 's|^  namespace: argocd$|&\n  finalizers: [resources-finalizer.argocd.argoproj.io/background]|' "$crds"
 gt -C "$work/remote" commit -qam "a deletion in the background"
 session "with an Application that deletes in the background" "gpu-platform-crds has the finalizer resources-finalizer.argocd.argoproj.io/background"
-sed -i '/^  finalizers: /d' "$crds"
+sed -i 's|^  finalizers: .*|  annotations: {argocd.argoproj.io/hook: PostSync}|' "$crds"
+gt -C "$work/remote" commit -qam "an Application that is a hook"
+session "with an Application that is a hook of the root" "gpu-platform-crds has the annotation argocd.argoproj.io/hook"
+sed -i '/^  annotations: /d' "$crds"
 sed -i 's/automated: {}, syncOptions/automated: {enabled: false}, syncOptions/' "$crds"
 gt -C "$work/remote" commit -qam "automation switched off"
 session "with an Application whose automation is switched off" "gpu-platform-crds has its automated sync switched off"
@@ -301,7 +308,7 @@ gt -C "$work/remote" commit -qam "over https again"
 # The runbook applies this commit's root before Argo CD reads main's.
 sed -i 's/automated: {}/automated: {prune: true}/' "$work/repo/config/argocd/root.yaml"
 gt -C "$work/repo" commit -qam "another root"
-session "with a root of its own that main does not declare" "config/argocd/root.yaml of HEAD is not the gpu-platform-root of origin/main"
+session "with a root of its own that main does not declare" "config/argocd/root.yaml here is not the gpu-platform-root of origin/main"
 own_root root.yaml
 # Two Applications of one branch: a second fetch could read a later commit than the first.
 sed -i 's/targetRevision: deploy/targetRevision: main/' "$work/remote/config/argocd/crds.yaml"
@@ -316,6 +323,24 @@ fi
 sed -i 's/targetRevision: main/targetRevision: deploy/' "$work/remote/config/argocd/crds.yaml"
 gt -C "$work/remote" commit -qam "the definitions from the deploy branch"
 rehearsal PASS
+# What the cluster holds decides at the handover, wherever the branches are by then.
+# live_seed MAIN DEPLOY [STATE]: the digest read from live Applications at those commits.
+live_seed() {
+  local at_main=$1 at_deploy=$2 state=${3:-Synced}
+  kc() {
+    jq -cn --arg m "$at_main" --arg d "$at_deploy" --arg s "$state" '{items: [
+      {metadata: {name: "gpu-platform-root", finalizers: ["resources-finalizer.argocd.argoproj.io"]}, spec: {syncPolicy: {automated: {}}}, status: {sync: {status: "Synced", revision: $m}}},
+      {metadata: {name: "gpu-platform-crds"}, spec: {syncPolicy: {automated: {}}}, status: {sync: {status: $s, revision: $d}}},
+      {metadata: {name: "other", finalizers: ["resources-finalizer.argocd.argoproj.io"]}, spec: {syncPolicy: {automated: {}}}, status: {sync: {status: "OutOfSync"}}}]}'
+  }
+  (cd "$work/repo" && PATH="$work/bin:$PATH" STUB_CALLS=/dev/null studies_seed_id live)
+}
+main_at=$(git -C "$work/remote" rev-parse main) deploy_at=$(git -C "$work/remote" rev-parse deploy)
+older=$(git -C "$work/remote" rev-parse "deploy^{/the deploy branch moved}~1")
+want=$(cd "$work/repo" && PATH="$work/bin:$PATH" STUB_CALLS=/dev/null studies_seed_id fetch)
+got=$(live_seed "$main_at" "$deploy_at"); [[ "$got" == "$want" ]] && ok "a cluster at the rehearsed commits has the rehearsed digest" || bad "live digest '$got', want '$want'"
+got=$(live_seed "$main_at" "$older"); [[ "$got" != "$want" && "$got" =~ ^[0-9a-f]{64}$ ]] && ok "a cluster that holds an older commit has another digest, though the branch is where it was" || bad "an older live commit gave '$got'"
+if got=$(live_seed "$main_at" "$deploy_at" OutOfSync); then bad "an Application that is not synced was taken: $got"; elif [[ "$got" == *"not one commit each"* ]]; then ok "an Application that is not synced has no digest"; else bad "an Application that is not synced: $got"; fi
 # The control: with every gate passed the session goes on to its images, whose script this copy does not hold.
 session "with everything in order, up to the images" "the images were not built or pushed"
 if grep -q '^docker login' "$work/calls" && grep -q 'cpu_node_count=2 -var=node_instance_type=t3.large -var=cpu_capacity_type=SPOT' "$work/ex/run/session.log"; then
