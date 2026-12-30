@@ -41,7 +41,7 @@ The work is two parts, and the first is finished before the second starts.
 - **Rating.** A new step `rateGpuTime` runs before the token rows are rated. It refuses, and leaves the invoice OPEN with an INCOMPLETE record committed on its own that names every reason, unless one coverage span holds the whole window and no row is refused. Otherwise it replaces the invoice's GPU lines with one line per pod: `gpus × nanoseconds held inside the window × price`.
 - **Evidence per line.** `observed` (kubelet start and finish), `running_at_window_end` (listed not terminal at or after the window's end), `list_time` (ended at an unknown moment, billed to the last list that saw it running). An open row last seen before the window's end, and a row with no end and no sighting, are refused by name. Each line keeps the ledger state it was billed on, and two flags of its own: `start_incomplete` (the time is a lower bound) and `policy_changed`.
 - **Money.** The price is USD per GPU-second with at most nine decimal places. A line is `gpu_nanos × price / 10^9`, a shift of the decimal point, so it is exact at scale 18. The invoice total is the exact sum of token lines, GPU lines and adjustments, rounded once, half-even, to the cent. The invoice response gains a `gpu` part, null when GPU time was not rated.
-- **Pinning.** GPU lines are rated whole on every attempt, so they do not hold an invoice at its price version: a move to another version removes them in the same transaction and the next step rates them at the new price. GPU lines of an earlier attempt are not made final when no meter is configured to rate them again. A trigger lets an invoice become final only when its GPU figures equal the sum of its GPU lines.
+- **Pinning.** GPU lines are rated whole on every attempt, so they do not hold an invoice at its price version: a move to another version removes them in the same transaction and the next step rates them at the new price. The move lets them go only when a meter is configured to rate them again, and a retry follows the run's version for an invoice that holds no token line. A price version in use may still gain the price of a GPU class it lacks, since an unpriced class was never billed. GPU lines of an earlier attempt are not made final when no meter is configured to rate them again. A trigger lets an invoice become final only when its GPU figures equal the sum of its GPU lines.
 - **Not configured.** With no meter URL the step does nothing and the invoice's GPU figures stay NULL, which reads "not rated", not zero. With a URL, an invoice becomes final only with a GPU rating record. An invoice that was final before the URL was set stays as it is.
 - **Manifests.** `config/gpu-meter` turns the meter and its export on; `billing-kind.yaml` gives the rating Job the URL and token.
 
@@ -113,10 +113,24 @@ The same reviewer read the branch's diff, without running tests, and gave seven 
 | An unplaced record outlives a later interval for the same pod | True. Writing the interval removes the record. |
 | GPU lines hold an invoice at a version that lacks a token price | True. A move removes them, see Pinning. |
 | A start day that could not be stored lets a day before the configured start be rated | True. The run leaves such a day out. |
-| A list with a refused row is bridged by the next list | Intended. The span says how far apart lists were; the refused pod's row keeps its last sighting and is billed to it as `list_time`. |
+| A list with a refused row is bridged by the next list | Half true. A refused pod that has a row keeps its last sighting and is billed to it as `list_time`, as intended. One with no row left nothing behind; it is now recorded as unplaced with the reason `refused`. |
 | A day's GPU-nanoseconds can exceed 64 bits | True above about 106,700 GPUs held all day by one tenant (2^63 GPU-nanoseconds over 86,400 s). It is refused by an overflow error, not billed wrong. |
 
+A second read of the fixed branch gave eight findings.
+
+| Finding | Verdict |
+|---|---|
+| A move to another version without a meter erases GPU lines and the invoice finalizes without them | True. See Pinning. |
+| A refused pod with no row disappears inside a joined span | True. See the row above. |
+| Scheduled retries keep a GPU-only invoice at its version | True. See Pinning. |
+| An open invoice with token lines at a version without a GPU price cannot finish | True. See Pinning. |
+| A lowered list gap hides an unresolved pod from a window covered under the larger one | True and not fixed. See Limits. |
+| A day rated as two adjacent windows makes the scheduled run fail on its own day | True, and as before this change: the run's own day is launched whole. Not fixed here. |
+| The kind rehearsal counted ten checks and makes eight | True. Fixed, and the second run's Job must now have ended. |
+
 ## Limits
+
+- The export bounds a row whose end nothing bounds by the list gap now configured. After the gap is lowered, such a pod that started within the old gap before a window is no longer sent for it, and at most the old gap of its GPU time goes unbilled.
 
 - A pod that lives wholly between two lists is not metered; the list gap bounds how long it can have run.
 - `list_time` and `running_at_window_end` rest on the API showing the pod not terminal, which is not proof its containers ran.
