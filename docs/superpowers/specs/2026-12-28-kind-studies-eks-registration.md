@@ -143,12 +143,13 @@ What stands in for EKS:
 A pass says that the study runs from the handover and that every cell can be a result.
 It is not a result, and it says nothing about how long EBS takes.
 
-Two records of 2026-12-29 are kept under `results/kind-studies-eks-rehearsal`.
+Three records of 2026-12-29 and 2026-12-30 are kept under `results/kind-studies-eks-rehearsal`.
 
 | Record | Code | Outcome |
 |---|---|---|
 | `20261229T153518Z` | this branch with the three changes below taken out | FAIL: the study ended at the definitions after 25 s, with the conflict of run 1 |
-| `20261229T202926Z` | this branch | PASS: ten cells ran in 1336 s, each a result, and the four predictions held |
+| `20261229T202926Z` | this branch, before its last three fixes | PASS: ten cells ran in 1336 s, each a result, and the four predictions held |
+| `20261230T003331Z` | this branch at `7385fc2c5` | PASS: ten cells ran in 1432 s, each a result, and the four predictions held |
 
 The logs of a record have this machine's paths and the cluster's addresses replaced before it is sealed.
 The raw files of the cells are packed into one `cells.tar.xz` beside the verdict, and the seal covers that archive.
