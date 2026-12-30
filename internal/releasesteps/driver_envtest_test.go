@@ -473,14 +473,31 @@ func TestStartAbortAndCloseOnAnAPIServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	obj, s = state("again-2")
-	if n, err := dr.others(ctx, obj, s.Stable.UID); err != nil || n != 0 {
+	if n, err := dr.others(ctx, obj, s.Stable); err != nil || n != 0 {
 		t.Fatalf("%d other backends beside the two of the release, %v", n, err)
+	}
+	// The old revision keeps its UID when its image is changed in place, and it takes the rest of the requests all the same.
+	//
+	// Mutation that turns this red: tell the old revision from another backend by its UID alone.
+	changed, _ := state("again-1")
+	image := changed.Spec.Image
+	for _, c := range []struct {
+		image string
+		want  int
+	}{{"engine:changed", 1}, {image, 0}} {
+		changed.Spec.Image = c.image
+		if err := cl.Update(ctx, changed); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := dr.others(ctx, obj, s.Stable); err != nil || n != c.want {
+			t.Fatalf("%d other backends with the old revision on %s, want %d, %v", n, c.image, c.want, err)
+		}
 	}
 	if err := cl.Delete(ctx, deployment("again", "again-1", "")); err != nil {
 		t.Fatal(err)
 	}
 	create("again", "again-1", nil)
-	if n, err := dr.others(ctx, obj, s.Stable.UID); err != nil || n != 1 {
+	if n, err := dr.others(ctx, obj, s.Stable); err != nil || n != 1 {
 		t.Fatalf("%d other backends with the old revision made again, %v", n, err)
 	}
 

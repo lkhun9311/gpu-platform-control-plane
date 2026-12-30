@@ -271,7 +271,7 @@ type Inputs struct {
 	StableProof *Proof
 	// CandidateProof is nil until somebody asked, which is before a weight goes up.
 	CandidateProof *Proof
-	// OtherBackends counts the model's backends that are neither the candidate nor the old revision.
+	// OtherBackends counts the model's backends that are neither the candidate nor the old revision as it was when the release began.
 	OtherBackends int
 	// Gateways names every gateway process the evidence was read from.
 	Gateways []string

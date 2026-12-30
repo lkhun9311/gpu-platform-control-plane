@@ -756,6 +756,63 @@ func TestSentNothingFollowsTheWeightedPick(t *testing.T) {
 	}
 }
 
+// The served revision check answers for whatever the weights can send a request to, whichever backend its own picker serves.
+//
+// Mutation that turns this red: apply the old ordering to a model that is routed by weight.
+func TestTheCheckReachesWhatTheWeightsReach(t *testing.T) {
+	names := func(refs []*BackendRef) (out []string) {
+		for _, r := range refs {
+			out = append(out, r.Name)
+		}
+		return out
+	}
+	s := &Server{}
+	for _, weight := range []int{1, 10, 50, 99, 100} {
+		for mask := range 16 {
+			refs := refsAt(weight, "r1.1")
+			third := *refs[0]
+			third.Name, third.UID = "m-third", "uid-third"
+			if mask&8 != 0 {
+				refs = append(refs, &third)
+			}
+			// The policies differ, so the old ordering has none.
+			refs[1].Routing = platformv1.RoutingPolicyPrefixAffinity
+			for i, r := range refs {
+				if mask&(1<<i) != 0 {
+					r.Delegation = delegationInForce
+				}
+			}
+			reached := map[string]bool{}
+			router := newRouter(DefaultRoutingConfig())
+			for range 200 {
+				ordered, dec, ok := router.routeByWeight(refs, "model-m", nil)
+				if !ok {
+					t.Fatalf("weight %d: not routed by weight", weight)
+				}
+				for _, name := range names(reachableTargets(ordered)) {
+					reached[name] = true
+				}
+				dec.done()
+			}
+			for _, name := range names(refs) {
+				if reached[name] && !s.requestsReach(refs, name) {
+					t.Errorf("weight %d, delegated %04b: requests reach %s and the check does not", weight, mask, name)
+				}
+				// At 100 the rest gets nothing and the old revision is asked all the same, because a rollback needs its answer.
+				if !reached[name] && weight < 100 && s.requestsReach(refs, name) {
+					t.Errorf("weight %d, delegated %04b: the check vouches for %s, which no request reaches", weight, mask, name)
+				}
+			}
+		}
+	}
+	// A candidate at zero is asked before it is given a weight.
+	refs := refsAt(0, "r1.1")
+	refs[1].Delegation = delegationInForce
+	if !s.requestsReach(refs, refs[1].Name) {
+		t.Error("the check does not reach the candidate at zero")
+	}
+}
+
 // Mutation that turns this red: count a pick whose weight names no epoch.
 func TestAWeightThatCannotBeReadIsCountedInNoEpoch(t *testing.T) {
 	r := newRouter(DefaultRoutingConfig())

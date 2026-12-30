@@ -319,11 +319,32 @@ func (s *Server) requestsReach(refs []*BackendRef, name string) bool {
 	if s.singleGatewayFeature(refs) != "" {
 		return false
 	}
+	// The weights of a release choose the head before the fallbacks are pruned, so the old ordering says nothing of who is reached.
+	// A release that could no longer ask its candidate or its old revision would hold for good.
+	if heads, serving := weightedHeads(refs); len(heads) > 0 {
+		return slices.ContainsFunc(refs, func(b *BackendRef) bool {
+			// One at zero is asked all the same, and the answer says that it is sent nothing.
+			return b.Name == name && (!slices.Contains(serving, b) || reachedUnder(heads, serving, b))
+		})
+	}
 	// A policy may put any candidate at the head, and the head is always reached.
 	if routingPolicyFor(refs) == "" {
 		refs = reachableTargets(refs)
 	}
 	return slices.ContainsFunc(refs, func(b *BackendRef) bool { return b.Name == name })
+}
+
+// reachedUnder reports whether some request sent by the weights can end at b, as its head or as a fallback of another head.
+func reachedUnder(heads, serving []*BackendRef, b *BackendRef) bool {
+	return slices.ContainsFunc(heads, func(head *BackendRef) bool {
+		order := []*BackendRef{head}
+		for _, t := range serving {
+			if t != head {
+				order = append(order, t)
+			}
+		}
+		return slices.Contains(reachableTargets(order), b)
+	})
 }
 
 // servingEndpoints lists the engines of b that can answer a request, each address of each Pod once, in a stable order.

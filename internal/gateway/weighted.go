@@ -226,6 +226,28 @@ func weightsOf(targets []*BackendRef) map[string]int {
 	return out
 }
 
+// weightedHeads is the backends routeByWeight can put first for these candidates, and all those it leaves in the list.
+// Both are empty where it does not route by weight.
+func weightedHeads(targets []*BackendRef) (heads, serving []*BackendRef) {
+	if !slices.ContainsFunc(targets, func(t *BackendRef) bool { return t.Traffic.Released() }) ||
+		slices.ContainsFunc(targets, func(t *BackendRef) bool { return t.Admission == AdmissionHoldCap }) {
+		return nil, nil
+	}
+	rest := false
+	for _, t := range targets {
+		switch {
+		case !t.Traffic.Declared():
+			serving = append(serving, t)
+			if !rest {
+				rest, heads = true, append(heads, t)
+			}
+		case t.Traffic.Weight() > 0:
+			serving, heads = append(serving, t), append(heads, t)
+		}
+	}
+	return heads, serving
+}
+
 // forget drops the counts of one epoch of a set, or of all of them when epoch is nil; the caller holds the lock.
 func (r *router) forget(key string, epoch ...string) {
 	for k := range r.steps {

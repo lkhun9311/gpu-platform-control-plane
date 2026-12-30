@@ -127,8 +127,9 @@ func (dr *Driver) write(ctx context.Context, cand *platformv1.InferenceDeploymen
 }
 
 // others counts the model's backends in the namespace that are neither of the two.
-// An object made again under the old revision's name is another backend: nobody asked it what it serves.
-func (dr *Driver) others(ctx context.Context, cand *platformv1.InferenceDeployment, stableUID string) (int, error) {
+// An object made again under the old revision's name is another backend, and so is the old revision once its image or model was changed in place.
+// Nobody asked either what it serves, and it takes the requests that the candidate does not get.
+func (dr *Driver) others(ctx context.Context, cand *platformv1.InferenceDeployment, stable Identity) (int, error) {
 	var list platformv1.InferenceDeploymentList
 	if err := dr.Client.List(ctx, &list, client.InNamespace(cand.Namespace)); err != nil {
 		return 0, err
@@ -136,7 +137,7 @@ func (dr *Driver) others(ctx context.Context, cand *platformv1.InferenceDeployme
 	n := 0
 	for i := range list.Items {
 		d := &list.Items[i]
-		if d.Spec.Model.Name == cand.Spec.Model.Name && d.UID != cand.UID && string(d.UID) != stableUID {
+		if d.Spec.Model.Name == cand.Spec.Model.Name && d.UID != cand.UID && IdentityOf(d) != stable {
 			n++
 		}
 	}
@@ -177,7 +178,7 @@ func (dr *Driver) Begin(ctx context.Context, candidate types.NamespacedName, sta
 	if stable.Spec.Model.Name != cand.Spec.Model.Name {
 		return State{}, fmt.Errorf("%s serves %q and %s serves %q", cand.Name, cand.Spec.Model.Name, stable.Name, stable.Spec.Model.Name)
 	}
-	n, err := dr.others(ctx, &cand, string(stable.UID))
+	n, err := dr.others(ctx, &cand, IdentityOf(&stable))
 	if err != nil {
 		return State{}, err
 	}
@@ -255,8 +256,8 @@ func (dr *Driver) Close(ctx context.Context, candidate types.NamespacedName) err
 	if !has || s.Phase != PhaseCompleted {
 		return fmt.Errorf("%s carries no release that completed", candidate)
 	}
-	// Under the candidate's own name as the second to leave out, so every other deployment of the model is counted.
-	n, err := dr.others(ctx, &cand, cand.Name)
+	// With nothing as the second to leave out, so every other deployment of the model is counted.
+	n, err := dr.others(ctx, &cand, Identity{})
 	if err != nil {
 		return err
 	}
@@ -305,7 +306,7 @@ func (dr *Driver) step(ctx context.Context, candidate types.NamespacedName, abor
 		}
 	}
 	in := Inputs{Candidate: IdentityOf(&cand), Budget: BudgetUnknown, Abort: abort}
-	if in.OtherBackends, err = dr.others(ctx, &cand, s.Stable.UID); err != nil {
+	if in.OtherBackends, err = dr.others(ctx, &cand, s.Stable); err != nil {
 		return Decision{Action: ActionWait, Next: s}, err
 	}
 	if dr.Evidence != nil {
