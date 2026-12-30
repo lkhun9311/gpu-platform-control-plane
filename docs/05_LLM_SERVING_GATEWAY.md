@@ -77,6 +77,8 @@ policy.spec.rateLimit       --> token-bucket config (nil → unlimited, logged +
 > of them reads as a plausible name, which is why nobody caught them by reading. `hack/check-doc-symbols.sh`
 > now fails on a name the repository never mentions.
 | upstream timeout/deadline                       | 504         | `upstream_timeout`          |
+| the replica already holds its bound of requests | 503         | `replica_full`              |
+| the tenant already holds its share of the bound | 503         | `replica_tenant_full`       |
 | upstream HTTP 5xx                               | passthrough | (upstream body, unmodified) |
 
 The two 429 sources are deliberately distinguishable — the M5 flagship's R3/R4 comparison depends on telling them apart in logs and metrics.
@@ -384,6 +386,60 @@ The default, `memory`, is the store above, and the manifests in `config/gateway/
 - New series: `gpuaas_gateway_ratelimit_redis_seconds`, `gpuaas_gateway_ratelimit_redis_errors_total`, `gpuaas_gateway_ratelimit_degraded_decisions_total{policy}`, `gpuaas_gateway_ratelimit_redis_available` and `gpuaas_gateway_single_gateway_refusals_total{feature}`.
 
 The kind measurement at one and three replicas, with Redis stopped and with a gateway Pod deleted under load, is `hack/gateway-shared-ratelimit/2026-11-21-run1/README.md`.
+
+### Bound on the requests one replica holds
+
+A replica keeps a goroutine, connection buffers and the request body for every completion request it has accepted and not finished.
+Nothing limited how many it held, and in the kind run `gwha-run-2` the single replica was OOM killed in each of three ramps (issue #1154).
+`--replica-max-requests=N` bounds that number for one process.
+
+- The slot is taken when the request arrives, before the key is looked up and before any of the body is read, so a slow upload counts as held.
+- The slot is given back when the handler returns: after the answer, after a stream ends, when the client leaves, when the engine fails and when the handler panics.
+- Above the bound the answer is 503 `replica_full` with `Retry-After` of one or two seconds, and the gateway never buffers the body.
+- `/readyz` and `/metrics` are never refused, so a full replica is not restarted for being full.
+- `GET /v1/models` and the diagnostics route are outside the bound, because they read no body and wait for no engine.
+- The count is each process's own, so with three replicas the fleet holds three times the bound.
+
+The flag's default is 0, which sets no bound, and the single-replica manifest in `config/gateway` sets 1024.
+The multi-replica overlay in `config/gateway-ha` sets its own arguments and no bound, because no run has tried one there.
+`hack/gateway-ha/replica-memory-kind.sh` compared that number with twice the memory limit, twice the CPU limit and `GOMEMLIMIT`, one change at a time, three ramps each ([gwmem-run-1](../hack/gateway-ha/runs/gwmem-run-1/README.md)).
+Only the bound stopped the OOM kill, and it completed more of the offered requests than the settings before it.
+Its cost is a 503 for every request over the bound, and 1024 fits short bodies only.
+
+`--replica-tenant-max-requests=M` is the most of the bound one tenant may hold, answered 503 `replica_tenant_full` above it.
+Without it one tenant can fill the replica, by uploading slowly or by streaming for a long time, and every other tenant is then refused.
+The existing limits do not cover this.
+The rate limit counts arrivals per minute and says nothing about how long a request stays.
+`--tenant-max-inflight` is taken after the body is read and the request is placed, so it does not count an upload, and it is empty by default.
+The share is checked right after the key names the tenant, which is still before the body is read.
+A request with no valid key holds a slot only until it is answered 401.
+
+Four series report it, with or without a bound: `gpuaas_gateway_replica_requests`, `gpuaas_gateway_replica_requests_peak`, `gpuaas_gateway_replica_requests_limit` and `gpuaas_gateway_replica_refusals_total{reason}`.
+The peak is the highest count since the process started, because a scrape every few seconds misses a queue that forms and drains between two readings.
+Heap and resident memory were already exposed by the Go and process collectors as `go_memstats_heap_inuse_bytes` and `process_resident_memory_bytes`.
+
+What one held request costs was measured in a gateway process on its own, three repetitions per cell ([rows and method](../experiments/gateway-held-memory/README.md)).
+Each figure is the difference between the process with nothing held and with n requests held, divided by n; the table gives the lowest and highest of the three repetitions.
+
+| Held request | n | Heap still referenced | Goroutine stacks | Resident memory |
+|---|---|---|---|---|
+| 100-byte body, engine not yet answered | 500 | 39 to 44 kB | 33 to 36 kB | 46 to 59 kB |
+| 100-byte body, stream open after its first frame | 500 | 76 to 77 kB | 30 to 31 kB | 68 to 75 kB |
+| 1 MB body, engine not yet answered | 100 | 1.06 MB | 38 to 39 kB | 1.40 to 1.98 MB |
+| 1 MB body, stream open after its first frame | 100 | 1.09 to 1.10 MB | 37 kB | 1.23 to 2.38 MB |
+| 1 MB body, half uploaded | 100 | 0.57 MB | 17 to 18 kB | 0.44 to 0.50 MB |
+| 1 MB body, all but the last byte uploaded | 100 | 1.22 to 1.23 MB | 18 to 20 kB | 1.11 to 1.14 MB |
+
+So the bound that fits a memory limit depends on the bodies.
+At the highest resident figure of the table, 2.38 MB, a bound of 64 requests is about 150 MB above the idle process, and at the 75 kB of a short stream a bound of 1024 is about 77 MB.
+
+Limits of this section:
+
+- The figures are from one machine and a gateway that reads its keys and policies from a fake client, so the idle process is not the cluster's and only the differences are reported.
+- The engine was a stub that holds the request, so a request waiting in an admission hold or mid-retry was not measured.
+- Resident memory does not fall when the heap shrinks, which is why its range is wider than the heap's.
+- Connections that have not finished sending their headers are not requests yet and are not counted; the read-header timeout of 10 s bounds how long each lasts.
+- The cluster run used short bodies and one tenant, so it says nothing of a replica full of large prompts.
 
 `--metrics-bearer-token-file` makes `/metrics` on `:8081` demand `Authorization: Bearer <token>` read from that file, answering 401 with no metric bytes otherwise; unset, `/metrics` stays open as before, and the gateway refuses to start if the flag names a missing or empty file (`internal/gateway/metricsauth.go`).
 `/readyz` on the same port stays open either way, because the kubelet's readiness and liveness probes call it without credentials; `config/prometheus/gateway_podmonitor.yaml` sends no token, so an operator who sets the flag also adds an `authorization` block referencing a Secret with the same token.
