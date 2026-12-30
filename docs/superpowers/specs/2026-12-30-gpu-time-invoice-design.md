@@ -1,0 +1,92 @@
+# GPU time on the invoice, and a day whose run was missed
+
+Registered 2026-12-30, before any code. Part of #1190.
+
+## Question
+
+Can a tenant's invoice carry the GPU time the meter recorded, and can a day the schedule never ran still get exactly one invoice?
+
+## What exists
+
+| Piece | State on dev |
+|---|---|
+| `internal/gpumeter` | Records one row per GPU pod in a SQLite ledger and the time of the last complete list. It keeps no history of when it was listing, so a reader cannot tell a quiet hour from an hour the meter was down. Nothing serves the ledger over the network. |
+| Operator flag `--gpu-meter-ledger-path` | Set by no manifest under `config/`. |
+| `services/billing` | Rates token rows only. A scheduled run rates yesterday, then retries invoices of the last 7 days that are not final. A day with no invoice row is never found. |
+| Invoice uniqueness | Primary key and an exclusion constraint on (tenant, window), and the Spring Batch JobRepository refuses a second running execution of the same parameters. |
+
+## Decision
+
+The work is two parts, and the first is finished before the second starts.
+
+### Part 1: a missed day
+
+- A table `tenant_billing_starts (tenant_id, start_day)` holds the first UTC day a tenant is billed for.
+- The migration seeds it from existing invoices: the UTC day that holds the tenant's earliest window start.
+- A scheduled run reads the row. For a tenant without one it inserts `billing.run.start-day`, or the day of an earlier invoice when that is earlier. With neither it refuses the tenant by name and rates nothing for it, because a start taken from the first night that happened to run would hide the nights before it.
+- The row can only move to an earlier day, and it cannot be deleted; a trigger enforces both.
+- A trigger on `invoices` refuses a new invoice whose window begins before the tenant's start day, whatever launched the job. It takes a per-tenant advisory lock that the start-day insert also takes, so the two cannot pass each other. A second trigger refuses any change of an invoice's tenant or window.
+- A scheduled run rates, in this order: yesterday, then every closed UTC day from the start day that no invoice overlaps (oldest first), then the not-final invoices.
+- A not-final invoice is retried while its window or its creation is inside the retry horizon, so a catch-up of an old day that failed gets the same nights of retries as a fresh day.
+- A day that an invoice overlaps only in part is not rated and fails the run by name, because rating it whole would bill rows twice and skipping it silently would lose the rest.
+- A catch-up day is an ordinary `rateUsageJob` launch, so its idempotence and its refusal of a concurrent twin are the ones the job already has.
+- A run with `--from` and `--to` does only what it was asked, as before.
+
+### Part 2: GPU-seconds as a line of their own
+
+- **Coverage.** The meter ledger gains `meter_coverage` spans (schema version 3). A complete list extends the latest span when it comes within `--gpu-meter-max-list-gap` (default four intervals) of that span's end, and starts a new span otherwise. Time outside every span is time the ledger cannot vouch for.
+- **Export.** The operator serves `GET /gpu-meter/intervals?tenant=&from=&to=` on its own listener behind a bearer token file, as the gateway serves its usage ledger. The answer carries the metered resource, the coverage spans that meet the window and the tenant's intervals that meet it. More rows than the page limit is an error, never a truncated page. A golden file pins the JSON for both the Go writer and the Kotlin reader.
+- **Class.** The GPU class of a row is the resource name the ledger meters, which is all the ledger can supply today. A class with no price at the invoice's price version fails the job before a line is written. Issue #1191 adds finer classes on another branch and is not relied on.
+- **Rating.** A new step `rateGpuTime` runs between rating tokens and reconciling. It refuses, and leaves the invoice OPEN with an INCOMPLETE record that names each uncovered span, unless the coverage holds the whole window. Otherwise it replaces the invoice's GPU lines with one line per pod: `gpus × nanoseconds held inside the window × price`.
+- **Evidence per line.** `observed` (kubelet start and finish), `start_incomplete` (a lower bound), `running_at_window_end` (listed not terminal at or after the window's end), `list_time` (ended at an unknown moment, billed to the last list that saw it running). An open row last seen before the window's end is refused by name.
+- **Money.** The price is USD per GPU-second with at most nine decimal places. A line is `gpu_nanos × price / 10^9`, a shift of the decimal point, so it is exact at scale 18. The invoice total stays the exact sum of every line and adjustment, rounded once, half-even, to the cent.
+- **Not configured.** With no meter URL the step does nothing and the invoice's GPU figures stay NULL, which reads "not rated", not zero. With a URL, an invoice becomes final only with a GPU rating record.
+- **Manifests.** `config/gpu-meter` turns the meter and its export on; `billing-kind.yaml` gives the rating Job the URL and token.
+
+## Rejected alternatives
+
+| Alternative | Why not |
+|---|---|
+| Route GPU intervals through the control API (pull, store, gRPC) | A third copy and a third service for the same rows. The control API can take the same export later, when #1014 needs it. |
+| Price per GPU-hour | Dividing by 3600 does not end in decimal, so every line would be rounded. |
+| Read a gap from `last_complete_list` alone | It shows only the latest list, so a gap in the middle of the window is invisible. |
+| Catch-up limited to the retry horizon (7 days) | A day older than that would again have no invoice and no finder. |
+| Start day in configuration only | Two runs with different settings would disagree on which days are owed. |
+| Bill only `observed` rows | A pod that crosses midnight would never be billed for the first day. |
+
+## Failure cases
+
+| Case | Result |
+|---|---|
+| Two runs catch up the same day at once | One invoice: the second launch is refused or finds the day final. |
+| Meter down for part of the window | Invoice OPEN, INCOMPLETE record names the span, job fails. |
+| Operator restarted on a fresh ledger | Coverage starts at the new file, so earlier time is a gap. |
+| Meter export unreachable or answers for another window | Job fails before any GPU line is written. |
+| Pod metered under no tenant | Not on any invoice; `platformctl gpu-usage` reports it. |
+| Backlog longer than the Pod's deadline | The Pod is killed; the next night continues, oldest first after its own day. |
+
+## What would refute the claim
+
+- A second scheduled run that changes any row of `invoices`, `invoice_lines` or `invoice_gpu_lines`.
+- Two invoices for one tenant-day after concurrent runs.
+- A final invoice whose window has an uncovered span while a meter URL is configured.
+- A GPU line whose amount differs from `gpus × held nanoseconds × price / 10^9` recomputed from the export.
+- An invoice whose window begins before the tenant's start day and was created after the row.
+
+## Tests
+
+- Gradle on Postgres 16: missed day rated once; second run changes nothing (table checksums); no day before the start; partial overlap fails by name; two concurrent catch-ups give one invoice; GPU line equals an integer recomputation; a gap keeps the invoice open and is named; unpriced class refused; final GPU lines frozen.
+- Go: coverage spans across a pause; export golden; token refusal; over-limit refusal.
+- Contract: the Go golden page is parsed by the Kotlin reader.
+- One mutation per new guard, run and seen caught.
+- Kind check `hack/gpu-invoice-kind.sh`: one simulated GPU held for a known time gives a line of that time times the price. Written, not run in this round.
+
+## Limits
+
+- A pod that lives wholly between two lists is not metered; the list gap bounds how long it can have run.
+- `list_time` and `running_at_window_end` rest on the API showing the pod not terminal, which is not proof its containers ran.
+- A row whose policy changed is billed to its first tenant.
+- Unattributed GPU time and idle capacity are not billed.
+- Without a persistent volume the ledger dies with the operator Pod, and the days before the restart cannot be finalized.
+- The catch-up has no bound on how far back it goes; a start day set years back is rated day by day.
+- A GPU gap has no administrator settlement yet, so such an invoice stays OPEN.
