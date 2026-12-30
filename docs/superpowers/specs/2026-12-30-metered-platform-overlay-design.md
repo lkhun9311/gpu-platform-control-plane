@@ -146,14 +146,15 @@ Whether older code starts at all against a schema with newer versions depends on
 ## The request check
 
 `hack/platform-metered/follow-request.sh` runs against a kind cluster that has the overlay.
-It refuses any other cluster, because it seeds a made-up price and exchange rate that would bill the real tenants of a shared one.
+It runs once per install: it refuses a cluster that is not kind, a control API that already has a tenant, and a billing database that already holds a price, a rate or an invoice.
+The price and the exchange rate it seeds are made up, and on a platform in use they would bill every tenant.
 It creates a tenant and a key through the control API, sends the requests through the gateway Service, reads every replica's ledger, waits until the control API has read every replica past the window's end, runs billing once, and archives what each hop holds.
 The verdict is the billing rehearsal's own scorer, `hack/billing-e2e-kind/score.py`, on that archive.
 
 It exits 0 only when the scorer exits 0, the verdict file says PASS, and the invoice is final and reconciled.
 No invoice, an open invoice, a wrong amount, a missing line, an unread replica and a failed job are each exit 1.
 A cluster that could not be asked is exit 2 with the reason written down, and no verdict.
-It is exit 2 as well, with nothing applied, when the cluster already has a namespace, a policy or an engine of the check's names that the check did not make.
+It creates its objects and never applies over one, so an object of the same name ends the check with exit 2 and stays as it was.
 The credentials reach the client Pod on stdin, so no `kubectl exec` argument holds one.
 
 ## The shared rate-limit store

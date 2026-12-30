@@ -17,9 +17,10 @@ the one thing that is wrong with this cluster:
   ledger-down-late  one replica's ledger answers twice, while the ledgers settle, and never again
   no-key            the control API issued no key
   engine-down       the stub engine never becomes ready
-  tenant-objects    the namespace, the policy and the engine of the check's names are there, and are a tenant's own
-  tenant-taken      the control API has a tenant of the check's name that the check did not create
-  no-list           the cluster does not say which policies it has
+  tenant-objects    an object of the check's names is there already
+  tenants-there     the control API has a tenant
+  no-count          the control API's database does not answer
+  billing-used      billing holds a price version already
   not-kind          one node of the cluster is not kind's
   no-platform       the cluster has no gateway StatefulSet
   secret-exists     one of the Secrets an install makes is already there
@@ -104,9 +105,7 @@ def wget():
     if u.endswith("/actuator/health/readiness"):
         out("")
     if u.endswith("/api/v1/tenants/load") and not post:
-        if SCENARIO == "tenant-taken":
-            out('{"id": "load", "displayName": "Load team"}')
-        out(json.dumps(state("tenant.json"))) if state("tenant.json") else sys.exit(1)
+        sys.exit(0 if state("tenant.json") else 1)
     if u.endswith("/api/v1/tenants") and post:
         state("tenant.json", json.loads(args[args.index("--post-data") + 1]))
         out("{}")
@@ -178,8 +177,8 @@ def billing_sql(q):
     billed = reqs[:-1] if SCENARIO == "missing-line" else reqs
     if "flyway_schema_history" in q:
         out("%d\n" % len(re.findall(r"'\d+'", q)))
-    if q.startswith("SELECT count(*) FROM token_prices") or q.startswith("SELECT count(*) FROM fx_rates"):
-        out("1\n")
+    if "FROM token_price_versions" in q:
+        out("1\n" if SCENARIO == "billing-used" else "0\n")
     if "INSERT INTO" in q:
         out("")
     if "FROM invoices i" in q:
@@ -210,6 +209,10 @@ def billing_sql(q):
 
 
 def control_api_sql(q):
+    if q == "SELECT count(*) FROM tenants":
+        if SCENARIO == "no-count":
+            sys.exit(1)
+        out("1\n" if SCENARIO == "tenants-there" else "0\n")
     if q.startswith("SELECT count(*) FROM ingest_cursors"):
         out("%d\n" % (2 if SCENARIO == "replica-not-read" else REPLICAS))
     if "FROM usage_ledger" in q:
@@ -241,6 +244,8 @@ if "--ignore-not-found" in args and "get" in args:
         sys.exit(1)
     kind, name = args[args.index("get") + 1], args[args.index("get") + 2]
     out("%s/%s\n" % (kind.lower(), name) if exists(kind.lower(), name) else "")
+if "create" in args and args[-2:] == ["-f", "-"]:
+    sys.exit(1 if SCENARIO == "tenant-objects" else 0)
 if "create" in args and args[args.index("create") + 1] in ("secret", "configmap", "namespace"):
     what = args[args.index("create") + 1]
     name = next(a for a in args[args.index("create") + 2:] if not a.startswith("-") and a not in ("generic", "tls"))
@@ -275,18 +280,6 @@ if s.startswith("config "):
 if args[:2] == ["get", "nodes"]:
     out(json.dumps({"items": [{"spec": {"providerID": "kind://docker/x/x-control-plane"}},
                               {"spec": {"providerID": "aws:///zone/node" if SCENARIO == "not-kind" else "kind://docker/x/x-worker"}}]}))
-if "get" in args and args[-2:] == ["-o", "json"] and ("namespaces," in s or "inferencedeployments" in s):
-    if SCENARIO == "no-list" and "namespaces," in s:
-        sys.exit(1)
-    # An earlier run of the check left its own objects, which carry its label.
-    own = {} if SCENARIO == "tenant-objects" else {"platform.lkhun9311.github.io/stand-in": "platform-check"}
-    if "namespaces," in s:
-        out(json.dumps({"items": [
-            {"kind": "Namespace", "metadata": {"name": "default"}},
-            {"kind": "Namespace", "metadata": {"name": "load-ns", "labels": own}},
-            {"kind": "GPUQuotaPolicy", "metadata": {"name": "other"}, "spec": {"tenant": "other", "targetNamespace": "other-ns"}},
-            {"kind": "GPUQuotaPolicy", "metadata": {"name": "load-quota", "labels": own}, "spec": {"tenant": "load", "targetNamespace": "load-ns"}}]}))
-    out(json.dumps({"items": [{"kind": "InferenceDeployment", "metadata": {"name": "qwen-billing", "labels": own}}]}))
 if "statefulset" in args and "get" in args:
     if SCENARIO == "no-platform":
         sys.exit(1)

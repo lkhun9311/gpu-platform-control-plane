@@ -19,9 +19,8 @@
 # when the check could not be made, which is no result and never a pass.
 #
 # What it puts on the cluster besides the tenant and the key:
-#   - the namespace load-ns with a GPUQuotaPolicy and a CPU stub engine, which stand in for a tenant's own objects.
-#     They carry the label of $OWN, and it applies nothing when an object of these names is there without it;
-#   - a price version and an exchange rate in billing's database, when it has none, marked as a rehearsal's;
+#   - the namespace load-ns with a GPUQuotaPolicy and a CPU stub engine, which stand in for a tenant's own objects;
+#   - a price version and an exchange rate in billing's database, marked as a rehearsal's;
 #   - a client namespace of its own, which it deletes when it ends.
 #
 #   REQUESTS=4 CONCURRENCY=2   the load; each request has its own id and prompt length
@@ -48,9 +47,6 @@ CNS=control-api
 BNS=billing
 SERVING_NS=load-ns
 TENANT=load
-TENANT_NAME="Platform check"
-# The label of the objects this check applies, so that a second run knows its own and never replaces a tenant's.
-OWN=platform.lkhun9311.github.io/stand-in
 MODEL=qwen2.5-3b-instruct
 STUB_URI="stub://profile?tokens=32&ttft-ms=5&itl-ms=2&usage=request"
 # A rehearsal price and rate, chosen so a few requests come to an amount above zero; neither is a list or market figure.
@@ -182,35 +178,22 @@ api_ready() { cx wget -q -O /dev/null -T 5 "$API/actuator/health/readiness" 2>>"
 until_true 120 api_ready || no_result "the control API does not answer its readiness path"
 
 step "3. the tenant, through the control API"
-tenant_exists() { api GET "/api/v1/tenants/$TENANT" >/dev/null 2>>"$LOG"; }
-if ! tenant_exists; then
-  api POST /api/v1/tenants "{\"id\":\"$TENANT\",\"displayName\":\"$TENANT_NAME\"}" >>"$LOG" 2>&1 || no_result "the control API did not create the tenant $TENANT"
-  tenant_exists || no_result "the tenant $TENANT cannot be read back after it was created"
-fi
-# A tenant of that name that this check did not create gets no key from it.
-[ "$(api GET "/api/v1/tenants/$TENANT" 2>>"$LOG" | jq -r '.displayName' 2>>"$LOG")" = "$TENANT_NAME" ] ||
-  no_result "the control API's tenant $TENANT is not the one this check creates; no key was issued"
+# The check is for a platform nobody uses yet: its price and its rate would bill every tenant of one in use.
+used=$(cpsql "SELECT count(*) FROM tenants" 2>>"$LOG") || no_result "cannot count the control API's tenants, so whether the platform is in use is unknown"
+[ "$used" = 0 ] || no_result "the platform already has $used tenant(s); this check runs once, on a fresh install"
+# The create is refused when the name is taken, so the tenant is the check's own from here on.
+api POST /api/v1/tenants "{\"id\":\"$TENANT\",\"displayName\":\"Platform check\"}" >>"$LOG" 2>&1 || no_result "the control API did not create the tenant $TENANT"
+
 step "4. the tenant's policy and a stub engine"
-# foreign FILTER: the listed objects that FILTER selects and this check did not make.
-foreign() {
-  jq -r --arg own "$OWN" --arg ns "$SERVING_NS" --arg t "$TENANT" \
-    '.items[] | select('"$1"') | select(.metadata.labels[$own] != "platform-check") | .kind + "/" + .metadata.name'
-}
-taken=$(k get namespaces,gpuquotapolicies.platform.lkhun9311.github.io -o json 2>>"$LOG" |
-  foreign '(.kind == "Namespace" and .metadata.name == $ns) or
-    (.kind == "GPUQuotaPolicy" and (.metadata.name == $t + "-quota" or .spec.tenant == $t or .spec.targetNamespace == $ns))' 2>>"$LOG") ||
-  no_result "cannot list the namespaces and policies, so what is already there is unknown"
-engines=$(k -n "$SERVING_NS" get inferencedeployments.platform.lkhun9311.github.io -o json 2>>"$LOG" | foreign '.metadata.name == "qwen-billing"' 2>>"$LOG") ||
-  no_result "cannot list the engines of $SERVING_NS, so what is already there is unknown"
-[ -z "$taken$engines" ] || no_result "the cluster already has $(tr '\n' ' ' <<<"$taken $engines")and this check did not make it; nothing was applied"
-k apply -f - >>"$LOG" 2>&1 <<EOF || no_result "could not apply the tenant's namespace, policy and engine"
+# create and not apply, so an object of one of these names that is already there stays as it is and ends the check.
+k create -f - >>"$LOG" 2>&1 <<EOF || no_result "could not create the tenant's namespace, policy and engine"
 apiVersion: v1
 kind: Namespace
-metadata: {name: $SERVING_NS, labels: {$OWN: platform-check}}
+metadata: {name: $SERVING_NS}
 ---
 apiVersion: platform.lkhun9311.github.io/v1
 kind: GPUQuotaPolicy
-metadata: {name: $TENANT-quota, labels: {$OWN: platform-check}}
+metadata: {name: $TENANT-quota}
 spec:
   tenant: $TENANT
   targetNamespace: $SERVING_NS
@@ -221,7 +204,7 @@ spec:
 ---
 apiVersion: platform.lkhun9311.github.io/v1
 kind: InferenceDeployment
-metadata: {name: qwen-billing, namespace: $SERVING_NS, labels: {$OWN: platform-check}}
+metadata: {name: qwen-billing, namespace: $SERVING_NS}
 spec:
   model:
     name: $MODEL
@@ -237,7 +220,6 @@ engine_exists() { k -n "$SERVING_NS" get deploy qwen-billing >/dev/null 2>&1; }
 until_true 120 engine_exists || no_result "the operator made no Deployment for the stub engine"
 kwait -n "$SERVING_NS" rollout status deploy/qwen-billing --timeout="${READY_WAIT}s" >>"$LOG" 2>&1 || no_result "the stub engine did not get ready"
 
-# The key is issued last, when the tenant it is for is known to be the check's own.
 KEY=$(api POST "/api/v1/tenants/$TENANT/keys" '{"scopes":["inference"]}' 2>>"$LOG" | jq -r '.secret // empty' 2>>"$LOG") && [ -n "$KEY" ] ||
   no_result "the control API issued no key for $TENANT"
 
@@ -274,23 +256,15 @@ if ! migrated; then
   log "billing's schema is migrated; the Job ended as $(wait_job "migrate-$RUN_ID" 60) (succeeded/failed)"
 fi
 RATE_DATE=$(date -u -d yesterday +%Y-%m-%d)
-priced=$(bpsql "SELECT count(*) FROM token_prices WHERE version = $PRICE_VERSION AND model = '$MODEL'" 2>>"$LOG") || no_result "cannot read billing's prices"
-if [ "$priced" = 0 ]; then
-  bpsql "BEGIN;
-INSERT INTO token_price_versions (version, description) VALUES ($PRICE_VERSION, 'platform check price, not a list price') ON CONFLICT DO NOTHING;
+seeded=$(bpsql "SELECT (SELECT count(*) FROM token_price_versions) + (SELECT count(*) FROM fx_rates) + (SELECT count(*) FROM invoices)" 2>>"$LOG") ||
+  no_result "cannot read whether billing is in use"
+[ "$seeded" = 0 ] || no_result "billing already holds $seeded price version(s), rate(s) and invoice(s); this check seeds its own on a fresh install only"
+bpsql "BEGIN;
+INSERT INTO token_price_versions (version, description) VALUES ($PRICE_VERSION, 'platform check price, not a list price');
 INSERT INTO token_prices (version, model, input_usd_per_mtok, output_usd_per_mtok) VALUES ($PRICE_VERSION, '$MODEL', $PRICE_IN, $PRICE_OUT);
-COMMIT;" >>"$LOG" 2>&1 || no_result "could not seed the price"
-elif [ "$priced" != 1 ]; then
-  no_result "billing answered '$priced' for the price of $MODEL at version $PRICE_VERSION"
-fi
-rated=$(bpsql "SELECT count(*) FROM fx_rates WHERE version = 1 AND rate_date = DATE '$RATE_DATE'" 2>>"$LOG") || no_result "cannot read billing's rates"
-if [ "$rated" = 0 ]; then
-  bpsql "INSERT INTO fx_rates (base, quote, rate_date, version, krw_per_usd, source, source_date)
-  VALUES ('USD', 'KRW', DATE '$RATE_DATE', 1, $KRW_PER_USD, 'platform check fixed rate, not a market rate', DATE '$RATE_DATE')" >>"$LOG" 2>&1 ||
-    no_result "could not seed the exchange rate"
-elif [ "$rated" != 1 ]; then
-  no_result "billing answered '$rated' for the rate of $RATE_DATE"
-fi
+INSERT INTO fx_rates (base, quote, rate_date, version, krw_per_usd, source, source_date)
+  VALUES ('USD', 'KRW', DATE '$RATE_DATE', 1, $KRW_PER_USD, 'platform check fixed rate, not a market rate', DATE '$RATE_DATE');
+COMMIT;" >>"$LOG" 2>&1 || no_result "could not seed the price and the rate"
 
 step "6. every replica serves the key"
 # chat URL: one streamed request; it is outside the window, so it is on no invoice of this check.
