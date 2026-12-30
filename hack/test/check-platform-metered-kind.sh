@@ -36,7 +36,7 @@ W=$(mktemp -d) || { echo "FAIL: no scratch directory"; exit 1; }
 [ -n "$W" ] || { echo "FAIL: no scratch directory"; exit 1; }
 trap 'rm -rf "$W"' EXIT
 # The values the stand-in cluster hands out; none of them may reach a record or a log.
-LEAKS='fake-admin-pw|fake-usage-token|sk-fake-key'
+LEAKS='fake-admin-pw|cm9vdDpmYWtlLWFkbWluLXB3|fake-usage-token|sk-fake-key'
 
 # tree DIR: a committed copy of the files the four scripts read, with gradlew a stub that builds nothing.
 tree() {
@@ -187,6 +187,7 @@ t_follow_pass() {
   [ "$(jq -r '.checks.gateway_ledger.in_window' "$D/record/verdict.json")" = 4 ] || { no "the four requests are not four ledger rows"; return 1; }
   [ "$(jq -rs 'map(.replica) | unique | length' "$D/record/gateway-records.jsonl")" = 3 ] || { no "the rows were not read from three replicas"; return 1; }
   ! grep -rqE -- "$LEAKS" "$D/record" "$D/out.txt" || { no "a credential is in the record or the output"; return 1; }
+  ! grep -qE -- "$LEAKS" "$D/calls" || { no "a credential is an argument of kubectl"; return 1; }
   grep -q 'delete namespace platform-check-' "$D/calls" || { no "the client namespace was left behind"; return 1; }
   [ "$(grep -c ' delete ' "$D/calls")" = 1 ] || { no "it deleted more than its own namespace"; return 1; }
 }
@@ -212,7 +213,15 @@ t_follow_client_refused() { wrong "$1" client-refused; }
 t_follow_ledger_down() { none "$1" ledger-down; }
 # The replica answers while the ledgers settle and not when its rows are read, so the read's own refusal is what stops it.
 t_follow_ledger_down_late() { none "$1" ledger-down-late; }
-t_follow_no_key() { none "$1" no-key; }
+t_follow_no_key() { none "$1" no-key && grep -q 'issued no key' "$D/record/no-result.txt" || { REASON=${REASON:-"the missing key is not named"}; return 1; }; }
+# Objects of the check's names that it did not make are left as they are.
+t_follow_tenant_objects() {
+  none "$1" tenant-objects || return 1
+  ! grep -q ' apply ' "$D/calls" && grep -q 'Namespace/load-ns GPUQuotaPolicy/load-quota InferenceDeployment/qwen-billing' "$D/record/no-result.txt" ||
+    { no "it applied over a tenant's objects, or did not name them"; return 1; }
+}
+t_follow_no_list() { none "$1" no-list && ! grep -q ' apply ' "$D/calls" || { REASON=${REASON:-"it applied without knowing what is there"}; return 1; }; }
+t_follow_tenant_taken() { none "$1" tenant-taken && ! grep -q '/keys' "$D/calls" || { REASON=${REASON:-"it issued a key for another's tenant"}; return 1; }; }
 t_follow_engine_down() { none "$1" engine-down; }
 t_follow_no_platform() { none "$1" no-platform; }
 # t_follow_keeps_records TREE: a record that exists is not written over.
@@ -316,7 +325,8 @@ t_kind_bad_render() {
 SECRETS="t_secrets_made t_secrets_keep_existing t_secrets_lookup t_secrets_new_dir"
 APPLY="t_apply_order t_apply_stops t_apply_needs_waves"
 FOLLOW="t_follow_pass t_follow_no_invoice t_follow_open_invoice t_follow_wrong_amount t_follow_missing_line t_follow_replica_not_read
-  t_follow_job_failed t_follow_client_refused t_follow_ledger_down t_follow_ledger_down_late t_follow_no_key t_follow_engine_down t_follow_no_platform t_follow_keeps_records"
+  t_follow_job_failed t_follow_client_refused t_follow_ledger_down t_follow_ledger_down_late t_follow_no_key t_follow_engine_down t_follow_no_platform t_follow_keeps_records
+  t_follow_tenant_objects t_follow_no_list t_follow_tenant_taken"
 KIND="t_kind_pass t_kind_fail_is_one t_kind_setup_is_two t_kind_name_taken t_kind_other_cluster t_kind_dirty t_kind_memory
   t_kind_create_fails t_kind_keep t_kind_undeleted t_kind_no_verdict t_kind_bad_render"
 case ${ONLY:-all} in
@@ -389,6 +399,10 @@ mutant t_follow_replica_not_read "$FR" $'AND caught_up_at >= TIMESTAMPTZ \'$TO\'
 mutant t_follow_pass "$FR" $'for ((i = 0; i < REPLICAS; i++)); do\n  after=0' $'for ((i = 0; i < 1; i++)); do\n  after=0'
 mutant t_follow_ledger_down_late "$FR" 'no_result "could not read the ledger of gateway-$i"' 'break'
 mutant t_follow_no_key "$FR" $'jq -r \'.secret // empty\' 2>>"$LOG") && [ -n "$KEY" ] ||' $'jq -r \'.secret // empty\' 2>>"$LOG") ||'
+mutant t_follow_tenant_objects "$FR" '[ -z "$taken$engines" ] || no_result' 'true || no_result'
+mutant t_follow_no_list "$FR" 'no_result "cannot list the namespaces and policies, so what is already there is unknown"' 'true'
+mutant t_follow_tenant_taken "$FR" '= "$TENANT_NAME" ] ||' '!= "" ] ||'
+mutant t_follow_pass "$FR" 'wget_as "Bearer $USAGE_TOKEN" -q' 'wget_as "" --header "Authorization: Bearer $USAGE_TOKEN" -q'
 mutant t_follow_keeps_records "$FR" '[ ! -e "$OUT" ] || refuse' 'true || refuse'
 mutant t_follow_pass "$FR" $'  rm -rf "$WORK"\n  if [ -n "$OWN_NS" ]; then' $'  rm -rf "$WORK"\n  if false; then'
 mutant t_kind_name_taken "$KS" 'if grep -qxF -- "$CLUSTER" <<<"$listed"; then' 'if false; then'

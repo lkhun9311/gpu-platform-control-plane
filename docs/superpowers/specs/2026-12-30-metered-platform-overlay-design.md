@@ -152,6 +152,8 @@ The verdict is the billing rehearsal's own scorer, `hack/billing-e2e-kind/score.
 It exits 0 only when the scorer exits 0, the verdict file says PASS, and the invoice is final and reconciled.
 No invoice, an open invoice, a wrong amount, a missing line, an unread replica and a failed job are each exit 1.
 A cluster that could not be asked is exit 2 with the reason written down, and no verdict.
+It is exit 2 as well, with nothing applied, when the cluster already has a namespace, a policy or an engine of the check's names that the check did not make.
+The credentials reach the client Pod on stdin, so no `kubectl exec` argument holds one.
 
 ## The shared rate-limit store
 

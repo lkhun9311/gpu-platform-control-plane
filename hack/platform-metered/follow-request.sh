@@ -18,7 +18,8 @@
 # when the check could not be made, which is no result and never a pass.
 #
 # What it puts on the cluster besides the tenant and the key:
-#   - the namespace load-ns with a GPUQuotaPolicy and a CPU stub engine, which stand in for a tenant's own objects;
+#   - the namespace load-ns with a GPUQuotaPolicy and a CPU stub engine, which stand in for a tenant's own objects.
+#     They carry the label of $OWN, and it applies nothing when an object of these names is there without it;
 #   - a price version and an exchange rate in billing's database, when it has none, marked as a rehearsal's;
 #   - a client namespace of its own, which it deletes when it ends.
 #
@@ -46,6 +47,9 @@ CNS=control-api
 BNS=billing
 SERVING_NS=load-ns
 TENANT=load
+TENANT_NAME="Platform check"
+# The label of the objects this check applies, so that a second run knows its own and never replaces a tenant's.
+OWN=platform.lkhun9311.github.io/stand-in
 MODEL=qwen2.5-3b-instruct
 STUB_URI="stub://profile?tokens=32&ttft-ms=5&itl-ms=2&usage=request"
 # A rehearsal price and rate, chosen so a few requests come to an amount above zero; neither is a list or market figure.
@@ -140,14 +144,26 @@ replica_host() { echo "gateway-$1.gateway-replicas.$NS.svc"; }
 log "the gateway runs $REPLICAS replicas"
 
 step "2. a tenant's policy and a stub engine"
+# foreign FILTER: the listed objects that FILTER selects and this check did not make.
+foreign() {
+  jq -r --arg own "$OWN" --arg ns "$SERVING_NS" --arg t "$TENANT" \
+    '.items[] | select('"$1"') | select(.metadata.labels[$own] != "platform-check") | .kind + "/" + .metadata.name'
+}
+taken=$(k get namespaces,gpuquotapolicies.platform.lkhun9311.github.io -o json 2>>"$LOG" |
+  foreign '(.kind == "Namespace" and .metadata.name == $ns) or
+    (.kind == "GPUQuotaPolicy" and (.metadata.name == $t + "-quota" or .spec.tenant == $t or .spec.targetNamespace == $ns))' 2>>"$LOG") ||
+  no_result "cannot list the namespaces and policies, so what is already there is unknown"
+engines=$(k -n "$SERVING_NS" get inferencedeployments.platform.lkhun9311.github.io -o json 2>>"$LOG" | foreign '.metadata.name == "qwen-billing"' 2>>"$LOG") ||
+  no_result "cannot list the engines of $SERVING_NS, so what is already there is unknown"
+[ -z "$taken$engines" ] || no_result "the cluster already has $(tr '\n' ' ' <<<"$taken $engines")and this check did not make it; nothing was applied"
 k apply -f - >>"$LOG" 2>&1 <<EOF || no_result "could not apply the tenant's namespace, policy and engine"
 apiVersion: v1
 kind: Namespace
-metadata: {name: $SERVING_NS}
+metadata: {name: $SERVING_NS, labels: {$OWN: platform-check}}
 ---
 apiVersion: platform.lkhun9311.github.io/v1
 kind: GPUQuotaPolicy
-metadata: {name: $TENANT-quota}
+metadata: {name: $TENANT-quota, labels: {$OWN: platform-check}}
 spec:
   tenant: $TENANT
   targetNamespace: $SERVING_NS
@@ -158,7 +174,7 @@ spec:
 ---
 apiVersion: platform.lkhun9311.github.io/v1
 kind: InferenceDeployment
-metadata: {name: qwen-billing, namespace: $SERVING_NS}
+metadata: {name: qwen-billing, namespace: $SERVING_NS, labels: {$OWN: platform-check}}
 spec:
   model:
     name: $MODEL
@@ -184,12 +200,20 @@ until_true 60 sa_exists || no_result "the client namespace got no default Servic
 k -n "$CLIENT_NS" run client --image=busybox:1.37.0 --restart=Never -- sleep 86400 >>"$LOG" 2>&1 || no_result "could not start the client Pod"
 kwait -n "$CLIENT_NS" wait --for=condition=Ready pod/client --timeout="${READY_WAIT}s" >>"$LOG" 2>&1 || no_result "the client Pod did not get ready"
 cx() { k -n "$CLIENT_NS" exec client -- "$@"; }
+# wget_as AUTHORIZATION WGET-ARGS...: wget in the client Pod with that Authorization header.
+# The header goes in on stdin: an argument of kubectl exec is in this host's process list and in the request URL, which an audit log keeps.
+wget_as() {
+  local auth=$1
+  shift
+  # shellcheck disable=SC2016 # expanded in the Pod
+  printf 'Authorization: %s\n' "$auth" | k -n "$CLIENT_NS" exec -i client -- sh -c 'IFS= read -r h && exec wget --header "$h" "$@"' wget "$@"
+}
 # api METHOD PATH [BODY]: the control API as the administrator; busybox wget exits non-zero on a status of 400 or more.
 api() {
   if [ "$1" = POST ]; then
-    cx wget -q -O - -T 30 --header "Authorization: Basic $ADMIN_B64" --header 'Content-Type: application/json' --post-data "${3:-}" "$API$2"
+    wget_as "Basic $ADMIN_B64" -q -O - -T 30 --header 'Content-Type: application/json' --post-data "${3:-}" "$API$2"
   else
-    cx wget -q -O - -T 30 --header "Authorization: Basic $ADMIN_B64" "$API$2"
+    wget_as "Basic $ADMIN_B64" -q -O - -T 30 "$API$2"
   fi
 }
 cpsql() { k -n "$CNS" exec deploy/postgres -- psql -U control_api -d control_api -v ON_ERROR_STOP=1 -tAc "$1"; }
@@ -200,9 +224,12 @@ until_true 120 api_ready || no_result "the control API does not answer its readi
 step "4. the tenant and its key, through the control API"
 tenant_exists() { api GET "/api/v1/tenants/$TENANT" >/dev/null 2>>"$LOG"; }
 if ! tenant_exists; then
-  api POST /api/v1/tenants "{\"id\":\"$TENANT\",\"displayName\":\"Platform check\"}" >>"$LOG" 2>&1 || no_result "the control API did not create the tenant $TENANT"
+  api POST /api/v1/tenants "{\"id\":\"$TENANT\",\"displayName\":\"$TENANT_NAME\"}" >>"$LOG" 2>&1 || no_result "the control API did not create the tenant $TENANT"
   tenant_exists || no_result "the tenant $TENANT cannot be read back after it was created"
 fi
+# A tenant of that name that this check did not create gets no key from it.
+[ "$(api GET "/api/v1/tenants/$TENANT" 2>>"$LOG" | jq -r '.displayName' 2>>"$LOG")" = "$TENANT_NAME" ] ||
+  no_result "the control API's tenant $TENANT is not the one this check creates; no key was issued"
 KEY=$(api POST "/api/v1/tenants/$TENANT/keys" '{"scopes":["inference"]}' 2>>"$LOG" | jq -r '.secret // empty' 2>>"$LOG") && [ -n "$KEY" ] ||
   no_result "the control API issued no key for $TENANT"
 
@@ -260,7 +287,7 @@ fi
 step "6. every replica serves the key"
 # chat URL: one streamed request; it is outside the window, so it is on no invoice of this check.
 chat() {
-  cx wget -q -O /dev/null -T 10 --header "Authorization: Bearer $KEY" --header 'Content-Type: application/json' \
+  wget_as "Bearer $KEY" -q -O /dev/null -T 10 --header 'Content-Type: application/json' \
     --post-data "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}" "$1" 2>>"$LOG"
 }
 # Each replica reads the key Secret by itself, so one that serves says nothing about the next.
@@ -274,14 +301,17 @@ step "7. the window: $REQUESTS requests at concurrency $CONCURRENCY"
 FROM_S=$(($(date +%s) + 2))
 while [ "$(date +%s)" -le "$FROM_S" ]; do sleep 1; done
 FROM=$(date -u -d "@$FROM_S" +%Y-%m-%dT%H:%M:%SZ)
-timeout 900 kubectl --context "$KCTX" -n "$CLIENT_NS" exec client -- sh -c "$LOAD_SH" load /work/check "$REQUESTS" "$CONCURRENCY" \
-  "$PREFIX" "$KEY" "$MODEL" "$GW" 0 0 0 >>"$LOG" 2>&1 || log "the load command exited non-zero; what the client wrote is still scored"
+# load.sh takes the key as its fifth argument, which the Pod's shell puts there from stdin.
+# shellcheck disable=SC2016 # expanded in the Pod
+printf '%s\n' "$KEY" | timeout 900 kubectl --context "$KCTX" -n "$CLIENT_NS" exec -i client -- sh -c \
+  'IFS= read -r key; s=$1 out=$2 n=$3 c=$4 prefix=$5; shift 5; exec sh -c "$s" load "$out" "$n" "$c" "$prefix" "$key" "$@"' \
+  with-key "$LOAD_SH" /work/check "$REQUESTS" "$CONCURRENCY" "$PREFIX" "$MODEL" "$GW" 0 0 0 >>"$LOG" 2>&1 || log "the load command exited non-zero; what the client wrote is still scored"
 mkdir -p "$OUT/client-raw/out" || no_result "cannot create the client's directory"
 cx tar cf - -C /work/check . 2>>"$LOG" | tar xf - -C "$OUT/client-raw/out" 2>>"$LOG"
 case "${PIPESTATUS[*]}" in "0 0") ;; *) no_result "could not copy the client's files out of its Pod" ;; esac
 # ledger_page REPLICA AFTER: one page of that replica's ledger, read at the replica's own address.
 ledger_page() {
-  cx wget -q -O - -T 10 --header "Authorization: Bearer $USAGE_TOKEN" "http://$(replica_host "$1"):8081/usage/records?after=$2&limit=5000" 2>>"$LOG"
+  wget_as "Bearer $USAGE_TOKEN" -q -O - -T 10 "http://$(replica_host "$1"):8081/usage/records?after=$2&limit=5000" 2>>"$LOG"
 }
 # ledger_marks: the highest sequence of every replica, in order; it fails when any replica does not answer.
 ledger_marks() {
