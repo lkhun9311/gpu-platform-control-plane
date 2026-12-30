@@ -114,9 +114,10 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
      * A run that is writing lines at the old version holds the row too ([upsertLinesAt]), so this waits for its chunk
      * and then sees the lines; an update alone would wait and then go on with what it saw before the wait.
      *
-     * @return false when the invoice has a line, is final, or is not at [from] any more
+     * @return false when the invoice has a token line, has GPU lines that [dropGpuLines] does not let go, is final, or
+     *   is not at [from] any more
      */
-    fun repin(key: InvoiceKey, from: Long, to: Long): Boolean {
+    fun repin(key: InvoiceKey, from: Long, to: Long, dropGpuLines: Boolean = false): Boolean {
         jdbc.sql("SELECT 1 FROM invoices WHERE tenant_id = ? AND window_from = ? AND window_to = ? FOR UPDATE")
             .params(key.tenant, utc(key.from), utc(key.to)).query(Int::class.java).optional()
         val moved = jdbc.sql(
@@ -124,12 +125,16 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
             UPDATE invoices i SET price_version = ?
             WHERE i.tenant_id = ? AND i.window_from = ? AND i.window_to = ? AND i.price_version = ? AND NOT i.final
               AND NOT EXISTS (SELECT 1 FROM invoice_lines l WHERE l.tenant_id = i.tenant_id
-                  AND l.window_from = i.window_from AND l.window_to = i.window_to)""",
-        ).params(to, key.tenant, utc(key.from), utc(key.to), from).update() == 1
+                  AND l.window_from = i.window_from AND l.window_to = i.window_to)
+              AND (? OR NOT EXISTS (SELECT 1 FROM invoice_gpu_lines g WHERE g.tenant_id = i.tenant_id
+                  AND g.window_from = i.window_from AND g.window_to = i.window_to))""",
+        ).params(to, key.tenant, utc(key.from), utc(key.to), from, dropGpuLines).update() == 1
         if (moved) {
             // GPU lines do not hold the invoice at its version, because unlike token lines they are rated whole on every
             // attempt; holding it would strand an invoice whose version prices its GPUs and not its first model.
             // They are removed with the move, so the invoice never carries a line priced at a version it left.
+            // The caller passes [dropGpuLines] only when a meter will rate them again in the same run: without one the
+            // move would erase GPU time an earlier attempt found, and the invoice could become final without it.
             for (table in listOf("invoice_gpu_lines", "invoice_gpu_ratings")) {
                 jdbc.sql("DELETE FROM $table WHERE tenant_id = ? AND window_from = ? AND window_to = ?")
                     .params(key.tenant, utc(key.from), utc(key.to)).update()
@@ -178,16 +183,15 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
      * Such an invoice is what a failed rating leaves behind, so these are the windows a later run owes a retry.
      * The second arm is for a day far in the past that a catch-up opened last night: by its window alone it would be
      * outside every later night's reach from the first failure on.
-     * Each comes with the price version its lines were rated at, or null when it holds no line and so follows the run.
+     * Each comes with the price version its token lines were rated at, or null when it holds none and so follows the run.
+     * GPU lines do not count: they are rated again on every attempt, at whatever version the invoice then has.
      */
     fun notFinal(tenants: List<String>, since: Instant, until: Instant): List<Pair<InvoiceKey, Long?>> =
         jdbc.sql(
             """
             SELECT i.tenant_id, i.window_from, i.window_to,
                 CASE WHEN EXISTS (SELECT 1 FROM invoice_lines l WHERE l.tenant_id = i.tenant_id
-                    AND l.window_from = i.window_from AND l.window_to = i.window_to)
-                  OR EXISTS (SELECT 1 FROM invoice_gpu_lines g WHERE g.tenant_id = i.tenant_id
-                    AND g.window_from = i.window_from AND g.window_to = i.window_to) THEN i.price_version END
+                    AND l.window_from = i.window_from AND l.window_to = i.window_to) THEN i.price_version END
             FROM invoices i
             WHERE NOT i.final AND i.tenant_id = ANY (?) AND (i.window_from >= ? OR i.created_at >= ?) AND i.window_to <= ?
             ORDER BY i.window_from, i.tenant_id""",

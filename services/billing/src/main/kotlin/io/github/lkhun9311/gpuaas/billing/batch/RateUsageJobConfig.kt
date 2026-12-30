@@ -191,7 +191,7 @@ class RateUsageJobConfig(
         .build()
 
     @Bean
-    fun openInvoice(store: InvoiceStore, prices: TokenPriceSource): Step = StepBuilder("openInvoice", jobs)
+    fun openInvoice(store: InvoiceStore, prices: TokenPriceSource, meter: GpuMeterSource): Step = StepBuilder("openInvoice", jobs)
         .tasklet({ contribution, chunk ->
             val p = RateParams.of(chunk.stepContext.stepExecution.jobParameters)
             // Refused here, before any row is read, rather than discovered at the first unpriced row.
@@ -201,7 +201,10 @@ class RateUsageJobConfig(
             // that met a model the version does not list, leaves the window bound to a version nothing was rated at.
             // That version can no longer gain the price and no other version would be accepted, so an invoice with no
             // line follows the version asked for; one with a line keeps its version, because its lines are priced by it.
-            if (inv.priceVersion != p.priceVersion && store.repin(p.key, inv.priceVersion, p.priceVersion)) {
+            // GPU lines go with the move only when the meter is there to rate them again in the next step.
+            if (inv.priceVersion != p.priceVersion &&
+                store.repin(p.key, inv.priceVersion, p.priceVersion, dropGpuLines = meter.configured)
+            ) {
                 inv = store.find(p.key) ?: error("invoice ${p.key} vanished after it was moved to version ${p.priceVersion}")
             }
             if (inv.priceVersion != p.priceVersion) {

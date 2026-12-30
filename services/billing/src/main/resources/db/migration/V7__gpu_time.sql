@@ -11,8 +11,9 @@ CREATE TABLE gpu_prices (
 );
 CREATE TRIGGER gpu_prices_append_only BEFORE UPDATE OR DELETE ON gpu_prices
     FOR EACH ROW EXECUTE FUNCTION refuse_rewrite();
-CREATE TRIGGER gpu_prices_frozen_once_used BEFORE INSERT ON gpu_prices
-    FOR EACH ROW EXECUTE FUNCTION refuse_price_of_used_version();
+-- A version that invoices already use may still gain the price of a class it lacks, unlike a token price.
+-- A class without a price is a refusal and never a zero, so no figure of any invoice was made without the price, and an
+-- open invoice whose token lines hold it at a version from before GPU time was rated would otherwise have no way on.
 
 -- NULL on both says that GPU time was not rated for this invoice, which is not the same as none was held.
 ALTER TABLE invoices ADD COLUMN gpu_nanos BIGINT CHECK (gpu_nanos >= 0);

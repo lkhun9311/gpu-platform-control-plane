@@ -36,7 +36,9 @@ import org.springframework.test.web.servlet.get
  * Mutation that turns the second red: do not fail the step on a refusal in `rateGpuTime`.
  * Mutation that turns the fourth red: run `rateUsage` before `rateGpuTime` in `rateUsageJob`.
  * Mutation that turns the fifth red: drop the `invoice_gpu_lines_frozen_when_final` trigger from V7.
- * Mutation that turns the seventh red: leave the GPU rows in place in `InvoiceStore.repin`.
+ * Mutation that turns the seventh red: leave the GPU rows in place in `InvoiceStore.repin`, or let it move an invoice
+ * with GPU lines whatever `dropGpuLines` says.
+ * Mutation that turns the one after it red: freeze `gpu_prices` once its version is used, as `token_prices` is.
  * Mutation that turns the last red: drop the check for GPU lines of an earlier attempt from `rateGpuTime`.
  * Mutation that turns the eighth red: drop the `invoices_gpu_figures_match_lines` trigger from V7.
  * Mutation that turns the ninth red: drop the coverage CHECK from `invoice_gpu_ratings` in V7.
@@ -308,8 +310,19 @@ class GpuInvoiceTest : PostgresTest() {
         assertThat(run(key, 2007).status).isEqualTo(BatchStatus.FAILED)
         assertThat(gpuLines(key.tenant)).hasSize(1)
 
+        // A scheduled retry follows the run's version for it, because it holds no token line.
+        assertThat(store.notFinal(listOf(key.tenant), from, to)).containsExactly(key to null)
+
+        // Without a meter nothing would rate the lines again, so the move is refused and they stay.
+        assertThat(store.repin(key, 2007, 2008)).isFalse()
+        meter.reset()
+        val unmetered = run(key, 2008)
+        assertThat(unmetered.allFailureExceptions.joinToString { it.toString() }).contains("is rated with price version 2007, not 2008")
+        assertThat(gpuLines(key.tenant)).hasSize(1)
+        meter.set(key.tenant) { page(it, listOf(held("pod-uid-7", 1, from.plusSeconds(100), 50))) }
+
         // The move itself leaves no line priced at the version the invoice left.
-        assertThat(store.repin(key, 2007, 2008)).isTrue()
+        assertThat(store.repin(key, 2007, 2008, dropGpuLines = true)).isTrue()
         assertThat(gpuLines(key.tenant)).isEmpty()
         assertThat(store.gpuRating(key)).isNull()
         assertThat(store.repin(key, 2008, 2007)).isTrue()
@@ -322,6 +335,33 @@ class GpuInvoiceTest : PostgresTest() {
         assertThat(store.find(key)!!.priceVersion).isEqualTo(2008)
         // 50 s of one GPU at 0.0005 USD per GPU-second.
         assertThat(store.gpuRating(key)!!.usdExact).isEqualByComparingTo(BigDecimal("0.025"))
+    }
+
+    @Test
+    fun `a version an open invoice holds token lines at gains a GPU price and the invoice finishes, and no price is rewritten`() {
+        val (from, to) = sep(21)
+        val key = InvoiceKey("gpu-upgraded", from, to)
+        version(2012, gpu = false)
+        fake.set(key.tenant, rows(from, 2))
+        seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 2012, "1400")
+        // As before GPU time was rated: no meter, token lines written, and the attempt dies at the reconciliation.
+        fake.onTotals = { error("the control API is away") }
+        assertThat(run(key, 2012).status).isEqualTo(BatchStatus.FAILED)
+        assertThat(store.entryIds(key)).hasSize(2)
+        fake.onTotals = null
+        meter.set(key.tenant) { page(it, listOf(held("pod-uid-12", 1, from.plusSeconds(100), 50))) }
+        assertThat(run(key, 2012).status).isEqualTo(BatchStatus.FAILED)
+        assertThat(lastReason(key)).contains("has no price in this price version")
+
+        jdbc.sql("INSERT INTO gpu_prices VALUES (2012, ?, 0.000277778)").param(gpuClass).update()
+
+        assertThat(run(key, 2012).status).isEqualTo(BatchStatus.COMPLETED)
+        assertThat(store.find(key)!!.final).isTrue()
+        assertThat(store.gpuRating(key)!!.gpuNanos).isEqualTo(50_000_000_000L)
+        assertThatThrownBy { jdbc.sql("UPDATE gpu_prices SET usd_per_gpu_second = 1 WHERE version = 2012").update() }
+            .isInstanceOf(Exception::class.java)
+        assertThatThrownBy { jdbc.sql("INSERT INTO gpu_prices VALUES (2012, ?, 1)").param(gpuClass).update() }
+            .hasMessageContaining("duplicate key")
     }
 
     @Test
