@@ -117,9 +117,41 @@ A not-final invoice is retried while its window, or the day it was made, is insi
 To bill earlier days, move the day back: `UPDATE tenant_billing_starts SET start_day = '2026-11-01' WHERE tenant_id = 'load'`.
 The catch-up has no limit on how far back it reaches, and a backlog longer than the Pod's deadline continues the next night.
 
+### GPU time
+
+With `BILLING_GPU_METER_URL` set, a run reads the operator's GPU meter export for the tenant and window before it rates
+any token row, and writes one line per pod that held GPUs in the window (`invoice_gpu_lines`).
+A line is the pod's GPUs times the nanoseconds it held them inside the window times the price of its GPU class in USD
+per GPU-second (`gpu_prices`, at most nine decimal places), which is exact at eighteen places.
+The invoice's exact amount is the sum of its token lines, its GPU lines and its settlements, and it is rounded once.
+`GET /invoices/{tenant}` answers the GPU part under `gpu`, with subtotals by the evidence for each pod's end.
+
+The window is not rated, and the invoice stays open with every reason recorded by name, when:
+
+- the meter's coverage does not hold the window from end to end, so a stretch it did not record is never read as zero;
+- the meter saw a pod it could not time, or a row has no end and nothing vouches for it at the window's end;
+- the GPU class has no price in the invoice's price version.
+
+A retry reads the ledger again, so the invoice finalizes once the ledger covers the window.
+A stretch the ledger never recorded stays a refusal: there is no decision yet by which an administrator closes such a
+window, as there is for token rows that were lost.
+The GPU class is the resource name the meter counts (`nvidia.com/gpu`), which is all the ledger supplies today.
+Without the URL no GPU time is rated: the invoice's GPU figures are NULL and `gpu` is null, which is not zero.
+An invoice that was final before the URL was set stays as it is.
+
+| Rule | Where it is enforced |
+|---|---|
+| A line's amount is its GPU-nanoseconds times its price | CHECKs on `invoice_gpu_lines` |
+| A rating's coverage holds its window | CHECK on `invoice_gpu_ratings` |
+| A final invoice's GPU figures are the sums of its lines | trigger `invoices_gpu_figures_match_lines` |
+| The GPU rows of a final invoice do not change | triggers on `invoice_gpu_lines` and `invoice_gpu_ratings` |
+| A GPU price is not changed once written | trigger on `gpu_prices` |
+
+`hack/gpu-invoice-kind.sh` rehearses a held GPU and a dropped stretch on kind with simulated GPUs.
+
 ## Tests
 
-91 tests: `MissedDayCatchUpTest` (10, a night that never ran and the billing start day), `SettledWindowTest` (7, a window closed by an administrator's decision), `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (17), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
+113 tests: `GpuInvoiceTest` (10, GPU lines, refusals and frozen rows against Postgres), `GpuRatingTest` (8, the rating rules), `GpuMeterContractTest` (4, the operator's golden page and the HTTP source), `MissedDayCatchUpTest` (10, a night that never ran and the billing start day), `SettledWindowTest` (7, a window closed by an administrator's decision), `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (17), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
 `InvoiceApiTest` (9), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
 `StaleAfterDeadlineTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
