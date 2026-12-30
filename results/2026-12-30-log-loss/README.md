@@ -7,3 +7,7 @@ The table and what it means are in [the design](../../docs/superpowers/specs/202
 `provenance.txt` names the commit and the node image.
 The request rows, ledgers and stored lines are left out because they hold 2.6 GB, so the score cannot be recomputed from this folder alone.
 `SHA256SUMS` lists all of them.
+
+The scorer was made stricter after the run: once the store has answered, a question that fails no longer counts as watching it.
+The run was scored again from the same evidence, and every verdict stayed the same.
+`score.txt` came out the same to the byte.
