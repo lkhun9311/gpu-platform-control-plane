@@ -127,6 +127,7 @@ def judge(scenario, d):
             if not at:
                 shares.append({"weight": step["weight"], "share": None, "of": 0})
                 continue
+            covered("while weight %d was measured" % step["weight"], min(at) + 2, max(at) - 1)
             s, n = share(window(rows, min(at) + 2, max(at) - 1), lambda r: r["said"] == "candidate")
             shares.append({"weight": step["weight"], "share": s, "of": n})
         figures["candidateShareByStep"] = shares

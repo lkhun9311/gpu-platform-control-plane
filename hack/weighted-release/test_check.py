@@ -62,6 +62,24 @@ def frozen_run(d, silent_from=99, last=30):
     write(d, "status-frozen.json", {"heldUntil": T0 + 20, "record": {"phase": "frozen", "verdicts": verdicts}})
 
 
+def good_run(d, silent=(0, 0)):
+    """A release that passed 10, 50 and 100 in steps of 25 seconds, with the client silent between the two given seconds."""
+    steps = [{"weight": w, "observe": 1} for w in (10, 50, 100)]
+    rows = []
+    for i in range(1800):
+        s = i * 0.05
+        w = steps[min(int(s // 25), 2)]["weight"]
+        if not silent[0] <= s < silent[1]:
+            rows.append({"sent": T0 + s, "ended": T0 + s + 0.01, "status": 200, "said": "candidate" if i % 10 < w / 10 else "stable"})
+    write(d, "rows.jsonl", rows)
+    write(d, "timeline.jsonl", [{"at": T0 + s, "weight": "%d/d/good.%d" % (steps[min(s // 25, 2)]["weight"], 2 * min(s // 25, 2) + 1)} for s in range(76)])
+    write(d, "driver-events.jsonl", [])
+    write(d, "loadgen.exit", 0)
+    write(d, "status-final.json", {"weight": 100, "affected": 0, "record": {
+        "plan": {"steps": steps}, "phase": "completed", "since": at(75),
+        "verdicts": [{"step": i, "epoch": "good.%d" % (2 * i + 1), "verdict": "pass"} for i in range(3)]}})
+
+
 class CheckTest(unittest.TestCase):
     def judge(self, scenario, **kw):
         with tempfile.TemporaryDirectory() as d:
@@ -115,6 +133,13 @@ class CheckTest(unittest.TestCase):
                     loadgen.main()
             self.assertEqual(e.exception.code, 4)
             self.assertLess(len(calls), 20)
+
+    # Mutation that turns this red: drop covered from the loop over the steps.
+    def test_a_silent_client_inside_a_measured_step_fails(self):
+        for silent, failed in (((0, 0), []), ((8, 18), ["while weight 10 was measured"]), ((60, 63), ["while weight 100 was measured"])):
+            with tempfile.TemporaryDirectory() as d:
+                good_run(d, silent)
+                self.assertEqual([c.split("seconds ", 1)[-1] for c in self.failed(check.judge("good", d))], failed)
 
     def test_a_larger_share_than_the_weight_allows_fails(self):
         name = "before the rollback the client's failed answers are at most the first weight's share of its requests, and one for each gateway process"

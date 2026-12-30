@@ -22,6 +22,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 
+# The Kubernetes minor that EKS runs, so a pass here says something about it.
+NODE_IMAGE=kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
 CLUSTER=${CLUSTER:-weighted-release-$(date -u +%H%M%S)-$$}
 KCTX=kind-$CLUSTER
 NS=gpu-platform-control-plane-system
@@ -143,7 +145,7 @@ nodes:
       - {hostPath: $OWNER_DIR, containerPath: /weighted-release-owner, readOnly: true}
 YAML
 CREATING=1
-run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" --kubeconfig "$KUBECONFIG" --retain \
+run kind create cluster --name "$CLUSTER" --image "$NODE_IMAGE" --config "$WORK/kind.yaml" --kubeconfig "$KUBECONFIG" --retain \
   || die "kind create; a node without this run's mount is not touched"
 NODE_ID=$(node_id) || NODE_ID=
 [ -n "$NODE_ID" ] || die "find a node of $CLUSTER that mounts $OWNER_DIR; whatever holds the name is left up"
