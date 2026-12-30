@@ -32,6 +32,9 @@ import (
 //
 // The trainingQuota rule sits here rather than on the field because the field is omitempty: false is never stored, and a rule on an absent field is not evaluated, so false-to-true would pass unchecked.
 // +kubebuilder:validation:XValidation:rule="(has(self.trainingQuota) && self.trainingQuota) == (has(oldSelf.trainingQuota) && oldSelf.trainingQuota)",message="trainingQuota is immutable: delete the policy, drain the namespace's GPU workloads, and create it again in the other mode"
+// +kubebuilder:validation:XValidation:rule="!has(self.limits.classes) || (has(self.trainingQuota) && self.trainingQuota)",message="limits.classes needs trainingQuota: only the Kueue queue counts GPUs by class"
+// +kubebuilder:validation:XValidation:rule="has(self.limits.classes) == has(oldSelf.limits.classes)",message="the choice between one plain limit and limits.classes is fixed at creation: delete the policy, drain the namespace's GPU workloads, and create it again"
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.limits.classes) || !has(self.limits.classes) || oldSelf.limits.classes.all(o, self.limits.classes.exists(n, n.class == o.class))",message="a class cannot be taken out of limits.classes: set its gpuCount to 0 instead"
 type GPUQuotaPolicySpec struct {
 	// tenant is the logical tenant (team/org) this policy applies to.
 	//
@@ -60,13 +63,10 @@ type GPUQuotaPolicySpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="targetNamespace is immutable"
 	TargetNamespace string `json:"targetNamespace"`
 
-	// gpuClass records the GPU class (e.g. "l40s") this policy is intended for.
+	// gpuClass is a note of the GPU class (e.g. "l40s") this policy was written for.
 	//
-	// Empty means all classes.
-	//
-	// NOTE: per-class quota scoping is not yet enforced.
-	//
-	// This milestone caps a single aggregate ceiling (requests.nvidia.com/gpu) regardless of class; the field is recorded for a later milestone that will enforce per-class resource keys (see the gpuClass note in the reconciler).
+	// Nothing reads it.
+	// Quota by class is set in limits.classes, and a policy without that list caps cards of every class together.
 	// +optional
 	GPUClass string `json:"gpuClass,omitempty"`
 
@@ -104,10 +104,48 @@ type GPUQuotaRateLimit struct {
 }
 
 // GPUQuotaLimits is the quota ceiling for a tenant.
+//
+// The sum rule keeps gpuCount true for every reader that knows only the plain number.
+// +kubebuilder:validation:XValidation:rule="!has(self.classes) || self.gpuCount == self.classes.map(c, c.gpuCount).sum()",message="gpuCount must equal the sum of classes[].gpuCount"
 type GPUQuotaLimits struct {
 	// gpuCount is the maximum number of GPUs (nvidia.com/gpu) allowed.
 	//
+	// With classes set it is their sum.
+	//
 	// Locally this is backed by simulated capacity, not real hardware.
+	// +kubebuilder:validation:Minimum=0
+	// +required
+	GPUCount int32 `json:"gpuCount"`
+
+	// classes splits the ceiling by GPU class, for a policy with trainingQuota.
+	//
+	// Without it the tenant may hold gpuCount cards of any class, and a job's class does not decide where it runs.
+	// With it each class has its own ceiling, a job is charged to the class it names and runs only on nodes of that class, and a job naming a class that is not listed waits.
+	// A Pod that names no class fits none of them and waits too; serving Pods are in that position today.
+	//
+	// Each class must be one a ResourceFlavor defines (internal/gpuclass), or the policy is Degraded.
+	//
+	// Whether the list is set is fixed at creation, and a class cannot be taken out of it.
+	// Kueue does not evict a running workload when its flavor leaves the queue, and stops counting it against the quotas that remain.
+	// Set a class to 0 to stop admitting it.
+	// +optional
+	// +listType=map
+	// +listMapKey=class
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=16
+	Classes []GPUClassLimit `json:"classes,omitempty"`
+}
+
+// GPUClassLimit is the ceiling for one GPU class.
+type GPUClassLimit struct {
+	// class is the GPU class, as a job names it in spec.gpuClass.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`
+	Class string `json:"class"`
+
+	// gpuCount is the maximum number of GPUs of this class.
 	// +kubebuilder:validation:Minimum=0
 	// +required
 	GPUCount int32 `json:"gpuCount"`

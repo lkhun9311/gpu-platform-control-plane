@@ -19,6 +19,8 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -33,6 +35,7 @@ import (
 	kueuev1beta1 "sigs.k8s.io/kueue/apis/kueue/v1beta1"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gpuclass"
 )
 
 const (
@@ -41,10 +44,14 @@ const (
 	// One shared cohort is what makes cross-tenant borrowing and reclaim coherent: an idle tenant's nominal quota can be lent within the cohort and reclaimed by preemption when its owner submits.
 	kueueCohort = "gpu-platform"
 
-	// kueueFlavor is the shared ResourceFlavor every tenant ClusterQueue references.
+	// kueueFlavor is the shared ResourceFlavor the ClusterQueue of a policy with one plain limit references.
 	//
 	// The flavor is a static fixture shared across tenants, so this controller references it by name and never creates or owns it.
-	kueueFlavor = "gpu"
+	// A policy with limits.classes references the class flavors instead, which are fixtures of the same kind.
+	kueueFlavor = gpuclass.PlainFlavor
+
+	// reasonGPUClassUnknown marks a policy that sets a limit for a class no well formed ResourceFlavor defines.
+	reasonGPUClassUnknown = "GPUClassUnknown"
 
 	// reasonKueueConflict marks a deterministic failure to adopt a Kueue queue this policy does not own.
 	reasonKueueConflict = "KueueQueueConflict"
@@ -66,8 +73,6 @@ func kueueQueueName(tenant string) string {
 //
 // It leaves server-defaulted fields (queueingStrategy, stopPolicy, flavorFungibility) untouched, so drift detection compares like with like and does not fight the apiserver in an update loop.
 func applyClusterQueueSpec(cq *kueuev1beta1.ClusterQueue, policy *platformv1.GPUQuotaPolicy) {
-	quota := resource.NewQuantity(int64(policy.Spec.Limits.GPUCount), resource.DecimalSI)
-
 	cq.Spec.Cohort = kueuev1beta1.CohortReference(kueueCohort)
 	// Only the tenant's own namespace may admit into its queue: an empty selector let a LocalQueue in any namespace
 	// spend this tenant's quota.
@@ -80,13 +85,7 @@ func applyClusterQueueSpec(cq *kueuev1beta1.ClusterQueue, policy *platformv1.GPU
 	}}}
 	cq.Spec.ResourceGroups = []kueuev1beta1.ResourceGroup{{
 		CoveredResources: []corev1.ResourceName{kueueGPUResource},
-		Flavors: []kueuev1beta1.FlavorQuotas{{
-			Name: kueuev1beta1.ResourceFlavorReference(kueueFlavor),
-			Resources: []kueuev1beta1.ResourceQuota{{
-				Name:         kueueGPUResource,
-				NominalQuota: *quota,
-			}},
-		}},
+		Flavors:          flavorQuotas(&policy.Spec.Limits),
 	}}
 
 	if cq.Spec.Preemption == nil {
@@ -96,6 +95,71 @@ func applyClusterQueueSpec(cq *kueuev1beta1.ClusterQueue, policy *platformv1.GPU
 	cq.Spec.Preemption.WithinClusterQueue = kueuev1beta1.PreemptionPolicyLowerPriority
 }
 
+// flavorQuotas is the GPU quota of the tenant's ClusterQueue, one entry for each flavor it may use.
+//
+// A policy with one plain limit gets the plain flavor alone, exactly as before class limits existed.
+// That is what keeps such a policy admitting what it admitted: the plain flavor matches every node and every Pod.
+//
+// A policy with class limits gets one flavor for each class and not the plain one.
+// Kueue keeps quota by flavor, so cards of one class are never charged to, borrowed from or preempted for another.
+// Leaving the plain flavor out is what makes a Pod that names no class wait, where it would otherwise spend a ceiling no class owns.
+//
+// The classes are sorted, so the same policy always renders the same list and the drift check does not rewrite the queue for an order.
+func flavorQuotas(limits *platformv1.GPUQuotaLimits) []kueuev1beta1.FlavorQuotas {
+	one := func(flavor string, count int32) kueuev1beta1.FlavorQuotas {
+		return kueuev1beta1.FlavorQuotas{
+			Name: kueuev1beta1.ResourceFlavorReference(flavor),
+			Resources: []kueuev1beta1.ResourceQuota{{
+				Name:         kueueGPUResource,
+				NominalQuota: *resource.NewQuantity(int64(count), resource.DecimalSI),
+			}},
+		}
+	}
+	if len(limits.Classes) == 0 {
+		return []kueuev1beta1.FlavorQuotas{one(kueueFlavor, limits.GPUCount)}
+	}
+	classes := slices.Clone(limits.Classes)
+	slices.SortFunc(classes, func(a, b platformv1.GPUClassLimit) int { return strings.Compare(a.Class, b.Class) })
+	out := make([]kueuev1beta1.FlavorQuotas, 0, len(classes))
+	for _, c := range classes {
+		out = append(out, one(gpuclass.FlavorName(c.Class), c.GPUCount))
+	}
+	return out
+}
+
+// classFlavorProblem says why the policy's class limits cannot be published, or "" when they can.
+//
+// Kueue reports a missing flavor on the ClusterQueue, and says nothing about a flavor that exists and has lost its node label or its taint.
+// Such a flavor would charge the class and place the Pod anywhere, so the policy is refused here before its queue is written.
+func (r *GPUQuotaPolicyReconciler) classFlavorProblem(ctx context.Context, policy *platformv1.GPUQuotaPolicy) (string, error) {
+	var problems []string
+	for _, c := range policy.Spec.Limits.Classes {
+		var rf kueuev1beta1.ResourceFlavor
+		switch err := r.Get(ctx, types.NamespacedName{Name: gpuclass.FlavorName(c.Class)}, &rf); {
+		case apierrors.IsNotFound(err):
+			problems = append(problems, fmt.Sprintf("no ResourceFlavor %s defines class %s", gpuclass.FlavorName(c.Class), c.Class))
+		case err != nil:
+			return "", err
+		default:
+			if class, err := gpuclass.Of(&rf); err != nil {
+				problems = append(problems, err.Error())
+			} else if class != c.Class {
+				problems = append(problems, fmt.Sprintf("ResourceFlavor %s does not define class %s", rf.Name, c.Class))
+			}
+		}
+	}
+	if len(problems) == 0 {
+		return "", nil
+	}
+	known, err := gpuclass.Known(ctx, r.Client)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("limits.classes cannot be published: %s; known classes: [%s]",
+		strings.Join(problems, "; "), strings.Join(known, ", ")), nil
+}
+
+// +kubebuilder:rbac:groups=kueue.x-k8s.io,resources=resourceflavors,verbs=get;list;watch
 // +kubebuilder:rbac:groups=kueue.x-k8s.io,resources=clusterqueues,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups=kueue.x-k8s.io,resources=localqueues,verbs=get;list;watch;create;update;delete
 
@@ -116,6 +180,16 @@ func (r *GPUQuotaPolicyReconciler) syncKueueTrainingQuota(ctx context.Context, p
 	}
 
 	name := kueueQueueName(policy.Spec.Tenant)
+
+	// Checked before the queue is written, so a class limit that cannot hold leaves the queue as it was.
+	problem, err := r.classFlavorProblem(ctx, policy)
+	if err != nil {
+		return ctrl.Result{}, false, err
+	}
+	if problem != "" {
+		res, err := r.markDegraded(ctx, policy, reasonGPUClassUnknown, problem)
+		return res, true, err
+	}
 
 	// Sync the cluster-scoped ClusterQueue.
 	//
