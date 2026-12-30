@@ -81,7 +81,7 @@ The work is two parts, and the first is finished before the second starts.
 - Go: coverage spans across a pause; export golden; token refusal; over-limit refusal.
 - Contract: the Go golden page is parsed by the Kotlin reader.
 - One mutation per new guard, run and seen caught.
-- Kind check `hack/gpu-invoice-kind.sh`: one simulated GPU held for a known time gives a line of that time times the price. Written, not run in this round.
+- Kind check `hack/gpu-invoice-kind.sh`: one simulated GPU held for a known time gives a line of that time times the price, and a span without the meter keeps the invoice open. Run once: `results/billing-e2e-kind/20261230T043124Z`.
 
 ## Review of this design, 2026-12-30
 
