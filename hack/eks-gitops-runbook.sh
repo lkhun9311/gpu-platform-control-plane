@@ -41,6 +41,8 @@ if [[ ! -f "$REPO/config/argocd/root.yaml" ]]; then
 fi
 # shellcheck source=hack/lib/deploy-pin.sh
 . "$ROOT/hack/lib/deploy-pin.sh"
+# shellcheck source=hack/lib/argocd-children.sh
+. "$ROOT/hack/lib/argocd-children.sh"
 
 # CONTEXT must be named. Inheriting the current one is how this runbook first pointed at kind-ckad.
 #
@@ -110,10 +112,7 @@ for item in doc.get("items", []):
 # "Some new Application appeared" is not the claim and never was: the root itself appears, and so would an
 # Application created by anything else at the same time. The claim is that the set this repository declares
 # exists on the cluster.
-expected_children() {
-  grep -h '^  name:' "$REPO"/config/argocd/*.yaml 2>/dev/null |
-    awk '{print $2}' | grep -v '^gpu-platform-root$' | sort -u
-}
+expected_children() { argocd_children "$REPO/config/argocd"; }
 
 apply() {
   say "context: $CONTEXT"
