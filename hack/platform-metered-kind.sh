@@ -215,7 +215,7 @@ k get pods -A -o wide >"$OUT/pods-after-install.txt" 2>&1
 log "installed: $(grep '^apply: every wave' "$LOG" | tail -1)"
 
 step "6. requests followed to their invoice"
-STUB_IMAGE="benchharness:$TAG" bash hack/platform-metered/follow-request.sh "$KCTX" "$OUT/request"
+FRESH_INSTALL=yes STUB_IMAGE="benchharness:$TAG" bash hack/platform-metered/follow-request.sh "$KCTX" "$OUT/request"
 rc=$?
 # No verdict in the record is no result, whatever the check's exit says.
 verdict=$(jq -er '.verdict' "$OUT/request/verdict.json" 2>>"$LOG") || verdict=""

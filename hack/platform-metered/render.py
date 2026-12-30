@@ -287,11 +287,23 @@ def applications(docs):
     return {d["metadata"]["name"]: d for d in docs if d["kind"] == "Application"}
 
 
+def holdcap_files(directory):
+    """The YAML files under a directory that ask for HoldCap admission."""
+    found = []
+    for base, _, names in sorted(os.walk(directory)):
+        for n in sorted(names):
+            if n.endswith((".yaml", ".yml")):
+                with open(os.path.join(base, n), encoding="utf-8") as f:
+                    if re.search(r"^\s*mode:\s*[\"']?HoldCap\b", f.read(), re.M):
+                        found.append(n)
+    return found
+
+
 def roots(default, metered, repo):
-    """The default root is as it was, and the metered root is it with the gateway replaced by the platform."""
+    """The default root is as it was, and the metered root is it with the platform in place of the gateway and of the HoldCap engines."""
     problems = []
     a, b = applications(default), applications(metered)
-    gone = {"gpu-platform-root", "gpu-platform-gateway"}
+    gone = {"gpu-platform-root", "gpu-platform-gateway", "gpu-platform-serving", "gpu-platform-samples"}
     new = {"gpu-platform-metered-root", "gpu-platform-metered"}
     if not gone <= set(a):
         problems.append("roots: config/argocd no longer declares %s" % ", ".join(sorted(gone - set(a))))
@@ -318,6 +330,9 @@ def roots(default, metered, repo):
     for name, path in sorted(pb.items()):
         if path and re.fullmatch(r"config/gateway(-[a-z-]+)?", path):
             problems.append("roots: %s of the metered root deploys %s beside the metered platform" % (name, path))
+        if path and holdcap_files(os.path.join(repo, path)):
+            problems.append("roots: %s of the metered root deploys an engine with HoldCap, which gateways that share their counts refuse: %s" % (
+                name, ", ".join(holdcap_files(os.path.join(repo, path)))))
         if path and not os.path.isfile(os.path.join(repo, path, "kustomization.yaml")):
             problems.append("roots: %s deploys %s, which holds no kustomization.yaml" % (name, path))
     return problems

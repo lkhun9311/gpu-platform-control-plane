@@ -23,6 +23,7 @@
 #   - a price version and an exchange rate in billing's database, marked as a rehearsal's;
 #   - a client namespace of its own, which it deletes when it ends.
 #
+#   FRESH_INSTALL=yes          required: the caller says that nobody else uses this install, now or while the check runs
 #   REQUESTS=4 CONCURRENCY=2   the load; each request has its own id and prompt length
 #   STUB_IMAGE=...             the engine image, which the kind script builds as benchharness:platform-metered
 #   SETTLE_AFTER_S=10          how long billing waits after the window before it treats it as settled
@@ -57,6 +58,8 @@ KRW_PER_USD=1400.000000
 
 refuse() { echo "follow-request: $*" >&2; exit 2; }
 [ $# = 2 ] && [ -n "$KCTX" ] && [ -n "$OUT" ] || refuse "usage: follow-request.sh CONTEXT OUT"
+# The counts below see a tenant that is there and not one that joins a moment later, so the caller vouches for the install.
+[ "${FRESH_INSTALL:-}" = yes ] || refuse "set FRESH_INSTALL=yes for an install nobody else uses; the price and the rate this check writes would bill every tenant of it"
 [[ $REQUESTS =~ ^[0-9]+$ ]] && [ "$REQUESTS" -ge 1 ] && [ "$REQUESTS" -le 1000 ] || refuse "REQUESTS must be a whole number from 1 to 1000, got '$REQUESTS'"
 [[ $CONCURRENCY =~ ^[0-9]+$ ]] && [ "$CONCURRENCY" -ge 1 ] && [ "$CONCURRENCY" -le "$REQUESTS" ] ||
   refuse "CONCURRENCY must be a whole number from 1 to REQUESTS, got '$CONCURRENCY'"
@@ -186,11 +189,9 @@ api POST /api/v1/tenants "{\"id\":\"$TENANT\",\"displayName\":\"Platform check\"
 
 step "4. the tenant's policy and a stub engine"
 # create and not apply, so an object of one of these names that is already there stays as it is and ends the check.
-k create -f - >>"$LOG" 2>&1 <<EOF || no_result "could not create the tenant's namespace, policy and engine"
-apiVersion: v1
-kind: Namespace
-metadata: {name: $SERVING_NS}
----
+# The namespace goes first and alone: one create of all three would go on into a namespace that somebody else has.
+k create namespace "$SERVING_NS" >>"$LOG" 2>&1 || no_result "could not create the tenant's namespace $SERVING_NS, so nothing was put into it"
+k create -f - >>"$LOG" 2>&1 <<EOF || no_result "could not create the tenant's policy and engine"
 apiVersion: platform.lkhun9311.github.io/v1
 kind: GPUQuotaPolicy
 metadata: {name: $TENANT-quota}
@@ -259,6 +260,9 @@ RATE_DATE=$(date -u -d yesterday +%Y-%m-%d)
 seeded=$(bpsql "SELECT (SELECT count(*) FROM token_price_versions) + (SELECT count(*) FROM fx_rates) + (SELECT count(*) FROM invoices)" 2>>"$LOG") ||
   no_result "cannot read whether billing is in use"
 [ "$seeded" = 0 ] || no_result "billing already holds $seeded price version(s), rate(s) and invoice(s); this check seeds its own on a fresh install only"
+# The engine and the migrations take minutes, and a tenant that joined meanwhile would be billed at the made-up price.
+others=$(cpsql "SELECT count(*) FROM tenants WHERE id <> '$TENANT'" 2>>"$LOG") || no_result "cannot count the other tenants again before the price is written"
+[ "$others" = 0 ] || no_result "$others other tenant(s) joined while the check was preparing, so no price was written"
 bpsql "BEGIN;
 INSERT INTO token_price_versions (version, description) VALUES ($PRICE_VERSION, 'platform check price, not a list price');
 INSERT INTO token_prices (version, model, input_usd_per_mtok, output_usd_per_mtok) VALUES ($PRICE_VERSION, '$MODEL', $PRICE_IN, $PRICE_OUT);

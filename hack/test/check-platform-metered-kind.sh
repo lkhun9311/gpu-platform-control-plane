@@ -75,7 +75,7 @@ in_fake() {
   : >>"$d/calls"
   RC=0
   env PATH="$FAKES:$PATH" FAKE_STATE="$d/state" FAKE_CALLS="$d/calls" FAKE_SCENARIO="$scenario" TMPDIR="$d/tmp" \
-    KUBECONFIG="$d/kubeconfig" SETTLE_AFTER_S=1 LEDGER_POLL=1 LEDGER_WAIT=6 CAUGHT_UP_WAIT=4 READY_WAIT=5 "$@" >"$d/out.txt" 2>&1 </dev/null || RC=$?
+    KUBECONFIG="$d/kubeconfig" FRESH_INSTALL=yes SETTLE_AFTER_S=1 LEDGER_POLL=1 LEDGER_WAIT=6 CAUGHT_UP_WAIT=4 READY_WAIT=5 "$@" >"$d/out.txt" 2>&1 </dev/null || RC=$?
 }
 REASON=""
 no() { REASON=$*; return 1; }
@@ -225,6 +225,17 @@ t_follow_tenant_objects() {
   none "$1" tenant-objects && ! grep -q '/keys' "$D/calls" && ! grep -qE ' apply .*-f -' "$D/calls" ||
     { REASON=${REASON:-"it went on, or applied, over an object that was there"}; return 1; }
 }
+t_follow_namespace_there() {
+  none "$1" namespace-there && ! grep -qE ' create -f -| apply .*-f -' "$D/calls" ||
+    { REASON=${REASON:-"it put objects into a namespace that was there"}; return 1; }
+}
+t_follow_tenant_joins() { none "$1" tenant-joins && ! grep -q INSERT "$D/calls" || { REASON=${REASON:-"it priced a tenant that joined meanwhile"}; return 1; }; }
+# t_follow_not_vouched TREE: without the caller's word that the install is unused, nothing is asked of the cluster.
+t_follow_not_vouched() {
+  fresh
+  in_fake "$D" pass env -u FRESH_INSTALL bash "$1/hack/platform-metered/follow-request.sh" ctx "$D/record"
+  [ "$RC" = 2 ] && [ ! -s "$D/calls" ] || { no "exit $RC, or a call, without FRESH_INSTALL"; return 1; }
+}
 t_follow_not_kind() { none "$1" not-kind && ! grep -qE ' (apply|create|run|exec) ' "$D/calls" || { REASON=${REASON:-"it changed a cluster that is not kind"}; return 1; }; }
 t_follow_engine_down() { none "$1" engine-down; }
 t_follow_no_platform() { none "$1" no-platform; }
@@ -330,7 +341,8 @@ SECRETS="t_secrets_made t_secrets_keep_existing t_secrets_lookup t_secrets_new_d
 APPLY="t_apply_order t_apply_stops t_apply_needs_waves"
 FOLLOW="t_follow_pass t_follow_no_invoice t_follow_open_invoice t_follow_wrong_amount t_follow_missing_line t_follow_replica_not_read
   t_follow_job_failed t_follow_client_refused t_follow_ledger_down t_follow_ledger_down_late t_follow_no_key t_follow_engine_down t_follow_no_platform t_follow_keeps_records
-  t_follow_tenant_objects t_follow_tenants_there t_follow_no_count t_follow_billing_used t_follow_not_kind"
+  t_follow_tenant_objects t_follow_tenants_there t_follow_no_count t_follow_billing_used t_follow_not_kind t_follow_namespace_there t_follow_tenant_joins
+  t_follow_not_vouched"
 KIND="t_kind_pass t_kind_fail_is_one t_kind_setup_is_two t_kind_name_taken t_kind_other_cluster t_kind_dirty t_kind_memory
   t_kind_create_fails t_kind_keep t_kind_undeleted t_kind_no_verdict t_kind_bad_render"
 case ${ONLY:-all} in
@@ -407,6 +419,9 @@ mutant t_follow_tenants_there "$FR" '[ "$used" = 0 ] || no_result' 'true || no_r
 mutant t_follow_no_count "$FR" 'no_result "cannot count the control API' 'true "cannot count the control API'
 mutant t_follow_billing_used "$FR" '[ "$seeded" = 0 ] || no_result' 'true || no_result'
 mutant t_follow_tenant_objects "$FR" 'k create -f - >>"$LOG" 2>&1 <<EOF' 'k apply -f - >>"$LOG" 2>&1 <<EOF'
+mutant t_follow_namespace_there "$FR" '|| no_result "could not create the tenant'"'"'s namespace $SERVING_NS' '|| true "could not create the tenant'"'"'s namespace $SERVING_NS'
+mutant t_follow_tenant_joins "$FR" '[ "$others" = 0 ] || no_result' 'true || no_result'
+mutant t_follow_not_vouched "$FR" '[ "${FRESH_INSTALL:-}" = yes ] || refuse' 'true || refuse'
 mutant t_follow_not_kind "$FR" '[ "$nodes" = kind ] || no_result' 'true || no_result'
 mutant t_follow_not_kind "$FR" 'length > 0 and all then' 'length > 0 and any then'
 mutant t_follow_pass "$FR" 'select(.tenant == $t) | ' ''

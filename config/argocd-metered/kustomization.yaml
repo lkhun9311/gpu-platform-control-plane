@@ -1,8 +1,11 @@
 # The Argo CD root for the metered platform, beside config/argocd and built from it.
 #
 # config/argocd is taken whole, so an Application added there arrives here without an edit.
-# Two of its objects are removed: gpu-platform-root, which would deploy config/argocd itself, and gpu-platform-gateway,
-# whose single gateway keeps no ledger and would serve behind the same Service as the metered replicas.
+# Four of its objects are removed.
+# gpu-platform-root would deploy config/argocd itself.
+# gpu-platform-gateway is a single gateway that keeps no ledger and would serve behind the same Service as the metered replicas.
+# gpu-platform-serving and gpu-platform-samples hold engines with HoldCap admission, which counts in one process.
+# The metered replicas share their counts in Redis and answer 503 for such an engine.
 # Two are added: this directory's own root and the metered platform.
 #
 # config/argocd is not changed by any of this, so the root that existing clusters run deploys what it did.
@@ -27,4 +30,18 @@ patches:
     kind: Application
     metadata:
       name: gpu-platform-gateway
+      namespace: argocd
+- patch: |-
+    $patch: delete
+    apiVersion: argoproj.io/v1alpha1
+    kind: Application
+    metadata:
+      name: gpu-platform-serving
+      namespace: argocd
+- patch: |-
+    $patch: delete
+    apiVersion: argoproj.io/v1alpha1
+    kind: Application
+    metadata:
+      name: gpu-platform-samples
       namespace: argocd

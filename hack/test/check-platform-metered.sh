@@ -6,7 +6,7 @@
 #
 # It renders config/platform-metered, its kind form and both Argo CD roots, and hands them to
 # hack/platform-metered/render.py, which names the rules: no secret value, the Secrets an install has to make, a sync
-# wave on every object, a store before what names it, pinned images, and two roots that differ in the gateway only.
+# wave on every object, a store before what names it, pinned images, and two roots that differ in the gateway and the HoldCap engines only.
 # Then every rule is broken once in a copy of the tree, and the check must refuse the copy for that rule.
 # A rule that stopped refusing its own breakage is a failure here, because it would pass a real one too.
 set -uo pipefail

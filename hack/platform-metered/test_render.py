@@ -236,10 +236,12 @@ class Roots(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
-        for path in ("config/argocd", "config/argocd-metered", "config/platform-metered", "config/crd", "config/gateway"):
+        for path in ("config/argocd", "config/argocd-metered", "config/platform-metered", "config/crd", "config/gateway",
+                     "config/serving", "config/samples"):
             os.makedirs(os.path.join(self.dir.name, path))
             open(os.path.join(self.dir.name, path, "kustomization.yaml"), "w").close()
         self.default = [app("gpu-platform-root", "config/argocd"), app("gpu-platform-gateway", "config/gateway"),
+                        app("gpu-platform-serving", "config/serving"), app("gpu-platform-samples", "config/samples"),
                         app("gpu-platform-crds", "config/crd")]
         self.metered = [app("gpu-platform-metered-root", "config/argocd-metered"),
                         app("gpu-platform-metered", "config/platform-metered"), app("gpu-platform-crds", "config/crd")]
@@ -252,6 +254,15 @@ class Roots(unittest.TestCase):
 
     def test_the_metered_root_may_not_keep_the_single_gateway(self):
         self.metered.append(app("gpu-platform-gateway", "config/gateway"))
+        self.assertTrue(self.problems())
+
+    def test_the_metered_root_may_not_deploy_a_holdcap_engine(self):
+        with open(os.path.join(self.dir.name, "config/crd/engine.yaml"), "w") as f:
+            f.write("spec:\n  admission:\n    mode: HoldCap\n")
+        self.assertTrue(any("HoldCap" in p and "engine.yaml" in p for p in self.problems()))
+
+    def test_the_metered_root_may_not_keep_the_serving_session(self):
+        self.metered.append(app("gpu-platform-serving", "config/serving"))
         self.assertTrue(self.problems())
 
     def test_the_metered_root_may_not_drop_another_application(self):

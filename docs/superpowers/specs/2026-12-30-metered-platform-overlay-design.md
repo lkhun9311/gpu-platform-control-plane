@@ -86,10 +86,12 @@ The render check fails when an object has no wave, when a namespace comes after 
 | Root | Path | Deploys |
 |---|---|---|
 | `gpu-platform-root` | `config/argocd` | what it deployed before; nothing is changed |
-| `gpu-platform-metered-root` | `config/argocd-metered` | the same children, without `gpu-platform-gateway`, plus `gpu-platform-metered` |
+| `gpu-platform-metered-root` | `config/argocd-metered` | the same children, without `gpu-platform-gateway`, `gpu-platform-serving` and `gpu-platform-samples`, plus `gpu-platform-metered` |
 
-The second root takes `config/argocd` whole and removes two Applications by patch, so a child added to the default root later reaches the metered root too.
+The second root takes `config/argocd` whole and removes four Applications by patch, its root among them, so a child added to the default root later reaches the metered root too.
 `gpu-platform-metered` replaces `gpu-platform-gateway` because both deploy a gateway into the same namespace.
+`gpu-platform-serving` and `gpu-platform-samples` are left out because their engines use HoldCap, which counts in one process, and gateways that share their counts in Redis answer 503 for them.
+The metered root therefore deploys no engine; a tenant's engine is created beside it with an admission mode the shared gateway accepts.
 A cluster runs one root or the other, never both.
 `hack/platform-metered/render.py roots` fails when the two roots differ in any other way.
 
