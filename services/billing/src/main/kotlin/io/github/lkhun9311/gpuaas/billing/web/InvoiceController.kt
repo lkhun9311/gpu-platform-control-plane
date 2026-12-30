@@ -44,6 +44,8 @@ data class InvoiceView(
  */
 data class GpuView(
     val gpuClass: String,
+    /** The version the GPU figures were rated at; another one than the invoice's means they are to be rated again. */
+    val priceVersion: Long,
     val lines: Long,
     val gpuSeconds: String,
     val amountUsdExact: String,
@@ -151,6 +153,7 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
             gpu = store.gpuRating(key)?.let { rated ->
                 GpuView(
                     rated.gpuClass,
+                    rated.priceVersion,
                     rated.lines,
                     seconds(java.math.BigInteger.valueOf(rated.gpuNanos)),
                     rated.usdExact.toPlainString(),

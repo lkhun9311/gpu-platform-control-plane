@@ -163,10 +163,10 @@ func (s *Store) Export(ctx context.Context, tenant string, from, to time.Time) (
 		page.Intervals = append(page.Intervals, e)
 	}
 
-	// A pod with no time is somewhere between its creation and its first sighting, so it meets the window when that
-	// span does.
+	// A pod with no time held its devices somewhere between its creation and its end, so it meets the window when that
+	// span does, and a pod that is still there has no end yet.
 	un, err := tx.QueryContext(ctx, `SELECT uid, namespace, name, gpus, reason, created_at_unix_nanos, first_seen_unix_nanos
-		FROM unplaced_pods WHERE tenant = ? AND created_at_unix_nanos < ? AND first_seen_unix_nanos >= ?
+		FROM unplaced_pods WHERE tenant = ? AND created_at_unix_nanos < ? AND (ended_by_unix_nanos IS NULL OR ended_by_unix_nanos >= ?)
 		ORDER BY uid LIMIT ?`, tenant, t, f, MaxExportIntervals+1)
 	if err != nil {
 		return page, fmt.Errorf("read unplaced pods from %s: %w", s.path, err)

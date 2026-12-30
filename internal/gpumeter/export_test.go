@@ -32,6 +32,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clocktesting "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -133,7 +134,7 @@ func TestATerminalPodThatLostEveryStartIsRecordedAsUnplaced(t *testing.T) {
 	// A terminal pod with no start that never ran loses nothing, and is not recorded.
 	never := Observation{UID: "u-never", Namespace: "ns-a", Name: "never", Attribution: teamA, GPUs: 1, Terminal: true, Created: at(41)}
 	backwards := Observation{UID: "u-back", Namespace: "ns-a", Name: "back", Attribution: teamA, GPUs: 1, Created: at(42),
-		Unplaceable: UnplacedEndBeforeStart}
+		Terminal: true, Unplaceable: UnplacedEndBeforeStart}
 	res := listAt(t, s, 100, lost, never, backwards)
 	if res.Unplaced != 2 || res.Upserted != 2 {
 		t.Fatalf("unplaced %d upserted %d, want 2 and 2", res.Unplaced, res.Upserted)
@@ -199,6 +200,55 @@ func TestARefusedPodWithNoRowIsRecordedAsUnplaced(t *testing.T) {
 	}
 	if len(page.Unplaced) != 1 || page.Unplaced[0].UID != "u-bad" || page.Unplaced[0].Reason != UnplacedRefused {
 		t.Fatalf("unplaced = %+v, want the refused pod", page.Unplaced)
+	}
+}
+
+// A pod in a back-off can lose every start and be gone before it shows one again.
+// Mutations that turn this red: skip such a pod as not started, bound its end by its first sighting, or leave it without an end once it is gone.
+func TestAWaitingPodThatLostItsStartRefusesEveryWindowUntilItIsGone(t *testing.T) {
+	pod := &corev1.Pod{}
+	pod.UID, pod.Name, pod.Namespace = "u-wait", "wait", "ns-a"
+	pod.CreationTimestamp.Time = at(40)
+	pod.Spec.Containers = []corev1.Container{{Name: "c", Resources: corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("1")}, Limits: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("1")}}}}
+	pod.Status.Phase = corev1.PodRunning
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "c", RestartCount: 1,
+		State:                corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
+		LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 137}}}}
+	o, skip := Observe(pod, "nvidia.com/gpu", Attributor{})
+	if skip != SkipStartLost || o.Unplaceable != UnplacedStartLost || o.Terminal {
+		t.Fatalf("observed %+v (%s), want a pod that is still there and lost its start", o, skip)
+	}
+	o.Attribution = teamA
+
+	s := openLedger(t)
+	listAt(t, s, 100, o)
+	listAt(t, s, 115, o)
+	unplaced := func(from, to int) int {
+		t.Helper()
+		p, err := s.Export(context.Background(), "team-a", at(from), at(to))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(p.Unplaced)
+	}
+	if got := unplaced(110, 115); got != 1 {
+		t.Fatalf("a window after the first sighting of a pod that is still there holds %d, want 1", got)
+	}
+	// The next list does not show it, and was answered 5 s after it began.
+	if _, err := s.ApplyAnswered(context.Background(), at(130), at(135), nil, map[string]bool{}); err != nil {
+		t.Fatal(err)
+	}
+	for from, want := range map[int]int{120: 1, 135: 1, 136: 0} {
+		if got := unplaced(from, 200); got != want {
+			t.Errorf("a window from %d holds %d, want %d", from, got, want)
+		}
+	}
+	// A container that waits for its first run has lost nothing.
+	pod.Status.ContainerStatuses[0].RestartCount = 0
+	pod.Status.ContainerStatuses[0].LastTerminationState = corev1.ContainerState{}
+	if _, skip := Observe(pod, "nvidia.com/gpu", Attributor{}); skip != SkipNotStarted {
+		t.Errorf("a pod that never ran was skipped as %q", skip)
 	}
 }
 

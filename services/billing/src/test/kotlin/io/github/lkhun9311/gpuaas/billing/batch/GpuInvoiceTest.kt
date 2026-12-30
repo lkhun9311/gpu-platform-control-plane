@@ -326,6 +326,16 @@ class GpuInvoiceTest : PostgresTest() {
         assertThat(run(key, 2008).status).isEqualTo(BatchStatus.FAILED)
         assertThat(store.find(key)!!.priceVersion).isEqualTo(2008)
         assertThat(gpuLines(key.tenant)).hasSize(1)
+        // The answer says that the GPU figures are of the version the invoice left.
+        mvc.get("/invoices/gpu-moved?window=$from/$to") { with(httpBasic("root", "root-pw")) }.andExpect {
+            jsonPath("$.priceVersion") { value(2008) }
+            jsonPath("$.gpu.priceVersion") { value(2007) }
+        }
+        // The database keeps such an invoice from becoming final, whatever the job does.
+        assertThatThrownBy {
+            jdbc.sql("UPDATE invoices SET final = true, gpu_nanos = 50000000000, gpu_usd_exact = (SELECT usd_exact FROM invoice_gpu_ratings WHERE tenant_id = :t) WHERE tenant_id = :t")
+                .param("t", key.tenant).update()
+        }.hasMessageContaining("its GPU time was rated at 2007")
         meter.reset()
         val afterMove = run(key, 2008)
         assertThat(afterMove.allFailureExceptions.joinToString { it.toString() }).contains("no GPU meter is configured to rate them again")
@@ -417,9 +427,9 @@ class GpuInvoiceTest : PostgresTest() {
         val key = InvoiceKey("gpu-span", from, to)
         store.open(key, 1)
         val insert = """
-            INSERT INTO invoice_gpu_ratings (tenant_id, window_from, window_to, gpu_class, covered_from_unix_nanos,
+            INSERT INTO invoice_gpu_ratings (tenant_id, window_from, window_to, price_version, gpu_class, covered_from_unix_nanos,
                 covered_through_unix_nanos, lines, gpu_nanos, usd_exact)
-            VALUES (?, ?, ?, 'nvidia.com/gpu', ?, ?, 0, 0, 0)"""
+            VALUES (?, ?, ?, 1, 'nvidia.com/gpu', ?, ?, 0, 0, 0)"""
         val f = from.epochSecond * 1_000_000_000L
         val t = to.epochSecond * 1_000_000_000L
 

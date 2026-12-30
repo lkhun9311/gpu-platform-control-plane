@@ -28,6 +28,8 @@ CREATE TABLE invoice_gpu_ratings (
     tenant_id                  TEXT NOT NULL,
     window_from                TIMESTAMPTZ NOT NULL,
     window_to                  TIMESTAMPTZ NOT NULL,
+    -- The price version these GPU figures were rated at, which an open invoice may have left since.
+    price_version              BIGINT NOT NULL,
     gpu_class                  TEXT NOT NULL CHECK (length(gpu_class) > 0),
     covered_from_unix_nanos    BIGINT NOT NULL,
     covered_through_unix_nanos BIGINT NOT NULL,
@@ -115,6 +117,10 @@ BEGIN
             RAISE EXCEPTION 'invoice %/%/% states GPU time and has no GPU rating', NEW.tenant_id, NEW.window_from, NEW.window_to;
         END IF;
         RETURN NEW;
+    END IF;
+    IF rated.price_version <> NEW.price_version THEN
+        RAISE EXCEPTION 'invoice %/%/% has price version % and its GPU time was rated at %', NEW.tenant_id,
+            NEW.window_from, NEW.window_to, NEW.price_version, rated.price_version;
     END IF;
     IF NEW.gpu_nanos IS NULL OR NEW.gpu_nanos <> line_nanos OR NEW.gpu_usd_exact <> line_usd
             OR rated.lines <> line_count OR rated.gpu_nanos <> line_nanos OR rated.usd_exact <> line_usd THEN

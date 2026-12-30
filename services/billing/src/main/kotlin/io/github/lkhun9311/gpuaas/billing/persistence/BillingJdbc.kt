@@ -512,11 +512,11 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
         }
         jdbc.sql(
             """
-            INSERT INTO invoice_gpu_ratings (tenant_id, window_from, window_to, gpu_class, covered_from_unix_nanos,
+            INSERT INTO invoice_gpu_ratings (tenant_id, window_from, window_to, price_version, gpu_class, covered_from_unix_nanos,
                 covered_through_unix_nanos, lines, gpu_nanos, usd_exact)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         ).params(
-            key.tenant, utc(key.from), utc(key.to), rated.gpuClass, GpuRater.unixNanos(rated.covered.from),
+            key.tenant, utc(key.from), utc(key.to), priceVersion, rated.gpuClass, GpuRater.unixNanos(rated.covered.from),
             GpuRater.unixNanos(rated.covered.through), rated.lines.size.toLong(), rated.gpuNanos, rated.usdExact,
         ).update()
         if (rated.lines.isEmpty()) {
@@ -542,10 +542,10 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
     fun gpuRating(key: InvoiceKey): GpuRated? =
         jdbc.sql(
             """
-            SELECT gpu_class, lines, gpu_nanos, usd_exact FROM invoice_gpu_ratings
+            SELECT gpu_class, lines, gpu_nanos, usd_exact, price_version FROM invoice_gpu_ratings
             WHERE tenant_id = ? AND window_from = ? AND window_to = ?""",
         ).params(key.tenant, utc(key.from), utc(key.to))
-            .query { rs, _ -> GpuRated(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getBigDecimal(4)) }
+            .query { rs, _ -> GpuRated(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getBigDecimal(4), rs.getLong(5)) }
             .optional().orElse(null)
 
     /** The GPU lines by evidence, so a reader sees how much rests on a kubelet finish and how much on a list. */
@@ -561,8 +561,11 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
     private fun utc(i: Instant): OffsetDateTime = i.atOffset(ZoneOffset.UTC)
 }
 
-/** An invoice's GPU rating as stored: how many lines, their GPU-nanoseconds and their exact amount. */
-data class GpuRated(val gpuClass: String, val lines: Long, val gpuNanos: Long, val usdExact: BigDecimal)
+/**
+ * An invoice's GPU rating as stored: how many lines, their GPU-nanoseconds, their exact amount and the price version
+ * they were rated at, which is not the invoice's own while the invoice waits to be rated again.
+ */
+data class GpuRated(val gpuClass: String, val lines: Long, val gpuNanos: Long, val usdExact: BigDecimal, val priceVersion: Long)
 
 data class GpuEvidenceSubtotal(val evidence: String, val lines: Long, val gpuNanos: java.math.BigInteger, val usd: BigDecimal)
 

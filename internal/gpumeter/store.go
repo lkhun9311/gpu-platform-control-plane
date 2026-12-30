@@ -113,10 +113,11 @@ var schema = []string{
 // An interval row cannot say this: a quiet hour and an hour the meter was down leave the same rows behind.
 // A reader that must not take missing time for zero time needs the difference.
 //
-// unplaced_pods holds the GPU pods the meter saw and could give no time: a terminal pod that has run and whose
+// unplaced_pods holds the GPU pods the meter saw and could give no time: a pod that has run and whose
 // status lost every start, and one whose finish is before its start.
-// Such a pod held devices at some moment between its creation and the list that first saw it, and without this row
-// a complete list would vouch for that time while a pod was left out of it.
+// Such a pod held devices at some moment between its creation and ended_by, and without this row a complete list
+// would vouch for that time while a pod was left out of it.
+// ended_by is a moment no earlier than its end, and NULL while the pod is still there.
 //
 // ended_by holds, for a pod first listed as ended without a finish, a moment no earlier than the answer that showed it.
 // Nothing else bounds such an end: the largest list gap is a setting, and a later one says nothing about an earlier list.
@@ -143,6 +144,7 @@ var schemaV3 = []string{
 		reason                 TEXT NOT NULL,
 		created_at_unix_nanos  INTEGER NOT NULL,
 		first_seen_unix_nanos  INTEGER NOT NULL,
+		ended_by_unix_nanos    INTEGER,
 		CHECK (length(uid) > 0),
 		CHECK (unattributed IN ('', 'no_policy', 'multiple_policies', 'empty_tenant')),
 		CHECK ((unattributed = '') = (tenant <> '')),
@@ -150,7 +152,7 @@ var schemaV3 = []string{
 		CHECK (reason IN ('start_lost', 'end_before_start', 'refused')),
 		CHECK (first_seen_unix_nanos > 0)
 	) STRICT`,
-	`CREATE INDEX unplaced_pods_first_seen ON unplaced_pods (first_seen_unix_nanos)`,
+	`CREATE INDEX unplaced_pods_ended_by ON unplaced_pods (ended_by_unix_nanos)`,
 }
 
 // Interval is one pod's row in the ledger.
@@ -465,6 +467,9 @@ const recordUnplaced = `INSERT INTO unplaced_pods (uid, namespace, name, tenant,
 	WHERE NOT EXISTS (SELECT 1 FROM gpu_intervals WHERE uid = ?)
 	ON CONFLICT (uid) DO NOTHING`
 
+// endUnplaced bounds the end of an unplaced pod by the first list that showed it ended or did not show it at all.
+const endUnplaced = `UPDATE unplaced_pods SET ended_by_unix_nanos = ? WHERE uid = ? AND ended_by_unix_nanos IS NULL`
+
 const insertColumns = `INSERT INTO gpu_intervals (uid, namespace, name, tenant, unattributed, gpus, state,
 		started_at_unix_nanos, ended_at_unix_nanos, last_seen_running_unix_nanos, start_incomplete, policy_changed)`
 
@@ -540,6 +545,9 @@ func place(ctx context.Context, tx *sql.Tx, o *Observation, seen, answeredBy int
 			n, err = r.RowsAffected()
 			res.Unplaced += int(n)
 		}
+		if err == nil && o.Terminal {
+			_, err = tx.ExecContext(ctx, endUnplaced, answeredBy, o.UID)
+		}
 	}
 	return err
 }
@@ -567,20 +575,58 @@ func recordRefused(ctx context.Context, tx *sql.Tx, o *Observation, seen, answer
 	case uerr == nil:
 		n, _ := r.RowsAffected()
 		res.Unplaced += int(n)
+		if o.Terminal {
+			if _, err := tx.ExecContext(ctx, endUnplaced, answeredBy, o.UID); err != nil {
+				return fmt.Errorf("bound the end of refused pod %s/%s (%s): %w", o.Namespace, o.Name, o.UID, err)
+			}
+		}
 	case !refusedByConstraint(uerr):
 		return fmt.Errorf("record refused pod %s/%s (%s) as unplaced: %w", o.Namespace, o.Name, o.UID, uerr)
 	}
 	return nil
 }
 
-// Apply records one complete list in a single transaction.
+// Apply records one complete list whose answer is no later than its observations say.
+// A list that showed no GPU pod says nothing of that, so a meter that has the time uses ApplyAnswered.
+func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation, listed map[string]bool) (ApplyResult, error) {
+	answeredAt := listedAt
+	for i := range obs {
+		if obs[i].AnsweredBy.After(answeredAt) {
+			answeredAt = obs[i].AnsweredBy
+		}
+	}
+	return s.ApplyAnswered(ctx, listedAt, answeredAt, obs, listed)
+}
+
+// goneFrom reads the pods a query names and returns those a list did not show.
+func goneFrom(ctx context.Context, tx *sql.Tx, query string, listed map[string]bool) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	var gone []string
+	for rows.Next() {
+		var uid string
+		if err := rows.Scan(&uid); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		if !listed[uid] {
+			gone = append(gone, uid)
+		}
+	}
+	return gone, closeRows(rows)
+}
+
+// ApplyAnswered records one complete list in a single transaction.
 //
+// answeredAt must be taken after the last page was answered, so a pod the list did not show was gone by then.
 // listedAt must be taken before the list was requested, so that it is no later than the moment the apiserver
 // answered.
 // listed holds the UID of every pod the list returned, observed or not.
 // An open interval whose UID is absent from it becomes unobserved_end; a listed pod that produced no observation
 // keeps its row, because it has not gone.
-func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation, listed map[string]bool) (ApplyResult, error) {
+func (s *Store) ApplyAnswered(ctx context.Context, listedAt, answeredAt time.Time, obs []Observation, listed map[string]bool) (ApplyResult, error) {
 	var res ApplyResult
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -621,25 +667,8 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 		}
 	}
 
-	rows, err := tx.QueryContext(ctx, `SELECT uid FROM gpu_intervals WHERE state = 'open'`)
+	gone, err := goneFrom(ctx, tx, `SELECT uid FROM gpu_intervals WHERE state = 'open'`, listed)
 	if err != nil {
-		return res, fmt.Errorf("read open gpu intervals: %w", err)
-	}
-	var gone []string
-	for rows.Next() {
-		var uid string
-		if err := rows.Scan(&uid); err != nil {
-			_ = rows.Close()
-			return res, fmt.Errorf("read open gpu interval: %w", err)
-		}
-		if !listed[uid] {
-			gone = append(gone, uid)
-		}
-	}
-	if err := rows.Close(); err != nil {
-		return res, fmt.Errorf("read open gpu intervals: %w", err)
-	}
-	if err := rows.Err(); err != nil {
 		return res, fmt.Errorf("read open gpu intervals: %w", err)
 	}
 	for _, uid := range gone {
@@ -648,6 +677,15 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 			return res, fmt.Errorf("close gone gpu interval %s: %w", uid, err)
 		}
 		res.Gone++
+	}
+	gone, err = goneFrom(ctx, tx, `SELECT uid FROM unplaced_pods WHERE ended_by_unix_nanos IS NULL`, listed)
+	if err != nil {
+		return res, fmt.Errorf("read unplaced pods: %w", err)
+	}
+	for _, uid := range gone {
+		if _, err := tx.ExecContext(ctx, endUnplaced, answeredAt.UnixNano(), uid); err != nil {
+			return res, fmt.Errorf("bound the end of unplaced pod %s: %w", uid, err)
+		}
 	}
 	// Written with the rows it describes, so it never names a list whose rows were rolled back.
 	// A list with a refused row is not complete: that pod's row keeps its earlier sighting, and a fresh time here

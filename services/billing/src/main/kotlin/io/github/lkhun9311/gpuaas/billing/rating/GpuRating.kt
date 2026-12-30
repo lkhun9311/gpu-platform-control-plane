@@ -139,7 +139,7 @@ object GpuRater {
         }
         for (u in page.unplaced) {
             reasons += "pod ${u.namespace}/${u.name} (${u.uid}) held ${u.gpus} GPUs at a time the meter could not read " +
-                "(${u.reason}), between ${u.createdAt} and ${u.firstSeenAt}"
+                "(${u.reason}); it was created at ${u.createdAt} and first seen so at ${u.firstSeenAt}"
         }
         val price = usdPerGpuSecond[page.resource]
         if (price == null && page.intervals.isNotEmpty()) {

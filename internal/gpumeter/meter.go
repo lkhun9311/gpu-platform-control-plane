@@ -143,7 +143,7 @@ func (m *Meter) Poll(ctx context.Context) (PollResult, error) {
 			break
 		}
 	}
-	applied, err := m.Store.Apply(ctx, listedAt, obs, listed)
+	applied, err := m.Store.ApplyAnswered(ctx, listedAt, m.Clock.Now(), obs, listed)
 	if err != nil {
 		return res, err
 	}

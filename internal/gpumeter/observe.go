@@ -152,6 +152,8 @@ const (
 	SkipNoGPU Skip = "no_gpu_request"
 	// SkipNotStarted is a pod none of whose containers has started, so it holds no time the design counts yet.
 	SkipNotStarted Skip = "not_started"
+	// SkipStartLost is a pod that is still there, has run, and whose status carries no start.
+	SkipStartLost Skip = "start_lost"
 	// SkipEndBeforeStart is a pod whose final finish precedes its earliest start, which is impossible evidence.
 	SkipEndBeforeStart Skip = "end_before_start"
 )
@@ -187,7 +189,7 @@ type Observation struct {
 
 // Reasons a pod is recorded as unplaced.
 const (
-	// UnplacedStartLost is a terminal pod that has run and whose status carries no start.
+	// UnplacedStartLost is a pod that has run and whose status carries no start, whether it ended or waits for its next run.
 	UnplacedStartLost = "start_lost"
 	// UnplacedEndBeforeStart is a terminal pod whose latest finish is before its earliest start.
 	UnplacedEndBeforeStart = "end_before_start"
@@ -263,6 +265,11 @@ func runsLost(cs *corev1.ContainerStatus) bool {
 	return shown < int(cs.RestartCount)+1
 }
 
+// hasRun reports whether a container's status shows any run at all, with its times or without them.
+func hasRun(cs *corev1.ContainerStatus) bool {
+	return cs.RestartCount > 0 || cs.State.Running != nil || cs.State.Terminated != nil || cs.LastTerminationState.Terminated != nil
+}
+
 // finalEnd is the latest finish of the regular containers' current runs, and false unless every regular container
 // has one.
 // An init container's finish and a previous run's finish are never read, because the pod can run long after either.
@@ -291,15 +298,16 @@ func Observe(pod *corev1.Pod, res corev1.ResourceName, attr Attributor) (Observa
 		return Observation{}, SkipNoGPU
 	}
 	var start time.Time
-	lost := false
+	lost, ran := false, false
 	for _, list := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
 		for i := range list {
 			earliestStart(&list[i], &start)
 			lost = lost || runsLost(&list[i])
+			ran = ran || hasRun(&list[i])
 		}
 	}
 	terminal := pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
-	if start.IsZero() && !terminal {
+	if start.IsZero() && !terminal && !ran {
 		return Observation{}, SkipNotStarted
 	}
 	o := Observation{
@@ -311,6 +319,11 @@ func Observe(pod *corev1.Pod, res corev1.ResourceName, attr Attributor) (Observa
 		Start:           start,
 		StartIncomplete: lost,
 		Created:         pod.CreationTimestamp.Time,
+	}
+	if !terminal && start.IsZero() {
+		// A pod in a back-off may be gone before it shows a start again, and nothing else would say that it held its devices.
+		o.Unplaceable = UnplacedStartLost
+		return o, SkipStartLost
 	}
 	if !terminal {
 		return o, SkipNone
@@ -328,7 +341,7 @@ func Observe(pod *corev1.Pod, res corev1.ResourceName, attr Attributor) (Observa
 	if end.Before(start) {
 		// Still skipped as an interval, and handed on so the ledger can say that a pod it has no time for was seen.
 		return Observation{UID: o.UID, Namespace: o.Namespace, Name: o.Name, Attribution: o.Attribution, GPUs: gpus,
-			Created: o.Created, Unplaceable: UnplacedEndBeforeStart}, SkipEndBeforeStart
+			Terminal: true, Created: o.Created, Unplaceable: UnplacedEndBeforeStart}, SkipEndBeforeStart
 	}
 	o.End = end
 	return o, SkipNone
