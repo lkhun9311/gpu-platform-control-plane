@@ -1,0 +1,39 @@
+{
+ "name": "stream-running",
+ "request": "POST /v1/chat/completions HTTP/1.1\r\nHost: triton-wire\r\nContent-Type: application/json\r\nX-Request-Id: wire\r\nContent-Length: 211\r\n\r\n{\"model\":\"wire\",\"messages\":[{\"role\":\"user\",\"content\":\"Say something short.\"}],\"max_tokens\":8,\"temperature\":0,\"ignore_eos\":true,\"stream\":true,\"stream_options\":{\"include_usage\":true,\"continuous_usage_stats\":true}}",
+ "response": [
+  {
+   "at_ms": 29.9,
+   "bytes": "HTTP/1.1 200 OK\r\ndate: Wed, 30 Dec 2026 03:51:25 GMT\r\nserver: uvicorn\r\ncontent-type: text/event-stream; charset=utf-8\r\ntransfer-encoding: chunked\r\n\r\n"
+  },
+  {
+   "at_ms": 5646.2,
+   "bytes": "13a\r\ndata: {\"id\":\"chatcmpl-wire\",\"object\":\"chat.completion.chunk\",\"created\":1798602686,\"model\":\"wire\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":{\"prompt_tokens\":34,\"total_tokens\":34,\"completion_tokens\":0},\"prompt_token_ids\":null,\"prompt_text\":null}\n\n\r\n10e\r\ndata: {\"id\":\"chatcmpl-wire\",\"object\":\"chat.completion.chunk\",\"created\":1798602686,\"model\":\"wire\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"I\"},\"logprobs\":null,\"finish_reason\":null,\"token_ids\":null}],\"usage\":{\"prompt_tokens\":34,\"total_tokens\":35,\"completion_tokens\":1}}\n\n\r\n"
+  },
+  {
+   "at_ms": 5664.5,
+   "bytes": "10f\r\ndata: {\"id\":\"chatcmpl-wire\",\"object\":\"chat.completion.chunk\",\"created\":1798602686,\"model\":\"wire\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"'m\"},\"logprobs\":null,\"finish_reason\":null,\"token_ids\":null}],\"usage\":{\"prompt_tokens\":34,\"total_tokens\":36,\"completion_tokens\":2}}\n\n\r\n"
+  },
+  {
+   "at_ms": 5698.2,
+   "bytes": "112\r\ndata: {\"id\":\"chatcmpl-wire\",\"object\":\"chat.completion.chunk\",\"created\":1798602686,\"model\":\"wire\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" here\"},\"logprobs\":null,\"finish_reason\":null,\"token_ids\":null}],\"usage\":{\"prompt_tokens\":34,\"total_tokens\":37,\"completion_tokens\":3}}\n\n\r\n110\r\ndata: {\"id\":\"chatcmpl-wire\",\"object\":\"chat.completion.chunk\",\"created\":1798602686,\"model\":\"wire\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" to\"},\"logprobs\":null,\"finish_reason\":null,\"token_ids\":null}],\"usage\":{\"prompt_tokens\":34,\"total_tokens\":38,\"completion_tokens\":4}}\n\n\r\n"
+  },
+  {
+   "at_ms": 5710.9,
+   "bytes": "112\r\ndata: {\"id\":\"chatcmpl-wire\",\"object\":\"chat.completion.chunk\",\"created\":1798602686,\"model\":\"wire\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" help\"},\"logprobs\":null,\"finish_reason\":null,\"token_ids\":null}],\"usage\":{\"prompt_tokens\":34,\"total_tokens\":39,\"completion_tokens\":5}}\n\n\r\n"
+  },
+  {
+   "at_ms": 5723.9,
+   "bytes": "111\r\ndata: {\"id\":\"chatcmpl-wire\",\"object\":\"chat.completion.chunk\",\"created\":1798602686,\"model\":\"wire\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" you\"},\"logprobs\":null,\"finish_reason\":null,\"token_ids\":null}],\"usage\":{\"prompt_tokens\":34,\"total_tokens\":40,\"completion_tokens\":6}}\n\n\r\n"
+  },
+  {
+   "at_ms": 5737.6,
+   "bytes": "114\r\ndata: {\"id\":\"chatcmpl-wire\",\"object\":\"chat.completion.chunk\",\"created\":1798602686,\"model\":\"wire\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" refine\"},\"logprobs\":null,\"finish_reason\":null,\"token_ids\":null}],\"usage\":{\"prompt_tokens\":34,\"total_tokens\":41,\"completion_tokens\":7}}\n\n\r\n"
+  },
+  {
+   "at_ms": 5756.9,
+   "bytes": "129\r\ndata: {\"id\":\"chatcmpl-wire\",\"object\":\"chat.completion.chunk\",\"created\":1798602686,\"model\":\"wire\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" your\"},\"logprobs\":null,\"finish_reason\":\"length\",\"stop_reason\":null,\"token_ids\":null}],\"usage\":{\"prompt_tokens\":34,\"total_tokens\":42,\"completion_tokens\":8}}\n\n\r\ne1\r\ndata: {\"id\":\"chatcmpl-wire\",\"object\":\"chat.completion.chunk\",\"created\":1798602686,\"model\":\"wire\",\"choices\":[],\"usage\":{\"prompt_tokens\":34,\"total_tokens\":42,\"completion_tokens\":8},\"system_fingerprint\":\"vllm-0.27.1-e394d72b\"}\n\n\r\ne\r\ndata: [DONE]\n\n\r\n0\r\n\r\n"
+  }
+ ],
+ "end": "complete"
+}
