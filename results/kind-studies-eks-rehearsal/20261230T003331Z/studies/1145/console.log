@@ -1,0 +1,100 @@
+
+===== 0. provenance (00:35:46) =====
+
+===== 3. Kueue, the CRDs and the operator (00:35:46) =====
+
+===== 4. the gateway with its usage ledger, and a key Secret that starts empty (00:36:25) =====
+
+===== 5. the tenant's policy and the stub engine (00:36:42) =====
+
+===== 6. the control API and its Postgres, with an admin account and billing's token binding (00:36:46) =====
+
+===== 7. billing's namespace, Postgres and CronJob, from the shipped manifest (00:37:33) =====
+2026-12-30T00:38:11.379Z billing schema migrated; the migrate Job ended as 1/ (succeeded/failed)
+
+===== 8. the client Pod, the tenant and its key, issued through the control API (00:38:11) =====
+
+===== 9. smoke until the gateway serves the key, then open the window (00:38:12) =====
+2026-12-30T00:38:13.483Z smoke: served on try 1
+
+===== m1. Redis, the metered replicas, and the control API pointed at each of them (00:38:13) =====
+
+===== m2. the cells: steady move-1 move-2 move-3 kill replace volume-lost roll scale-down after (00:39:01) =====
+
+===== cell steady: 0 requests of qwen-long-stub at concurrency 8 (00:39:01) =====
+2026-12-30T00:39:34.416Z timed out waiting for the reader to see the Pods and the volumes
+2026-12-30T00:40:45.266Z steady: rating Job mr-a550f390-steady-1: 1/ (succeeded/failed)
+
+===== cell move-1: 0 requests of qwen-long-stub at concurrency 8 (00:40:47) =====
+2026-12-30T00:41:20.922Z timed out waiting for the reader to see the Pods and the volumes
+2026-12-30T00:42:34.908Z move-1: rating Job mr-a550f390-move-1-1: 1/ (succeeded/failed)
+
+===== cell move-2: 0 requests of qwen-long-stub at concurrency 8 (00:42:37) =====
+2026-12-30T00:43:10.741Z timed out waiting for the reader to see the Pods and the volumes
+2026-12-30T00:44:27.231Z move-2: rating Job mr-a550f390-move-2-1: 1/ (succeeded/failed)
+
+===== cell move-3: 0 requests of qwen-long-stub at concurrency 8 (00:44:30) =====
+2026-12-30T00:45:03.337Z timed out waiting for the reader to see the Pods and the volumes
+2026-12-30T00:46:19.783Z move-3: rating Job mr-a550f390-move-3-1: 1/ (succeeded/failed)
+
+===== cell kill: 0 requests of qwen-long-stub at concurrency 8 (00:46:22) =====
+2026-12-30T00:46:55.833Z timed out waiting for the reader to see the Pods and the volumes
+2026-12-30T00:48:10.106Z kill: rating Job mr-a550f390-kill-1: /1 (succeeded/failed)
+2026-12-30T00:48:19.797Z kill: rating Job mr-a550f390-kill-2: 1/ (succeeded/failed)
+
+===== cell replace: 0 requests of qwen-long-stub at concurrency 8 (00:48:22) =====
+2026-12-30T00:48:55.338Z timed out waiting for the reader to see the Pods and the volumes
+2026-12-30T00:50:07.250Z replace: rating Job mr-a550f390-replace-1: 1/ (succeeded/failed)
+
+===== cell volume-lost: 0 requests of qwen-long-stub at concurrency 8 (00:50:09) =====
+2026-12-30T00:50:42.946Z timed out waiting for the reader to see the Pods and the volumes
+2026-12-30T00:52:21.593Z volume-lost: rating Job mr-a550f390-volume-lost-1: /1 (succeeded/failed)
+
+===== cell roll: 0 requests of qwen-long-stub at concurrency 8 (00:52:24) =====
+2026-12-30T00:52:57.569Z timed out waiting for the reader to see the Pods and the volumes
+2026-12-30T00:55:15.275Z roll: rating Job mr-a550f390-roll-1: 1/ (succeeded/failed)
+
+===== cell scale-down: 0 requests of qwen-long-stub at concurrency 8 (00:55:17) =====
+2026-12-30T00:55:50.486Z timed out waiting for the reader to see the Pods and the volumes
+2026-12-30T00:57:37.991Z scale-down: rating Job mr-a550f390-scale-down-1: /1 (succeeded/failed)
+2026-12-30T00:57:44.887Z scale-down: rating Job mr-a550f390-scale-down-2: 1/ (succeeded/failed)
+
+===== cell after: 0 requests of qwen-long-stub at concurrency 8 (00:57:47) =====
+2026-12-30T00:58:20.308Z timed out waiting for the reader to see the Pods and the volumes
+2026-12-30T00:59:32.475Z after: rating Job mr-a550f390-after-1: 1/ (succeeded/failed)
+2026-12-30T00:59:35.707Z record: <home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261230T003331Z/studies/1145/run
+PASS      steady
+            536 of 536 requests completed, 536 rows {'gateway-0': 175, 'gateway-1': 193, 'gateway-2': 168}, invoice RECONCILED
+PASS      move-1
+            584 of 584 requests completed, 584 rows {'gateway-0': 211, 'gateway-1': 145, 'gateway-2': 228}, invoice RECONCILED
+            ready_s 15, created_s 2, scheduled_s 2, started_s 3, reader_delay_s 0.1
+            when its volume left and arrived is NO RESULT: the reader did not see both steps
+PASS      move-2
+            600 of 600 requests completed, 600 rows {'gateway-0': 222, 'gateway-1': 131, 'gateway-2': 247}, invoice RECONCILED
+            ready_s 14, created_s 2, scheduled_s 2, started_s 3, reader_delay_s 0.6
+            when its volume left and arrived is NO RESULT: the reader did not see both steps
+PASS      move-3
+            600 of 600 requests completed, 600 rows {'gateway-0': 226, 'gateway-1': 146, 'gateway-2': 228}, invoice RECONCILED
+            ready_s 15, created_s 2, scheduled_s 2, started_s 3, reader_delay_s 0.5
+            when its volume left and arrived is NO RESULT: the reader did not see both steps
+PASS      kill
+            602 of 608 requests completed, 602 rows {'gateway-0': 240, 'gateway-1': 140, 'gateway-2': 222}, invoice SETTLED
+            unaccounted: 1 cut when the process died, before the gateway could record them
+            unaccounted: 5 no answer at all, so nothing shows that a gateway served them
+PASS      replace
+            584 of 584 requests completed, 584 rows {'gateway-0': 217, 'gateway-1': 137, 'gateway-2': 230}, invoice RECONCILED
+PASS      volume-lost
+            920 of 920 requests completed, 859 rows {'gateway-0': 351, 'gateway-1': 344, 'gateway-2': 164}, invoice OPEN
+            unaccounted: 61 recorded on a volume that nobody can read
+PASS      roll
+            1416 of 1416 requests completed, 1416 rows {'gateway-0': 492, 'gateway-1': 462, 'gateway-2': 462}, invoice RECONCILED
+PASS      scale-down
+            1016 of 1016 requests completed, 970 rows {'gateway-0': 442, 'gateway-1': 370, 'gateway-2': 158}, invoice SETTLED
+            unaccounted: 46 recorded on a volume that nobody can read
+PASS      after
+            516 of 516 requests completed, 516 rows {'gateway-0': 257, 'gateway-1': 259}, invoice RECONCILED
+prediction 1: holds: a replaced replica gets its ledger volume back on another node
+prediction 2: holds: it is ready within 120 s of the deletion each time
+prediction 3: holds: every completed request whose row was not lost on purpose is on exactly one invoice
+prediction 4: holds: the seven cells of the kind run end as they did on kind
+PASS

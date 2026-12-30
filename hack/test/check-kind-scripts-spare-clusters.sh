@@ -34,6 +34,7 @@ SCRIPTS=(
   hack/billing-e2e-kind.sh hack/serving-failover/rehearse-kind.sh hack/model-release/grpc-rehearse-kind.sh hack/m1-m4-kind-e2e.sh hack/m6-kind-e2e.sh "hack/slo-autoscaling.sh up"
   hack/tenant-artifact-kind.sh hack/engine-mtls-kind.sh hack/billing-e2e-kind/rehearse-eks-path.sh
   "hack/ray-elastic/run.sh OUTDIR" hack/triton-rollout-kind.sh hack/autoscale-late/rehearse-kind.sh hack/wrong-answers/rehearse-kind.sh
+  hack/meter-replicas/rehearse-eks-path.sh
 )
 # A script whose default name is new per run is given a fixed one, so it too finds its name taken.
 # The alert scripts read a chart they never get to install here, so an empty file stands in for it.
@@ -43,6 +44,7 @@ declare -A ENVS=([hack/kserve-backend-kind.sh]=CLUSTER=kserve-backend [hack/engi
   [hack/gateway-alert-delivery.sh]=CHART=$TMP/chart.tgz
   [hack/billing-e2e-kind.sh]=MIN_AVAIL_GIB=0
   [hack/billing-e2e-kind/rehearse-eks-path.sh]="MIN_AVAIL_GIB=0 ALLOW_OTHER_KIND=1"
+  [hack/meter-replicas/rehearse-eks-path.sh]="MIN_AVAIL_GIB=0 ALLOW_OTHER_KIND=1 OUT=studies-rehearsal"
   [hack/gpu-alert-delivery.sh]=CHART=$TMP/chart.tgz [hack/gie-epp/rehearse-kind.sh]=GIE_PINNED=1
   [hack/eks-serve/gpu-case/rehearse-triton-kind.sh]="KIND_CLUSTER=gpucase-triton MIN_AVAIL_GIB=0"
   [hack/e2e-kind/run.sh]="E2E_CLUSTER=e2e-check E2E_MIN_AVAIL_GIB=0 E2E_PORT_CHECK=0 E2E_CONTEXT= E2E_WORK=$TMP/e2e-work"
@@ -87,7 +89,7 @@ names() { printf '%s\n' a10g-gw ckpt control-api partial rst rstnfs gpucase hcst
   gie-epp gpufault platform m7-evidence mlops ddp netdiag rstlife krs stranded takeover-drill tenant-attack tenantlab \
   kueue-gitops m5b-arms-rehearse m5c-rehearse m5c-fail-rehearse m5c-matrix-rehearse prospective-rehearse train-session \
   usage-ledger lddiag-group lddiag-single gwalert mon tracing717 kserve-backend kind-fourgpu gpucase-triton e2e-check weight-cache \
-  m1m4 m6-e2e slo-autoscaling argo-revert billing-e2e failover tenant-artifact ray-elastic triton-rollout engine-mtls late-scaling wrong-answers; }
+  m1m4 m6-e2e slo-autoscaling argo-revert billing-e2e failover tenant-artifact ray-elastic triton-rollout engine-mtls late-scaling wrong-answers studies-eks; }
 # kind lists every name and refuses to create a taken one, as the real kind does.
 # With RACE=1 it lists none until the script asks to create, as if another run took the name in between.
 printf '%s\n' '#!/usr/bin/env bash' 'echo "kind $*" >>"$CALLS"' \
@@ -131,7 +133,7 @@ cp "$TMP"/stubs/* "$R/bin/"
 # These stop before their create when the name looks free, on a pinned digest or a git ref the copy cannot give.
 # Only the listed-name case runs for them; check-kind-owned.sh covers the lost race inside ko_create they share.
 RACE_SKIP=" hack/gateway-shared-ratelimit/run.sh hack/gie-epp/rehearse-kind.sh hack/simulator-kubelet-restart.sh"
-RACE_SKIP+=" hack/test/rehearse-kueue-gitops.sh hack/test/rehearse-train-session.sh "
+RACE_SKIP+=" hack/test/rehearse-kueue-gitops.sh hack/test/rehearse-train-session.sh hack/meter-replicas/rehearse-eks-path.sh "
 # Every script that runs kind create or kind delete, outside comments and quoted text, is run here or exempt.
 # Instance bring-up scripts under dated run directories and golden user-data run on a fresh cloud instance only.
 while IFS= read -r f; do
