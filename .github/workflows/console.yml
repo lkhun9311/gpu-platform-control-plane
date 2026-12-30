@@ -2,15 +2,11 @@ name: Console
 
 # The console's tests read two things outside web/console: the gateway's metric names and the incident report's words.
 # A change to either runs these jobs too, since a renamed metric or word is what those tests exist to catch.
-# hack/check-component-gates.py holds this list to the files the tests read.
+# The path filter spares a pull request that touches nothing here; a push to dev or main runs everything.
+# So a file this filter forgets is caught at the merge and not never.
 on:
   push:
     branches: [dev, main]
-    paths:
-      - .github/workflows/console.yml
-      - web/console/**
-      - internal/gateway/metrics.go
-      - internal/incident/**
   pull_request:
     paths:
       - .github/workflows/console.yml

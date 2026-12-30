@@ -121,7 +121,10 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+// Tests read files from outside this project: goldens, the controller's sources, designs and manifests.
+// Gradle would keep an old pass when one of them changes, so it is told to run the tests each time.
 tasks.named('test') {
+    doNotTrackState('tests read files outside the project')
     useJUnitPlatform()
     // One JVM runs every test and keeps each Spring context it has started, and Gradle's default of 512 MB no longer holds them.
     maxHeapSize = '1g'
@@ -130,21 +133,6 @@ tasks.named('test') {
     // ReleaseIntentTest sends thousands of requests through one.
     // It is read when the server class loads, so a test that set it would depend on running first.
     systemProperty 'sun.net.httpserver.nodelay', 'true'
-    // The tests below read files from outside this project.
-    // Without declaring each, a changed file leaves the test task up to date and its old pass stands.
-    // hack/check-component-gates.py holds this list and the workflow's path filter to what the tests read.
-    // GatewayExportContractTest reads the gateway's export golden.
-    inputs.file('../../internal/usage/testdata/export-page.json')
-    // ServedEvidenceTest holds the two designs' tables of evidence to its own cases.
-    inputs.file('../../docs/superpowers/specs/2026-12-26-served-revision-check-design.md')
-    inputs.file('../../docs/superpowers/specs/2026-12-28-triton-served-revision-design.md')
-    // EngineCommandLineTest reads the renderer's flags, and TenantDeploymentStateTest every reason the controller's files name.
-    inputs.file('../../internal/engineargs/engineargs.go')
-    inputs.files(fileTree('../../internal/controller') { include '*.go' })
-    // The renderer's goldens, and the Triton Pod template TritonReleaseTest and TritonRepositoryTest read.
-    inputs.files(fileTree('../../internal/controller/testdata'))
-    // RequestEvidenceTest reads the collector's configuration for the fields the request log keeps.
-    inputs.file('../../config/incident-logs/collector-config.yaml')
     testLogging {
         events 'failed'
         exceptionFormat 'full'

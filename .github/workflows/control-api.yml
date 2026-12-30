@@ -4,22 +4,12 @@ name: Control API
 # there runs this suite too.
 # The tests also read the controller's Go files and goldens, the engine's flags, two served revision designs and the
 # incident collector's configuration.
-# hack/check-component-gates.py lists which test reads what, and holds this filter and build.gradle's test inputs to it.
+# The path filter spares a pull request that touches nothing here; a push to dev or main runs everything.
+# So a file this filter forgets is caught at the merge and not never.
 on:
   push:
     # dev and main only: a feature branch is checked through its pull request, once for each commit.
     branches: [dev, main]
-    paths:
-      - .github/workflows/control-api.yml
-      - services/control-api/**
-      - hack/check-control-api-test-count.py
-      - internal/usage/**
-      - internal/controller/*.go
-      - internal/controller/testdata/**
-      - internal/engineargs/**
-      - docs/superpowers/specs/2026-12-26-served-revision-check-design.md
-      - docs/superpowers/specs/2026-12-28-triton-served-revision-design.md
-      - config/incident-logs/collector-config.yaml
   pull_request:
     paths:
       - .github/workflows/control-api.yml
