@@ -219,7 +219,8 @@ def check_paths(tree):
             if len(missed) > 5:
                 found.append(f"own: {name} misses {len(missed) - 5} more file(s) of {directory}")
         script = f"{directory}/build.gradle"
-        if tree.exists(script) and NEVER_KEPT not in tree.text(script):
+        # What stands in a block comment does not count; a pattern such as src/** can only make this refuse too much.
+        if tree.exists(script) and NEVER_KEPT not in re.sub(r"/\*.*?(\*/|$)", "", tree.text(script), flags=re.S):
             found.append(f"rerun: {script} must call doNotTrackState on the first line of its test task")
     return found
 

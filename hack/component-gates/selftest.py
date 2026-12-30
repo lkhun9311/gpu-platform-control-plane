@@ -98,6 +98,10 @@ class Rules(unittest.TestCase):
                     self.changed = {}
                     self.edit(path, line, written)
                     self.expect("rerun:", path)
+            with self.subTest(service=service, written="the whole task in a comment"):
+                self.changed = {}
+                self.edit(path, "tasks.named('test') {\n", "/*\ntasks.named('test') {\n")
+                self.expect("rerun:", path)
             with self.subTest(service=service, written="in another task"):
                 self.changed = {}
                 self.edit(path, line, "")
