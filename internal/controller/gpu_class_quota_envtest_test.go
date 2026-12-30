@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	kueuev1beta1 "sigs.k8s.io/kueue/apis/kueue/v1beta1"
 
@@ -203,6 +204,21 @@ var _ = Describe("GPUQuotaPolicy class limits", func() {
 			Expect(stopPolicy()).To(Equal(kueuev1beta1.None))
 			Expect(synced().Status.Phase).To(Equal(phaseSynced))
 		}
+
+		// A person who drains the queue while it is held keeps the drain when the flavor is whole again.
+		//
+		// Mutation that turns this red: set StopPolicy to None in releaseHold whatever it is.
+		edit(func(rf *kueuev1beta1.ResourceFlavor) { rf.Spec.NodeTaints = nil })
+		held := &kueuev1beta1.ClusterQueue{}
+		Expect(k8sClient.Get(ctx, cqKey, held)).To(Succeed())
+		held.Spec.StopPolicy = ptr.To(kueuev1beta1.HoldAndDrain)
+		Expect(k8sClient.Update(ctx, held)).To(Succeed())
+		edit(func(rf *kueuev1beta1.ResourceFlavor) { rf.Spec = *whole.DeepCopy() })
+		Expect(stopPolicy()).To(Equal(kueuev1beta1.HoldAndDrain))
+		Expect(k8sClient.Get(ctx, cqKey, held)).To(Succeed())
+		Expect(held.Annotations).NotTo(HaveKey(kueueHeldAnnotation))
+		held.Spec.StopPolicy = ptr.To(kueuev1beta1.None)
+		Expect(k8sClient.Update(ctx, held)).To(Succeed())
 
 		// A queue that a person stopped stays stopped.
 		cq := &kueuev1beta1.ClusterQueue{}

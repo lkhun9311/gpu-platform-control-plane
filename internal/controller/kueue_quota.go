@@ -213,8 +213,11 @@ func releaseHold(cq *kueuev1beta1.ClusterQueue) bool {
 		return false
 	}
 	delete(cq.Annotations, kueueHeldAnnotation)
-	none := kueuev1beta1.None
-	cq.Spec.StopPolicy = &none
+	// Anything other than the hold itself was set by a person since, such as a drain.
+	if cq.Spec.StopPolicy != nil && *cq.Spec.StopPolicy == kueuev1beta1.Hold {
+		none := kueuev1beta1.None
+		cq.Spec.StopPolicy = &none
+	}
 	return true
 }
 
