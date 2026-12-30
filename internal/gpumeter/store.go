@@ -483,6 +483,89 @@ const upsertEndUnknown = insertColumns + `
 		started_at_unix_nanos = MIN(started_at_unix_nanos, excluded.started_at_unix_nanos)
 	WHERE state IN ('open', 'unobserved_end')`
 
+// place writes what one observation says to its interval, or to the unplaced pods when it has no time to give.
+// seen is the start of the list and answeredBy a moment no earlier than the answer that showed the pod.
+func place(ctx context.Context, tx *sql.Tx, o *Observation, seen, answeredBy int64, res *ApplyResult) error {
+	incomplete := 0
+	if o.StartIncomplete {
+		incomplete = 1
+	}
+	var err error
+	unplaced := ""
+	switch {
+	case o.Unplaceable != "":
+		unplaced = o.Unplaceable
+	case o.Start.IsZero():
+		var r sql.Result
+		if r, err = tx.ExecContext(ctx, closeWithoutStart, o.UID); err == nil {
+			var n int64
+			n, err = r.RowsAffected()
+			res.Closed += int(n)
+		}
+		// A status that lost runs it once showed says the pod ran, and nothing says when.
+		if o.StartIncomplete {
+			unplaced = UnplacedStartLost
+		}
+	case !o.Terminal:
+		_, err = tx.ExecContext(ctx, upsertOpen, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
+			o.Start.UnixNano(), seen, incomplete)
+	case !o.End.IsZero():
+		_, err = tx.ExecContext(ctx, upsertObserved, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
+			o.Start.UnixNano(), o.End.UnixNano(), incomplete)
+	default:
+		_, err = tx.ExecContext(ctx, upsertEndUnknown, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
+			o.Start.UnixNano(), incomplete)
+		if err == nil {
+			// The first such list is the bound, and later ones only repeat it.
+			_, err = tx.ExecContext(ctx, `INSERT INTO ended_by VALUES (?, ?) ON CONFLICT (uid) DO NOTHING`, o.UID, answeredBy)
+		}
+	}
+	// A pod the ledger could not time and now can has its time on its row.
+	// Its unplaced record would otherwise refuse the pod's windows for good beside a complete interval.
+	if err == nil && unplaced == "" && !o.Start.IsZero() {
+		_, err = tx.ExecContext(ctx, `DELETE FROM unplaced_pods WHERE uid = ?`, o.UID)
+	}
+	if err == nil && unplaced != "" {
+		var r sql.Result
+		if r, err = tx.ExecContext(ctx, recordUnplaced, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
+			unplaced, o.Created.UnixNano(), answeredBy, o.UID); err == nil {
+			var n int64
+			n, err = r.RowsAffected()
+			res.Unplaced += int(n)
+		}
+	}
+	return err
+}
+
+// recordRefused takes back an observation the ledger's constraints refused, and says that the pod was there.
+func recordRefused(ctx context.Context, tx *sql.Tx, o *Observation, seen, answeredBy int64, err error, res *ApplyResult) error {
+	// ROLLBACK TO leaves the savepoint in place, so it is released with it.
+	for _, stmt := range []string{`ROLLBACK TO observation`, `RELEASE observation`} {
+		if _, rerr := tx.ExecContext(ctx, stmt); rerr != nil {
+			return fmt.Errorf("undo refused pod %s/%s (%s): %w", o.Namespace, o.Name, o.UID, rerr)
+		}
+	}
+	res.Refused = append(res.Refused, fmt.Sprintf("%s/%s (%s): %v", o.Namespace, o.Name, o.UID, err))
+	// A pod with no row would otherwise leave nothing behind once it is gone, and a later list within
+	// maxListGap would join the coverage across the list that saw it.
+	// A pod that has a row keeps it, with its last sighting.
+	// A record the ledger refuses as well is left out: the refusal above is all that can be said of it.
+	created := seen
+	if !o.Created.IsZero() {
+		created = o.Created.UnixNano()
+	}
+	r, uerr := tx.ExecContext(ctx, recordUnplaced, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
+		UnplacedRefused, created, answeredBy, o.UID)
+	switch {
+	case uerr == nil:
+		n, _ := r.RowsAffected()
+		res.Unplaced += int(n)
+	case !refusedByConstraint(uerr):
+		return fmt.Errorf("record refused pod %s/%s (%s) as unplaced: %w", o.Namespace, o.Name, o.UID, uerr)
+	}
+	return nil
+}
+
 // Apply records one complete list in a single transaction.
 //
 // listedAt must be taken before the list was requested, so that it is no later than the moment the apiserver
@@ -499,10 +582,6 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 	defer func() { _ = tx.Rollback() }()
 	seen := listedAt.UnixNano()
 	for _, o := range obs {
-		incomplete := 0
-		if o.StartIncomplete {
-			incomplete = 1
-		}
 		// One observation the ledger's constraints refuse must not undo the others: the whole list is one
 		// transaction, and a single such pod would otherwise stop every tenant's metering for as long as it existed.
 		if _, err := tx.ExecContext(ctx, `SAVEPOINT observation`); err != nil {
@@ -514,73 +593,10 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 		if o.AnsweredBy.After(listedAt) {
 			answeredBy = o.AnsweredBy.UnixNano()
 		}
-		unplaced := ""
-		switch {
-		case o.Unplaceable != "":
-			unplaced = o.Unplaceable
-		case o.Start.IsZero():
-			var r sql.Result
-			if r, err = tx.ExecContext(ctx, closeWithoutStart, o.UID); err == nil {
-				var n int64
-				n, err = r.RowsAffected()
-				res.Closed += int(n)
-			}
-			// A status that lost runs it once showed says the pod ran, and nothing says when.
-			if o.StartIncomplete {
-				unplaced = UnplacedStartLost
-			}
-		case !o.Terminal:
-			_, err = tx.ExecContext(ctx, upsertOpen, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
-				o.Start.UnixNano(), seen, incomplete)
-		case !o.End.IsZero():
-			_, err = tx.ExecContext(ctx, upsertObserved, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
-				o.Start.UnixNano(), o.End.UnixNano(), incomplete)
-		default:
-			_, err = tx.ExecContext(ctx, upsertEndUnknown, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
-				o.Start.UnixNano(), incomplete)
-			if err == nil {
-				// The first such list is the bound, and later ones only repeat it.
-				_, err = tx.ExecContext(ctx, `INSERT INTO ended_by VALUES (?, ?) ON CONFLICT (uid) DO NOTHING`, o.UID, answeredBy)
-			}
-		}
-		// A pod the ledger could not time and now can has its time on its row.
-		// Its unplaced record would otherwise refuse the pod's windows for good beside a complete interval.
-		if err == nil && unplaced == "" && !o.Start.IsZero() {
-			_, err = tx.ExecContext(ctx, `DELETE FROM unplaced_pods WHERE uid = ?`, o.UID)
-		}
-		if err == nil && unplaced != "" {
-			var r sql.Result
-			if r, err = tx.ExecContext(ctx, recordUnplaced, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
-				unplaced, o.Created.UnixNano(), answeredBy, o.UID); err == nil {
-				var n int64
-				n, err = r.RowsAffected()
-				res.Unplaced += int(n)
-			}
-		}
+		err := place(ctx, tx, &o, seen, answeredBy, &res)
 		if refusedByConstraint(err) {
-			// ROLLBACK TO leaves the savepoint in place, so it is released with it.
-			for _, stmt := range []string{`ROLLBACK TO observation`, `RELEASE observation`} {
-				if _, rerr := tx.ExecContext(ctx, stmt); rerr != nil {
-					return res, fmt.Errorf("undo refused pod %s/%s (%s): %w", o.Namespace, o.Name, o.UID, rerr)
-				}
-			}
-			res.Refused = append(res.Refused, fmt.Sprintf("%s/%s (%s): %v", o.Namespace, o.Name, o.UID, err))
-			// A pod with no row would otherwise leave nothing behind once it is gone, and a later list within
-			// maxListGap would join the coverage across the list that saw it.
-			// A pod that has a row keeps it, with its last sighting.
-			// A record the ledger refuses as well is left out: the refusal above is all that can be said of it.
-			created := seen
-			if !o.Created.IsZero() {
-				created = o.Created.UnixNano()
-			}
-			r, uerr := tx.ExecContext(ctx, recordUnplaced, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
-				UnplacedRefused, created, answeredBy, o.UID)
-			switch {
-			case uerr == nil:
-				n, _ := r.RowsAffected()
-				res.Unplaced += int(n)
-			case !refusedByConstraint(uerr):
-				return res, fmt.Errorf("record refused pod %s/%s (%s) as unplaced: %w", o.Namespace, o.Name, o.UID, uerr)
+			if err := recordRefused(ctx, tx, &o, seen, answeredBy, err, &res); err != nil {
+				return res, err
 			}
 			continue
 		}

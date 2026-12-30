@@ -299,8 +299,8 @@ func TestExportRefusesTheEmptyTenantAndSendsOnlyTheNamedOne(t *testing.T) {
 	s := openLedger(t)
 	listAt(t, s, 100,
 		Observation{UID: "u-a", Namespace: "ns-a", Name: "a", Attribution: teamA, GPUs: 1, Start: at(90)},
-		Observation{UID: "u-b", Namespace: "ns-b", Name: "b", Attribution: Attribution{Tenant: "team-b"}, GPUs: 1, Start: at(90)},
-		Observation{UID: "u-x", Namespace: "ns-x", Name: "x", Attribution: Attribution{Unattributed: ReasonNoPolicy}, GPUs: 1, Start: at(90)})
+		Observation{UID: "u-b", Namespace: "ns-b", Name: "b", Tenant: "team-b", GPUs: 1, Start: at(90)},
+		Observation{UID: "u-x", Namespace: "ns-x", Name: "x", Unattributed: ReasonNoPolicy, GPUs: 1, Start: at(90)})
 	if _, err := s.Export(context.Background(), "", at(0), at(200)); err == nil {
 		t.Fatal("the empty tenant was answered")
 	}
