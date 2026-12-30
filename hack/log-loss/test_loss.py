@@ -15,14 +15,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import client  # noqa: E402
 import score as s  # noqa: E402
-from cells import CELLS, TENANTS  # noqa: E402
+from cells import AFTER_S, BEFORE_S, CELLS, DRAIN_S, FAULT_S, TENANTS  # noqa: E402
 
 # A fifth of the registered rate, so a record is small and the suite quick; no rule reads the rate as a constant.
 for _c in CELLS.values():
     _c["rate"] = 4
-SENT = 3 * 4 * 270
+LOAD_S = BEFORE_S + FAULT_S + AFTER_S
+SENT = 3 * 4 * LOAD_S
 T0 = 1798000000.0
-FAULT, RESTORED, END = T0 + 30, T0 + 210, T0 + 450
+FAULT, RESTORED, END = T0 + BEFORE_S, T0 + BEFORE_S + FAULT_S, T0 + LOAD_S + DRAIN_S
 POD = "gateway-1"
 
 
@@ -43,9 +44,9 @@ class Cell:
         self.cell = c
         self.meta = {"cell": name, "prefix": "p", "pod": POD, "begin": T0, "fault": FAULT, "restored": RESTORED, "end": END, "rotated": [stamp(FAULT + 20), stamp(FAULT + 90)] if "rotations" in c else [], "collector_restarts": int(c["fault"] == "collector-kill"), "store_started": RESTORED + 1 if c["fault"] == "store" else T0 - 600}
         self.load, self.ledger, self.stored, n = {}, {}, [], 0
-        stop = FAULT if c["fault"] == "node" else T0 + 270
+        stop = FAULT if c["fault"] == "node" else T0 + LOAD_S
         for t in TENANTS:
-            for i in range(int(c["rate"] * 270)):
+            for i in range(int(c["rate"] * LOAD_S)):
                 at, rid = T0 + i / c["rate"], f"p-{t}-{i}"
                 ok = at + 0.02 < stop
                 self.load[rid] = {"id": rid, "tenant": t, "sent": at, "ended": at + 0.02 if ok else at + 10, "status": 200 if ok else None, "done": ok, "error": None if ok else "timeout"}
@@ -94,7 +95,7 @@ class Cell:
     def write(self, d):
         alerts = [{"metric": {"alertname": a, **({} if a == "GatewayLogNotChecked" else {"pod": POD})}, "values": [[END, "1"]]} for a in self.alerts]
         # The gateway's own series ends with it, and the check's go on.
-        gone = FAULT if self.name == "node" else T0 + 270 if self.name == "healthy" else END
+        gone = FAULT if self.name == "node" else T0 + LOAD_S if self.name == "healthy" else END
         scraped = {k: [{"metric": {"pod": POD}, "values": [[t, str(self.missing)] for t in range(int(T0) + 15, int(to) + 1, 15) if not self.unscraped(k, t)]}]
                    for k, to in (("written", gone), ("newest", END), ("missing", END), ("silent", END))}
         ran = [[t, str(t - 2)] for t in range(int(T0) - 5, int(END) + 1, 15) if not self.unscraped("evaluated", t)]
@@ -237,7 +238,7 @@ class Holds(unittest.TestCase):
     def test_the_last_second_of_a_killed_gateway_is_not_expected(self):
         c = Cell("node")
         got = c.score()
-        self.assertEqual(got["tenants"]["team-a"]["sent"], 3 * 4 * 29)
+        self.assertEqual(got["tenants"]["team-a"]["sent"], 3 * 4 * (BEFORE_S - 1))
         self.assertGreater(got["unsettled_requests"], 6)
 
 
@@ -399,7 +400,7 @@ class Refuses(unittest.TestCase):
         c.load["p-team-a-3"].update(status=429, done=False)
         self.no_result(c, "were refused")
         c = Cell("healthy")
-        for i in range(60):
+        for i in range(LOAD_S // 4):
             del c.load[f"p-team-a-{i}"]
         self.no_result(c, "team-a sent")
         c = Cell("healthy")
@@ -448,13 +449,13 @@ class Refuses(unittest.TestCase):
         for i in early[:20]:
             del c.ledger[i]
             c.load[i] |= {"done": False, "status": None, "error": "timeout"}
-        self.no_result(c, "22 of 242 requests")
+        self.no_result(c, f"22 of {2 * 4 * BEFORE_S + 2} requests")
 
     def test_a_gateway_that_was_not_scraped_all_the_time_is_not_taken_for_a_quiet_one(self):
         for name in ("store", "healthy", "node", "rotate", "flood"):
             for series in ("written", "newest", "missing", "silent", "checked"):
                 for lo, hi in ((0, 95), (100, 140), (END - T0 - 40, END - T0 + 1), (16, END - T0 + 1)):
-                    if series == "written" and (name == "node" or name == "healthy" and lo > 270):
+                    if series == "written" and (name == "node" or name == "healthy" and lo > LOAD_S):
                         continue
                     with self.subTest(cell=name, series=series, hole=lo):
                         c = Cell(name)
@@ -528,9 +529,9 @@ class Refuses(unittest.TestCase):
             c.meta["rotated"] = [stamp(FAULT + 20), stamp(t)]
             self.no_result(c, "was rotated 1 times")
         c = Cell("rotate")
-        c.meta["rotated"] = [stamp(T0 + 5), stamp(T0 + 265)]
+        c.meta["rotated"] = [stamp(T0 + 5), stamp(T0 + LOAD_S - 5)]
         self.assertEqual(c.score()["rotations"], 2)
-        c.meta["rotated"][1] = stamp(T0 + 280)
+        c.meta["rotated"][1] = stamp(T0 + LOAD_S + 10)
         self.no_result(c, "was rotated 1 times")
 
     def test_the_catch_up(self):

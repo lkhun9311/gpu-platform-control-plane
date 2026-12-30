@@ -20,7 +20,8 @@ This run asks two things of it: how many lines each fault costs, and whether eve
 - Two tenants, each with its own engine and key, and no rate limit in reach.
 - The kubelet's own rotation settings, 10 MiB and five files, are not changed.
 - Each cell gets a new gateway Pod, so its log file is new and an alert names the cell by its Pod.
-- Each cell lasts 270 s under load: 30 s before the fault, 180 s of fault, 60 s after it.
+- Each cell lasts 330 s under load: 90 s before the fault, 180 s of fault, 60 s after it.
+  The first two registered runs had 30 s before the fault, and so 270 s.
   Then 180 s pass, so that an alert has had its time.
   A cell without a fault lasts exactly as long.
 
@@ -207,3 +208,38 @@ Five reviews after that, on 2026-12-29 and 30 and before the second registered r
 
 The third one, the one about when the check shows its answer, the one about a scrape between two numbers and the one about a gateway without a stored start, mark or end are changes to the product.
 The third was checked against the shipped store with one line that was lost 3 s before the time: the report named it with the steps cut elsewhere and names nothing now.
+
+## Amended after the second registered run
+
+The second registered run is **no result**: 21 of its 24 cells could be judged and three could not.
+In those 21 nothing was refuted, and no line was lost where none may be.
+
+**In two `store` cells the log check had not yet named the new gateway.**
+It answers every 15 s and only about lines that are a minute old.
+The fault came 31 s after the start, so the check had no number of the new gateway before the store was gone.
+The scorer needs one from the second minute on, and rightly refused.
+
+**In one `rotate-stopped` cell the store was killed for its memory again.**
+It was the only kill of the run, and it came while the new collector read what had piled up.
+The study's question had been changed after the first run, so that was not the cause.
+The same lines sent at an even pace took the store to 156 MiB at most, whatever was asked of it.
+
+The store keeps new lines in a buffer for each core it may use, and it had no CPU limit, so it used all 32 of the machine.
+The shipped store and collector were run alone on full log files, three times each ([the record](../../../results/2026-12-30-log-store-memory/README.md)):
+
+| Lines waiting | CPU limit of the store | Most memory | Killed |
+|---:|---|---:|---:|
+| 80,000 | none | 454 to 494 MiB | 1 of 3 |
+| 80,000 | 1 | 126 to 136 MiB | 0 of 3 |
+| 320,000 | none | 500 to 509 MiB | 3 of 3 |
+| 320,000 | 1 | 119 to 152 MiB | 0 of 3 |
+
+Smaller batches from the collector and an earlier garbage collection in the store were tried first and changed nothing.
+
+| Changed | From | To |
+|---|---|---|
+| The time before the fault | 30 s | 90 s |
+| The CPU limit of the store | none | 1 |
+
+The second is a change to the product.
+No prediction, bound or rule of refutation is changed, and the whole study of 24 cells has to be run again.

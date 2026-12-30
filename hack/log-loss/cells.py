@@ -3,7 +3,9 @@
 Usage: cells.py            prints one line per cell, for run.sh: NAME RATE FLOOD FAULT
 """
 
-BEFORE_S = 30
+# Longer than the first minute, in which a new gateway may still be unknown to the log check: it answers every 15 s about
+# lines that are a minute old, and a fault before its first answer would leave the gateway without a number.
+BEFORE_S = 90
 # Longer than the slowest alert needs to fire: about two minutes for GatewayLogSilent.
 FAULT_S = 180
 AFTER_S = 60

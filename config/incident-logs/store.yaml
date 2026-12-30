@@ -89,7 +89,9 @@ spec:
           securityContext: *restricted
           resources:
             requests: {cpu: 50m, memory: 128Mi}
-            limits: {memory: 512Mi}
+            # The store holds new lines in a buffer for each core it may use, and without a limit that is every core of the node.
+            # On a node of 32 cores a collector that came back to 80,000 lines then took it to the memory limit.
+            limits: {cpu: "1", memory: 512Mi}
           volumeMounts:
             - {name: data, mountPath: /data}
       volumes:
