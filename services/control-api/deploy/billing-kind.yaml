@@ -163,6 +163,12 @@ spec:
                 - {name: BILLING_CONTROL_API_TARGET, value: "dns:///control-api.control-api.svc:9090"}
                 - {name: BILLING_CONTROL_API_CA_FILE, value: /etc/control-api-ca/ca.crt}
                 - {name: BILLING_CONTROL_API_TOKEN_FILE, value: /var/run/secrets/control-api/token}
+                # The operator's GPU meter export, from which GPU time is rated.
+                # The URL is empty here, which turns GPU rating off: an invoice then carries no GPU figure at all.
+                # A cluster that runs the operator with config/gpu-meter sets the URL to that Service and creates the
+                # Secret gpu-meter-export-token in this namespace with the token the operator was given.
+                - {name: BILLING_GPU_METER_URL, value: ""}
+                - {name: BILLING_GPU_METER_TOKEN_FILE, value: /var/run/secrets/gpu-meter/token}
               securityContext:
                 readOnlyRootFilesystem: true
                 allowPrivilegeEscalation: false
@@ -176,11 +182,16 @@ spec:
                 - {name: tmp, mountPath: /tmp}
                 - {name: control-api-ca, mountPath: /etc/control-api-ca, readOnly: true}
                 - {name: control-api-token, mountPath: /var/run/secrets/control-api, readOnly: true}
+                - {name: gpu-meter-token, mountPath: /var/run/secrets/gpu-meter, readOnly: true}
           volumes:
             - name: tmp
               emptyDir: {sizeLimit: 64Mi}
             - name: control-api-ca
               configMap: {name: control-api-ca}
+            # Optional, so a cluster without the GPU meter needs no such Secret; with a URL set and no Secret the
+            # token file is missing and the run fails by name rather than rating without GPU time.
+            - name: gpu-meter-token
+              secret: {secretName: gpu-meter-export-token, optional: true}
             - name: control-api-token
               projected:
                 sources:
