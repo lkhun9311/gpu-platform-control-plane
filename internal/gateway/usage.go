@@ -168,8 +168,11 @@ type usageTrace struct {
 	final     int
 	// strip is set when the gateway asked the engine for a usage chunk the caller did not ask for, so the chunk is
 	// kept from the caller.
-	strip    bool
-	stripper *usageStripWriter
+	strip bool
+	// stripRunning is set when the engine will send a running count the caller would not have got from it, so the count
+	// is taken out of each chunk.
+	stripRunning bool
+	stripper     *usageStripWriter
 	// servedModel is the model name as the caller sent it, which rec.Model holds only up to the bound.
 	// The price is looked up by it, because the engine served that name and the cut one may be priced differently or
 	// not at all.
@@ -237,7 +240,11 @@ func (u *usageTrace) model(m string) {
 // The ledger's count must not depend on a client option, so a caller's include_usage false is overridden upstream,
 // and the usage chunk the caller did not ask for is taken out of its stream: its contract is kept.
 // It also drops the caller's Accept-Encoding, because the meter reads the bytes as they pass and cannot read gzip.
-func (u *usageTrace) requestUsage(r *http.Request, meta RequestMeta) error {
+//
+// running says that every engine the request may reach sends a count on each chunk when it is asked.
+// Such a count is what a stream that is cut before its usage chunk is priced by, and the caller who did not ask for it
+// does not see it either.
+func (u *usageTrace) requestUsage(r *http.Request, meta RequestMeta, running bool) error {
 	if u == nil {
 		return nil
 	}
@@ -258,25 +265,33 @@ func (u *usageTrace) requestUsage(r *http.Request, meta RequestMeta) error {
 		if json.Unmarshal(opts["include_usage"], &asked) != nil || !asked {
 			u.strip = true
 		}
+		if setsOption(opts[runningCountOption]) {
+			// vLLM ignores the option without include_usage, which is set below, so a caller who named the option alone
+			// would get counts its own request does not bring.
+			u.stripRunning = !setsOption(opts["include_usage"])
+		} else if running {
+			opts[runningCountOption] = json.RawMessage("true")
+			u.stripRunning = true
+		}
 		opts["include_usage"] = json.RawMessage("true")
 		// Encoded as the body is, so the caller's other options are no longer than they came.
 		b, err := encodeFields(opts)
 		if err != nil {
-			u.strip = false
+			u.strip, u.stripRunning = false, false
 			return
 		}
 		fields["stream_options"] = b
 	})
 }
 
-// clientWriter is the writer the response goes to the client through, which drops the usage chunk the caller did not
-// ask for.
-// It sits below the status recorder, so the meter, which reads what the recorder passes, still sees the chunk.
+// clientWriter is the writer the response goes to the client through, which drops the usage chunk and the running counts
+// the caller did not ask for.
+// It sits below the status recorder, so the meter, which reads what the recorder passes, still sees them.
 func (u *usageTrace) clientWriter(w http.ResponseWriter) http.ResponseWriter {
-	if u == nil || !u.strip {
+	if u == nil || (!u.strip && !u.stripRunning) {
 		return w
 	}
-	u.stripper = &usageStripWriter{ResponseWriter: w}
+	u.stripper = &usageStripWriter{ResponseWriter: w, running: u.stripRunning, keepFinal: !u.strip}
 	return u.stripper
 }
 
@@ -367,11 +382,13 @@ func recordOutcome(cut string, status int, engineError, incomplete bool) string 
 }
 
 // maxHeldEvent bounds the bytes the strip writer holds while it waits for an event to end.
-// The usage chunk it removes is a few hundred bytes, so an event longer than this is passed on as it arrives.
+// The usage chunk it removes is a few hundred bytes, so an event longer than this is not that chunk and goes on as it
+// arrives, without its running count if it has one to lose.
 const maxHeldEvent = 64 << 10
 
 // usageStripWriter passes an event stream to the client and drops the one event the caller did not ask for: a chunk
 // with empty choices and a usage object.
+// With running set it also takes the running count out of the chunks that carry content.
 //
 // It holds the bytes of one event until the blank line that ends it, because whether to drop an event is known only
 // once it is whole.
@@ -379,9 +396,12 @@ const maxHeldEvent = 64 << 10
 // A response that is not an event stream, such as a JSON error, passes straight through.
 type usageStripWriter struct {
 	http.ResponseWriter
-	decided, sse bool
-	wroteHeader  bool
-	held         []byte
+	// running takes the running counts out, and keepFinal leaves the usage chunk to a caller who asked for that alone.
+	running, keepFinal bool
+	counts             countFilter
+	decided, sse       bool
+	wroteHeader        bool
+	held               []byte
 	// passing is set when the current event outgrew maxHeldEvent, so it is written through to its end.
 	passing bool
 	// lineStart is true when the next byte begins a line; a line end right there is the blank line ending an event.
@@ -461,32 +481,57 @@ func (w *usageStripWriter) emit(tail []byte) error {
 	w.held = w.held[:0]
 	if w.passing {
 		w.passing = false
-		_, err := w.ResponseWriter.Write(tail)
-		return err
+		return w.send(tail, true)
 	}
+	return w.sendEvent(ev)
+}
+
+// sendEvent writes a whole event, or all there is of the last one, without what the caller did not ask for.
+func (w *usageStripWriter) sendEvent(ev []byte) error {
 	if isUsageOnlyEvent(ev) {
-		return nil
+		if !w.keepFinal {
+			return nil
+		}
+	} else if w.running && bytes.Contains(ev, []byte(`"usage`)) {
+		return w.send(ev, true)
 	}
 	_, err := w.ResponseWriter.Write(ev)
 	return err
 }
 
-func (w *usageStripWriter) flushHeld() error {
-	if len(w.held) == 0 {
+// send writes the next bytes of an event, filtered when running counts are taken out; last says the event ends with them.
+func (w *usageStripWriter) send(b []byte, last bool) error {
+	if w.running {
+		b = w.counts.write(b)
+		if last {
+			b = append(bytes.Clone(b), w.counts.end()...)
+		}
+	}
+	// The filter may hold all it was given, and there is nothing to write until it knows more.
+	if len(b) == 0 {
 		return nil
 	}
-	_, err := w.ResponseWriter.Write(w.held)
+	_, err := w.ResponseWriter.Write(b)
+	return err
+}
+
+func (w *usageStripWriter) flushHeld() error {
+	err := w.send(w.held, false)
 	w.held = w.held[:0]
 	return err
 }
 
 // end sends a last event that never got its blank line.
 func (w *usageStripWriter) end() error {
-	if isUsageOnlyEvent(w.held) {
-		w.held = w.held[:0]
+	ev := w.held
+	w.held = nil
+	switch {
+	case w.passing:
+		return w.send(ev, true)
+	case len(ev) == 0:
 		return nil
 	}
-	return w.flushHeld()
+	return w.sendEvent(ev)
 }
 
 // Flush forwards to the client, so the strip writer does not turn a stream into a buffered response.

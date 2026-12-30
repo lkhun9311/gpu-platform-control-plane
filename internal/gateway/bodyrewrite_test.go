@@ -83,7 +83,7 @@ func TestARewriteKeepsTheBodyWithinItsOriginalLengthAndMeaning(t *testing.T) {
 			func(r *http.Request) error { _, err := bindEnginePriority(r, tierStandard); return err },
 			func(m map[string]any) { m["priority"] = float64(standardEnginePriority) }},
 		{"ask the engine for usage", len(`"stream_options":{"include_usage":true},`),
-			func(r *http.Request) error { return (&usageTrace{}).requestUsage(r, RequestMeta{Stream: true}) },
+			func(r *http.Request) error { return (&usageTrace{}).requestUsage(r, RequestMeta{Stream: true}, false) },
 			func(m map[string]any) {
 				opts, _ := m["stream_options"].(map[string]any)
 				if opts == nil {
@@ -118,7 +118,7 @@ func TestARewriteKeepsTheBodyWithinItsOriginalLengthAndMeaning(t *testing.T) {
 func TestAskingForUsageAddsOnlyItsField(t *testing.T) {
 	body := `{"messages":[{"content":"<&>","role":"user"}],"model":"m","stream":true}`
 	r := rewindable(t, body)
-	if err := (&usageTrace{}).requestUsage(r, RequestMeta{Stream: true}); err != nil {
+	if err := (&usageTrace{}).requestUsage(r, RequestMeta{Stream: true}, false); err != nil {
 		t.Fatal(err)
 	}
 	want := `{"messages":[{"content":"<&>","role":"user"}],"model":"m","stream":true,"stream_options":{"include_usage":true}}`

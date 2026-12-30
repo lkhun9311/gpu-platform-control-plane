@@ -1021,7 +1021,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Rewritten after admission for the same reason as the priority: a refused request is never rewritten.
-	if err := ut.requestUsage(r, meta); err != nil {
+	if err := ut.requestUsage(r, meta, allCountWhileRunning(targets)); err != nil {
 		s.fail(w, tenant, meta.Model, http.StatusInternalServerError)
 		return
 	}

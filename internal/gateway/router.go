@@ -73,6 +73,10 @@ type BackendRef struct {
 	// that do.
 	// It decides only whether a caller's own priority is removed, never whether the tier's is injected.
 	MayPrioritySchedule bool
+	// CountsWhileRunning says the engine serving this backend is one a recorded exchange shows to send a token count on
+	// every chunk when it is asked (runningcount.go).
+	// False for any other, which may refuse a request that carries the field.
+	CountsWhileRunning bool
 	// Routing is the routing policy the InferenceDeployment's spec names, empty when it names none.
 	// It is read from the spec because the gateway alone applies it: nothing is rendered or rolled out for it.
 	Routing string
@@ -109,7 +113,8 @@ func backendRefOf(d *platformv1.InferenceDeployment) *BackendRef {
 		URL:       &url.URL{Scheme: engineScheme(d), Host: fmt.Sprintf("%s.%s.svc:%d", d.Name, d.Namespace, port)},
 		Admission: mode, MaxHold: maxHold,
 		PriorityScheduled: enginePriorityScheduled(d), MayPrioritySchedule: engineMayPrioritySchedule(d),
-		Routing: specRouting(d), Engines: servingEngines(d), ServiceConflicted: serviceConflicted(d),
+		CountsWhileRunning: engineCountsWhileRunning(d),
+		Routing:            specRouting(d), Engines: servingEngines(d), ServiceConflicted: serviceConflicted(d),
 		enginePicking: pickingOf(d),
 	}
 }
