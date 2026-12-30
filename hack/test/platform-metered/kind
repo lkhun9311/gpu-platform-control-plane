@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# A stand-in for kind: it lists what FAKE_STATE/clusters holds, and a create adds a name and one node to it.
+echo "kind $*" >>"$FAKE_CALLS"
+case "$1 $2" in
+  "get clusters") if [ -s "$FAKE_STATE/clusters" ]; then cat "$FAKE_STATE/clusters"; else echo "No kind clusters found." >&2; fi ;;
+  "create cluster")
+    [ "${FAKE_SCENARIO:-}" != create-fails ] || { echo "ERROR: failed to create cluster" >&2; exit 1; }
+    echo "$4" >>"$FAKE_STATE/clusters"; echo "node-of-$4" >>"$FAKE_STATE/nodes-$4" ;;
+esac
+exit 0
