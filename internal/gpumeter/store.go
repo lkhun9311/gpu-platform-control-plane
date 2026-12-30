@@ -138,7 +138,7 @@ var schemaV3 = []string{
 		CHECK (unattributed IN ('', 'no_policy', 'multiple_policies', 'empty_tenant')),
 		CHECK ((unattributed = '') = (tenant <> '')),
 		CHECK (gpus > 0),
-		CHECK (reason IN ('start_lost', 'end_before_start')),
+		CHECK (reason IN ('start_lost', 'end_before_start', 'refused')),
 		CHECK (first_seen_unix_nanos > 0)
 	) STRICT`,
 	`CREATE INDEX unplaced_pods_first_seen ON unplaced_pods (first_seen_unix_nanos)`,
@@ -546,6 +546,23 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 				}
 			}
 			res.Refused = append(res.Refused, fmt.Sprintf("%s/%s (%s): %v", o.Namespace, o.Name, o.UID, err))
+			// A pod with no row would otherwise leave nothing behind once it is gone, and a later list within
+			// maxListGap would join the coverage across the list that saw it.
+			// A pod that has a row keeps it, with its last sighting.
+			// A record the ledger refuses as well is left out: the refusal above is all that can be said of it.
+			created := seen
+			if !o.Created.IsZero() {
+				created = o.Created.UnixNano()
+			}
+			r, uerr := tx.ExecContext(ctx, recordUnplaced, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
+				UnplacedRefused, created, seen, o.UID)
+			switch {
+			case uerr == nil:
+				n, _ := r.RowsAffected()
+				res.Unplaced += int(n)
+			case !refusedByConstraint(uerr):
+				return res, fmt.Errorf("record refused pod %s/%s (%s) as unplaced: %w", o.Namespace, o.Name, o.UID, uerr)
+			}
 			continue
 		}
 		if err != nil {

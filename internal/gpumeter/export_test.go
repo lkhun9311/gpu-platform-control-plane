@@ -175,6 +175,30 @@ func TestAPodTheLedgerAlreadyTimesIsNotUnplaced(t *testing.T) {
 	}
 }
 
+// A pod the ledger refused and holds no row for is gone by the next list, which joins the coverage across it.
+// Mutation that turns this red: drop refused from the reasons unplaced_pods accepts, so the record is not written.
+func TestARefusedPodWithNoRowIsRecordedAsUnplaced(t *testing.T) {
+	s := openLedger(t)
+	listAt(t, s, 100)
+	// A finish before the start breaks a CHECK of the ledger.
+	res := listAt(t, s, 115, Observation{UID: "u-bad", Namespace: "ns-a", Name: "bad", Attribution: teamA, GPUs: 1,
+		Terminal: true, Start: at(110), End: at(105), Created: at(104)})
+	if len(res.Refused) != 1 || res.Unplaced != 1 {
+		t.Fatalf("refused %v unplaced %d, want one of each", res.Refused, res.Unplaced)
+	}
+	listAt(t, s, 130)
+	page, err := s.Export(context.Background(), "team-a", at(100), at(130))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(page.Coverage, []ExportedSpan{span(100, 130)}) {
+		t.Fatalf("coverage = %v, want the two complete lists joined", page.Coverage)
+	}
+	if len(page.Unplaced) != 1 || page.Unplaced[0].UID != "u-bad" || page.Unplaced[0].Reason != UnplacedRefused {
+		t.Fatalf("unplaced = %+v, want the refused pod", page.Unplaced)
+	}
+}
+
 // A status that is corrected after the pod was recorded as unplaced gives the pod an interval.
 // Mutation that turns this red: drop the DELETE FROM unplaced_pods in Store.Apply.
 func TestAnUnplacedPodThatIsLaterTimedIsNoLongerUnplaced(t *testing.T) {

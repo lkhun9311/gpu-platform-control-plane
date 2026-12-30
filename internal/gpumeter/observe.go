@@ -187,6 +187,8 @@ const (
 	UnplacedStartLost = "start_lost"
 	// UnplacedEndBeforeStart is a terminal pod whose latest finish is before its earliest start.
 	UnplacedEndBeforeStart = "end_before_start"
+	// UnplacedRefused is a pod with no row whose observation the ledger's constraints refused.
+	UnplacedRefused = "refused"
 )
 
 // earliestStart lowers start to the earliest start one container status carries.
