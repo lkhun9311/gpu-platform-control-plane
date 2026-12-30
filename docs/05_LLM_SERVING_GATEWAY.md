@@ -291,7 +291,23 @@ A record holds tenant, model, status, outcome (`completed`, `cut_short`, `incomp
 
 - Tokens are the engine's `usage` object, read from the bytes that reached the client, so a request the gateway retried on another backend is metered once, on the answer the client got.
 - Every streaming request is rewritten after admission to send `stream_options.include_usage: true`, whatever the caller set, so the count does not depend on a client option. A caller that did not ask for it (`false` or absent) does not receive the usage chunk: the gateway takes that one event, empty `choices` with a `usage` object, out of its stream. Other chunks may carry `"usage": null` as an engine sends them under `include_usage`. The client's `Accept-Encoding` is dropped so the bytes stay readable.
-- `accuracy` is `engine_final` (the engine's usage on a response that ended properly), `engine_partial` (the last running usage of a stream that did not end, a lower bound), `estimated` (no usage object, so only the content events the client received are kept, in `contentEvents`) or `unknown`. Only the two engine accuracies carry tokens and cost; events are never summed into tokens.
+- An engine that is known to count while it runs is asked for a token count on every chunk as well (`stream_options.continuous_usage_stats`), so a stream cut before its usage chunk still has a count to be priced by.
+  It is asked only when every backend the request may reach is a vLLM engine the controller reports in force for the current spec, on an image a recorded exchange covers: v0.27.1 today (`internal/gateway/testdata/vllm-wire`).
+  Any other engine is sent the request without the field, because Triton's frontend refuses a field it does not know, and the same holds for a request whose fallback is such an engine.
+  A caller that did not ask for running counts does not see them: the gateway takes the `usage` object out of each chunk and leaves every other byte as the engine sent it.
+  A caller that asked for the usage chunk alone still gets that chunk, once.
+- What a cut stream is recorded as, on an engine that is asked and on one that is not:
+
+  | Cut | Asked | Not asked |
+  |---|---|---|
+  | before any chunk | `unknown` | `unknown` |
+  | after the first chunk, which carries the role and no text | `engine_partial`, the prompt and no output | `unknown` |
+  | between two chunks with text | `engine_partial`, the last count that arrived | `estimated` |
+  | after the finish and before the usage chunk | `engine_final` | `estimated` |
+
+- `accuracy` is `engine_final` (the engine's usage on a response that ended properly), `engine_partial` (the last running usage of a stream that did not end, or that ended without a count of the whole request, a lower bound), `estimated` (no usage object, so only the content events the client received are kept, in `contentEvents`) or `unknown`. Only the two engine accuracies carry tokens and cost; events are never summed into tokens.
+  vLLM counts each choice by itself while it runs, so with `n` above 1 the last running count covers one choice and stays `engine_partial` even when every choice finished.
+  A running count followed by an error event stays `engine_partial` too, although vLLM then sends `[DONE]`.
 - A stream is `completed` only when it reached `[DONE]` or a `finish_reason` on every choice the request asked for (`n`, at most 128 tracked). One that ended with a success status but neither is `incomplete`, because the status went out before the first token. An empty body and a JSON body that does not parse are `incomplete` too. So is an answer the engine aborted (`finish_reason: "abort"`): it ends as a finished one does, and the engine's own count beside it stays exact.
 - An error object from the engine, as one event of a stream or as the whole JSON body, makes the record `failed` even under a 200 and even when `[DONE]` follows; the engine's usage counts beside it are kept.
 - Cost is computed when the record is written, at the price in `--usage-prices-path` then, and stored with its `source`; a later price table does not change it. A record with no price has a null cost, which the report keeps apart from 0.
