@@ -31,6 +31,8 @@ case "$tool $*" in
   "gh api --paginate "*) echo 0 ;;
   "docker login"*) cat >/dev/null ;;
   "aws ecr get-login-password"*) echo stub ;;
+  # A kustomization that lists files gives those alone, as the real one does.
+  "kubectl kustomize "*) if [[ -f "$2/kustomization.yaml" ]]; then cd "$2" && sed -n 's/^- //p' kustomization.yaml | while read -r f; do echo ---; cat "$f"; done; else cat "$2"/*.yaml; fi ;;
   "aws ec2 describe-spot-price-history"*"--instance-types t3.large"*) [[ "${STUB_SPOT:-}" != none ]] || exit 1
     echo "[[\"z1\",\"0.0163\"],[\"z2\",\"${STUB_SPOT:-0.0400}\"]]" ;;
   *) echo "stub $tool refuses $*" >&2; exit 1 ;;
@@ -47,12 +49,74 @@ if ! { gt -C "$work/repo" init -q && gt -C "$work/repo" add -A && gt -C "$work/r
   exit 1
 fi
 
+# What the session's Argo CD would deploy: a remote whose main branch declares the root and one Application that leaves
+# what it deployed from the deploy branch.
+# The clone follows main alone, as a single-branch clone does, so the deploy branch is read only if the gate fetches it by name.
+mkdir -p "$work/remote/config/argocd" "$work/remote/config/crd"
+cat >"$work/remote/config/argocd/applications.yaml" <<'EOF2'
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gpu-platform-root
+  namespace: argocd
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  source: {repoURL: "https://example.invalid/gpu-platform-control-plane.git", targetRevision: main, path: config/argocd}
+  destination: {namespace: argocd}
+  syncPolicy: {automated: {}}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gpu-platform-crds
+  namespace: argocd
+spec:
+  source: {repoURL: "https://example.invalid/gpu-platform-control-plane.git", targetRevision: deploy, path: config/crd}
+  destination: {namespace: gpu-platform-control-plane-system}
+  syncPolicy: {automated: {}, syncOptions: [ServerSideApply=true]}
+EOF2
+echo "kind: CustomResourceDefinition" >"$work/remote/config/crd/definition.yaml"
+if ! { gt -C "$work/remote" init -q && gt -C "$work/remote" add -A && gt -C "$work/remote" commit -qm init && gt -C "$work/remote" branch deploy &&
+  gt -C "$work/repo" remote add origin https://example.invalid/gpu-platform-control-plane.git &&
+  gt -C "$work/repo" config "url.$work/remote.insteadOf" https://example.invalid/gpu-platform-control-plane.git &&
+  gt -C "$work/repo" config remote.origin.fetch "+refs/heads/main:refs/remotes/origin/main"; }; then
+  echo "FAIL: could not make the remote that Argo CD deploys from"
+  exit 1
+fi
+# own_root [FILE]: the session's repository holds the root that the remote's main declares, which the runbook applies
+# first, and the file of the one other Application, which the runbook then waits for.
+own_root() {
+  mkdir -p "$work/repo/config/argocd"
+  awk '/^---$/ { exit } { print }' "$work/remote/config/argocd/${1:-applications.yaml}" >"$work/repo/config/argocd/root.yaml"
+  printf 'metadata:\n  name: gpu-platform-crds\n' >"$work/repo/config/argocd/crds.yaml"
+  gt -C "$work/repo" add -A && gt -C "$work/repo" commit -q --allow-empty -m "the root"
+}
+own_root
+
 # The least time is read from the library, so the two cannot come apart, and the figure the owner approves is pinned below.
 # shellcheck source=hack/lib/studies-session.sh
 . hack/lib/studies-session.sh
 KILL_DESTROY_MINUTES=$(sed -n 's/^KILL_DESTROY_MINUTES=//p' hack/lib/session-teardown.sh)
 studies_settings || { echo "FAIL: studies_settings"; exit 1; }
 least=$STUDIES_MIN_TTL
+
+# rehearsal RESULT [SOURCE]: the session's repository holds one committed record of a rehearsal, sealed as
+# hack/meter-replicas/rehearse-eks-path.sh seals it, and nothing else under that directory.
+# The stub renders a directory as the session's own calls will see it, so the record and the gate agree on the digest.
+rehearsal() {
+  local id seed dir="$work/repo/$STUDIES_REHEARSALS/t"
+  id=${2:-$(cd "$work/repo" && studies_source_id)} || { echo "FAIL: studies_source_id: $id"; exit 1; }
+  seed=$(cd "$work/repo" && PATH="$work/bin:$PATH" STUB_CALLS=/dev/null studies_seed_id fetch) || { echo "FAIL: studies_seed_id: $seed"; exit 1; }
+  rm -rf "$work/repo/results"
+  mkdir -p "$dir"
+  printf 'source=%s\nseed=%s\nresult=%s\n' "$id" "$seed" "$1" >"$dir/rehearsal.txt"
+  # Its cells are packed as the rehearsal packs them, so the record that the gate reads here has the committed form.
+  mkdir -p "$dir/studies/1145/run/cells/steady" && echo row >"$dir/studies/1145/run/cells/steady/ledger.jsonl" && echo PASS >"$dir/studies/1145/run/verdict.txt"
+  studies_pack_cells "$dir" || { echo "FAIL: studies_pack_cells"; exit 1; }
+  (cd "$dir" && find . -type f ! -path ./SHA256SUMS -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS)
+  gt -C "$work/repo" add -A && gt -C "$work/repo" commit -qm rehearsal
+}
+rehearsal PASS
 
 # session NAME WANT [VAR=VALUE...]: the session refuses with WANT, creates nothing and arms nothing.
 session() {
@@ -87,6 +151,7 @@ session "with a Spot price above the On-Demand price in one zone" "over the ceil
 session "with a Spot price that cannot be read" "could not read the t3.large Spot price" STUB_SPOT=none
 session "with a choice of studies" "reads no STUDIES; 1136 1132 1150 are not built" STUDIES=1136
 session "with a short TTL" "needs TTL_MINUTES of at least $least" TTL_MINUTES=$((least - 1))
+session "with another checkout for the runbook" "refuses REPO: the runbook would apply the root of $work/remote" REPO="$work/remote"
 session "with KEEP_UP" "refuses KEEP_UP=yes" KEEP_UP=yes
 session "with a higher cost cap" "is not a lower one" STUDIES_COST_CAP=3.5
 session "with a cap the deadlines exceed" "above the cap of" STUDIES_COST_CAP=1
@@ -101,6 +166,181 @@ session "with a credential that ends first" "the credential expires in" STUB_CRE
 echo x >"$work/repo/dirty"
 session "with uncommitted changes" "the working tree has uncommitted changes"
 rm "$work/repo/dirty"
+# A paid run needs a rehearsal that started from what Argo CD leaves and passed for the same source.
+# rehearsed NAME: studies_rehearsed refuses in the session's repository as it is now.
+rehearsed() {
+  local why
+  if why=$(cd "$work/repo" && PATH="$work/bin:$PATH" STUB_CALLS=/dev/null studies_rehearsed); then bad "$1: taken as rehearsed: $why"; else ok "$1: not taken as rehearsed"; fi
+}
+gt -C "$work/repo" rm -rq results && gt -C "$work/repo" commit -qm "no rehearsal"
+session "without a rehearsal" "no committed rehearsal passed for this source"
+rehearsal FAIL
+session "with a rehearsal that failed" "is of this source and did not pass"
+rehearsal PASS 0000
+rehearsed "a rehearsal of another source"
+rehearsal FAIL
+sed -i 's/^result=FAIL$/result=PASS/' "$work/repo/$STUDIES_REHEARSALS/t/rehearsal.txt"
+gt -C "$work/repo" commit -qam "edited"
+rehearsed "a record that was edited after it was sealed"
+rehearsal PASS
+packed="$work/repo/$STUDIES_REHEARSALS/t/studies/1145/run"
+if [[ ! -e "$packed/cells" && "$(xz -dc "$packed/cells.tar.xz" | tar -t | grep -v '/$')" == cells/steady/ledger.jsonl && -f "$packed/verdict.txt" ]]; then
+  ok "a record's cells are one archive that holds every file of them, and its verdict stays a plain file"
+else
+  bad "the cells were not packed into one archive beside the verdict: $(ls "$packed")"
+fi
+# An archive that is not the sealed one: the cells behind a verdict could be anything.
+mkdir -p "$work/other/cells" && echo other >"$work/other/cells/ledger.jsonl" && tar -C "$work/other" -c cells | xz >"$packed/cells.tar.xz"
+gt -C "$work/repo" commit -qam "another archive"
+rehearsed "a record whose archive of cells was changed after it was sealed"
+rehearsal PASS
+gt -C "$work/repo" rm -q "$STUDIES_REHEARSALS/t/studies/1145/run/cells.tar.xz" && gt -C "$work/repo" commit -qm "no archive"
+rehearsed "a record whose archive of cells is gone"
+rehearsal PASS
+sed -i '/cells.tar.xz/d' "$work/repo/$STUDIES_REHEARSALS/t/SHA256SUMS" && echo other | xz >"$packed/cells.tar.xz"
+gt -C "$work/repo" commit -qam "a shorter seal"
+rehearsed "a record whose seal leaves out the archive"
+rehearsal PASS
+: >"$work/repo/$STUDIES_REHEARSALS/t/SHA256SUMS"
+gt -C "$work/repo" commit -qam "no seal"
+rehearsed "a record whose seal names nothing"
+rehearsal PASS
+gt -C "$work/repo" rm -rq --cached results && gt -C "$work/repo" commit -qm "not committed"
+rehearsed "a record that is not committed"
+rehearsal PASS
+echo "# a change after the rehearsal" >>"$work/repo/hack/meter-replicas/cells.sh"
+gt -C "$work/repo" commit -qam "changed after the rehearsal"
+session "with a script changed since the rehearsal" "no committed rehearsal passed for this source"
+echo "the record says how" >"$work/repo/$STUDIES_REHEARSALS/README.md"
+rehearsal PASS
+gt -C "$work/repo" commit -q --allow-empty -m "a later commit that changes no rehearsed path"
+if why=$(cd "$work/repo" && PATH="$work/bin:$PATH" STUB_CALLS=/dev/null studies_rehearsed); then ok "a rehearsal still counts after a commit that changes no rehearsed path"; else bad "a later commit undid the rehearsal: $why"; fi
+# The images are built from the module files too, so a change of a dependency alone needs a new rehearsal.
+echo "module example.invalid/changed" >"$work/repo/go.mod"
+gt -C "$work/repo" add -A && gt -C "$work/repo" commit -qm "a dependency changed"
+session "with a dependency changed since the rehearsal" "no committed rehearsal passed for this source"
+rehearsal PASS
+# What Argo CD leaves comes from other branches, which can move after a rehearsal without this commit changing.
+echo "kind: CustomResourceDefinition # with a new field" >"$work/remote/config/crd/definition.yaml"
+gt -C "$work/remote" checkout -q deploy && gt -C "$work/remote" commit -qam "the deploy branch moved" && gt -C "$work/remote" checkout -q main
+session "with other definitions on the deploy branch since the rehearsal" "what Argo CD leaves has changed since"
+rehearsal PASS
+# How Argo CD applies the same definitions decides what stays and who owns it, so it is part of what was rehearsed.
+apps="$work/remote/config/argocd/applications.yaml"
+sed -i 's/syncOptions: \[ServerSideApply=true\]/syncOptions: [ServerSideApply=true, RespectIgnoreDifferences=true]/' "$apps"
+gt -C "$work/remote" commit -qam "the sync options changed"
+session "with other sync options for the same definitions since the rehearsal" "what Argo CD leaves has changed since"
+for options in "client-side:CreateNamespace=true" "Force=true:ServerSideApply=true, Force=true"; do
+  sed -i "s/syncOptions: \[.*\]/syncOptions: [${options#*:}]/" "$apps"
+  gt -C "$work/remote" commit -qam "sync options ${options#*:}"
+  session "with the sync options ${options#*:}" "gpu-platform-crds is applied in a way the rehearsal does not reproduce (${options%%:*})"
+done
+sed -i 's/syncOptions: \[.*\]/syncOptions: [ServerSideApply=true]/' "$apps"
+gt -C "$work/remote" commit -qam "the sync options as rehearsed"
+# Fields of an Application that change what it renders: nothing on the branch moves, so only the Application says so.
+sed -i 's|, path: config/crd}|, path: config/crd, kustomize: {images: [a=b]}}|' "$apps"
+gt -C "$work/remote" commit -qam "an image set in the Application"
+session "with an image set in the Application" "gpu-platform-crds is applied in a way the rehearsal does not reproduce (source.kustomize)"
+sed -i 's|, kustomize: {images: \[a=b\]}}|}|; s|path: config/argocd}|path: config/argocd, directory: {recurse: true}}|' "$apps"
+gt -C "$work/remote" commit -qam "a root that reads more"
+session "with a root that reads its directory in another way" "gpu-platform-root does not deploy config/argocd of main as it is"
+sed -i 's|, directory: {recurse: true}}|}|; s|plane.git", targetRevision: deploy, path: config/crd|plane-chart", targetRevision: deploy, chart: crd|' "$apps"
+gt -C "$work/remote" commit -qam "a chart that stays"
+session "with a chart whose objects stay" "gpu-platform-crds leaves what it deployed and does not deploy a path of this repository"
+sed -i 's|plane-chart", targetRevision: deploy, chart: crd|plane.git", targetRevision: deploy, path: config/crd|' "$apps"
+# A file that the kustomization no longer lists is still there and declares nothing.
+gt -C "$work/remote" mv config/argocd/applications.yaml config/argocd/root.yaml
+sed -n '/^---$/,$p' "$work/remote/config/argocd/root.yaml" | sed 1d >"$work/remote/config/argocd/crds.yaml"
+sed -i '/^---$/,$d' "$work/remote/config/argocd/root.yaml"
+printf 'resources:\n- root.yaml\n- crds.yaml\n' >"$work/remote/config/argocd/kustomization.yaml"
+gt -C "$work/remote" add -A && gt -C "$work/remote" commit -qm "one file each"
+rehearsal PASS
+sed -i '/crds.yaml/d' "$work/remote/config/argocd/kustomization.yaml"
+gt -C "$work/remote" commit -qam "the kustomization drops the definitions"
+session "with an Application that the kustomization no longer lists" "the runbook waits for those in the files: gpu-platform-crds"
+echo "- crds.yaml" >>"$work/remote/config/argocd/kustomization.yaml"
+gt -C "$work/remote" commit -qam "the definitions again"
+# What the root deploys besides Applications stays when the session strips the root's finalizer.
+printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: extra\n' >"$work/remote/config/argocd/extra.yaml"
+echo "- extra.yaml" >>"$work/remote/config/argocd/kustomization.yaml"
+gt -C "$work/remote" add -A && gt -C "$work/remote" commit -qm "an object of the root's own"
+session "with an object that the root deploys by itself" "the root deploys ConfigMap extra by itself"
+sed -i '/extra.yaml/d' "$work/remote/config/argocd/kustomization.yaml"
+gt -C "$work/remote" rm -q config/argocd/extra.yaml && gt -C "$work/remote" commit -qam "no object of its own"
+crds="$work/remote/config/argocd/crds.yaml"
+sed -i 's|^  namespace: argocd$|&\n  finalizers: [resources-finalizer.argocd.argoproj.io/background]|' "$crds"
+gt -C "$work/remote" commit -qam "a deletion in the background"
+session "with an Application that deletes in the background" "gpu-platform-crds has the finalizer resources-finalizer.argocd.argoproj.io/background"
+sed -i 's|^  finalizers: .*|  annotations: {argocd.argoproj.io/hook: PostSync}|' "$crds"
+gt -C "$work/remote" commit -qam "an Application that is a hook"
+session "with an Application that is a hook of the root" "gpu-platform-crds has the annotation argocd.argoproj.io/hook"
+sed -i '/^  annotations: /d' "$crds"
+sed -i 's/automated: {}, syncOptions/automated: {enabled: false}, syncOptions/' "$crds"
+gt -C "$work/remote" commit -qam "automation switched off"
+session "with an Application whose automation is switched off" "gpu-platform-crds has its automated sync switched off"
+sed -i 's/automated: {enabled: false}, syncOptions/automated: {}, syncOptions/' "$crds"
+sed -i '/root.yaml/d' "$work/remote/config/argocd/kustomization.yaml"
+gt -C "$work/remote" commit -qam "no root"
+session "with a main branch that no longer declares the root" "declares 0 Applications named gpu-platform-root"
+sed -i 's/^resources:$/&\n- root.yaml/' "$work/remote/config/argocd/kustomization.yaml"
+gt -C "$work/remote" commit -qam "the root again"
+# One object can overrule how its Application is applied.
+gt -C "$work/remote" checkout -q deploy
+cp "$work/remote/config/crd/definition.yaml" "$work/definition.yaml"
+printf 'metadata:\n  annotations:\n    argocd.argoproj.io/sync-options: ServerSideApply=false\n' >>"$work/remote/config/crd/definition.yaml"
+gt -C "$work/remote" commit -qam "an object with its own options" && gt -C "$work/remote" checkout -q main
+session "with an object that says itself how it is applied" "gpu-platform-crds deploys objects that say themselves how Argo CD applies them"
+gt -C "$work/remote" checkout -q deploy && cp "$work/definition.yaml" "$work/remote/config/crd/definition.yaml"
+gt -C "$work/remote" commit -qam "no options of its own" && gt -C "$work/remote" checkout -q main
+gt -C "$work/repo" remote set-url origin "$work/no-such-remote"
+session "with a remote that cannot be read" "what Argo CD would leave could not be read"
+gt -C "$work/repo" remote set-url origin https://example.invalid/gpu-platform-control-plane.git
+rehearsal PASS
+# A repository with a similar name is another one, and its branch is not the one that was read here.
+sed -i 's|/gpu-platform-control-plane.git|/fork/gpu-platform-control-plane.git|' "$work/remote/config/argocd/crds.yaml"
+gt -C "$work/remote" commit -qam "definitions from a fork"
+session "with definitions from another repository of the same name" "gpu-platform-crds leaves what it deployed and does not deploy a path of this repository"
+sed -i 's|https://example.invalid/fork/|ssh://git@example.invalid/|' "$work/remote/config/argocd/crds.yaml"
+gt -C "$work/remote" commit -qam "the same repository over ssh"
+if why=$(cd "$work/repo" && PATH="$work/bin:$PATH" STUB_CALLS=/dev/null studies_seed_id fetch); then ok "the same repository written as an ssh URL is this one"; else bad "an ssh URL of this repository was refused: $why"; fi
+sed -i 's|ssh://git@example.invalid/|https://example.invalid/|' "$work/remote/config/argocd/crds.yaml"
+gt -C "$work/remote" commit -qam "over https again"
+# The runbook applies this commit's root before Argo CD reads main's.
+sed -i 's/automated: {}/automated: {prune: true}/' "$work/repo/config/argocd/root.yaml"
+gt -C "$work/repo" commit -qam "another root"
+session "with a root of its own that main does not declare" "config/argocd/root.yaml here is not the gpu-platform-root of origin/main"
+own_root root.yaml
+# Two Applications of one branch: a second fetch could read a later commit than the first.
+sed -i 's/targetRevision: deploy/targetRevision: main/' "$work/remote/config/argocd/crds.yaml"
+gt -C "$work/remote" commit -qam "the definitions from main"
+if why=$(cd "$work/repo" && export PATH="$work/bin:$PATH" STUB_CALLS=/dev/null && : >"$work/fetches" &&
+  git() { if [[ "$1" == fetch ]]; then echo "$*" >>"$work/fetches"; fi; command git "$@"; } && studies_seed_id fetch "$work/revs") &&
+  [[ "$(wc -l <"$work/fetches")" == 1 && "$(cut -f1 "$work/revs")" == main ]]; then
+  ok "a branch that the root and an Application share is read once"
+else
+  bad "main was read $(wc -l <"$work/fetches") times: $why"
+fi
+sed -i 's/targetRevision: main/targetRevision: deploy/' "$work/remote/config/argocd/crds.yaml"
+gt -C "$work/remote" commit -qam "the definitions from the deploy branch"
+rehearsal PASS
+# What the cluster holds decides at the handover, wherever the branches are by then.
+# live_seed MAIN DEPLOY [STATE]: the digest read from live Applications at those commits.
+live_seed() {
+  local at_main=$1 at_deploy=$2 state=${3:-Synced}
+  kc() {
+    jq -cn --arg m "$at_main" --arg d "$at_deploy" --arg s "$state" '{items: [
+      {metadata: {name: "gpu-platform-root", finalizers: ["resources-finalizer.argocd.argoproj.io"]}, spec: {syncPolicy: {automated: {}}}, status: {sync: {status: "Synced", revision: $m}}},
+      {metadata: {name: "gpu-platform-crds"}, spec: {syncPolicy: {automated: {}}}, status: {sync: {status: $s, revision: $d}}},
+      {metadata: {name: "other", finalizers: ["resources-finalizer.argocd.argoproj.io"]}, spec: {syncPolicy: {automated: {}}}, status: {sync: {status: "OutOfSync"}}}]}'
+  }
+  (cd "$work/repo" && PATH="$work/bin:$PATH" STUB_CALLS=/dev/null studies_seed_id live)
+}
+main_at=$(git -C "$work/remote" rev-parse main) deploy_at=$(git -C "$work/remote" rev-parse deploy)
+older=$(git -C "$work/remote" rev-parse "deploy^{/the deploy branch moved}~1")
+want=$(cd "$work/repo" && PATH="$work/bin:$PATH" STUB_CALLS=/dev/null studies_seed_id fetch)
+got=$(live_seed "$main_at" "$deploy_at"); [[ "$got" == "$want" ]] && ok "a cluster at the rehearsed commits has the rehearsed digest" || bad "live digest '$got', want '$want'"
+got=$(live_seed "$main_at" "$older"); [[ "$got" != "$want" && "$got" =~ ^[0-9a-f]{64}$ ]] && ok "a cluster that holds an older commit has another digest, though the branch is where it was" || bad "an older live commit gave '$got'"
+if got=$(live_seed "$main_at" "$deploy_at" OutOfSync); then bad "an Application that is not synced was taken: $got"; elif [[ "$got" == *"not one commit each"* ]]; then ok "an Application that is not synced has no digest"; else bad "an Application that is not synced: $got"; fi
 # The control: with every gate passed the session goes on to its images, whose script this copy does not hold.
 session "with everything in order, up to the images" "the images were not built or pushed"
 if grep -q '^docker login' "$work/calls" && grep -q 'cpu_node_count=2 -var=node_instance_type=t3.large -var=cpu_capacity_type=SPOT' "$work/ex/run/session.log"; then
@@ -199,6 +439,12 @@ sleep() { echo $(($(<"$C/clock") + $1)) >"$C/clock"; }
 date() { if [[ "$*" == +%s ]]; then echo $((1000000 + $(<"$C/clock"))); else command date "$@"; fi; }
 KILL_AT=$((1000000 + ${LEFT:-20000}))
 study_1145_seconds() { echo "${BUDGET:-60}"; }
+studies_rehearsed() {
+  echo asked >>"$C/asked"
+  [[ -z "${MOVED:-}" ]] || { echo "what Argo CD leaves has changed since"; return 1; }
+  (($(wc -l <"$C/asked") > ${NO_FETCH:-0})) || { echo "what Argo CD would leave could not be read: could not fetch main from origin"; return 1; }
+  echo rehearsed
+}
 e2e_clear_gitops() { echo clear-gitops >>"$ORDER"; [[ -z "${NO_CLEAR:-}" ]]; }
 clear_kueue_and_operator() { echo clear-kueue >>"$ORDER"; [[ -z "${NO_KUEUE:-}" ]]; }
 pvs() { local f; for f in "$C"/vol/*; do [[ -e "$f" ]] || continue; case "$(cat "$f")" in *in-use*) echo "${f##*/} $(cut -d" " -f4 "$f")" ;; esac; done; }
@@ -340,6 +586,14 @@ storage "a volume the probe cannot write to" "a claim got no volume" "class prob
 
 run FAILURES=1
 expect "a failed baseline starts nothing" "destroy failures 2"
+# The branches can move while the cluster starts, and a fetch can fail once without meaning that.
+run MOVED=1
+expect "a branch that moved after the cluster was built" "class probe delete studies-probe destroy failures 1"
+says "a branch that moved after the cluster was built" "bad kindstudies: what Argo CD leaves has changed since; nothing is measured"
+run NO_FETCH=3
+expect "a remote that cannot be read before the handover" "class probe delete studies-probe destroy failures 1"
+run NO_FETCH=2 NO_CLEAR=1
+expect "a remote that is read at the third try" "class probe delete studies-probe clear-gitops destroy failures 1"
 run NO_CLEAR=1
 expect "GitOps that does not clear" "class probe delete studies-probe clear-gitops destroy failures 1"
 run LEFT=1300
@@ -593,7 +847,37 @@ echo "# a local edit" >>"$work/repo/hack/meter-replicas/cells.sh"
 runner "the runner refuses a tree that is no commit" "uncommitted changes"
 git -C "$work/repo" checkout -q -- hack
 
-# --- 5. what the owner approves: the registered time and the bounded cost ----------------------------------------------
+# --- 5. what the session's clear leaves for a study's own Kueue ----------------------------------------------------------
+# The paid run of 2026-12-29 ended at a server-side apply that met another branch's object under Argo CD's field manager.
+# Kueue's roles are in no namespace, so they go only when the clear deletes them by name.
+sed -n '/^e2e_wait() {/,/^}/p; /^clear_kueue_and_operator() {/,/^}/p' hack/eks-gitops-session.sh >"$work/clear-part.sh"
+grep -q '^clear_kueue_and_operator() {' "$work/clear-part.sh" || bad "the session's clear was not found"
+# cleared [VAR=VALUE...]: clear_kueue_and_operator against a cluster that holds Kueue's roles; its calls are in $work/calls.
+cleared() {
+  : >"$work/calls"
+  env CALLS="$work/calls" PART="$work/clear-part.sh" "$@" bash -uc '
+. "$PART"
+log() { :; }; sleep() { :; }
+kc() {
+  echo "$*" >>"$CALLS"
+  case "$*" in
+    "get clusterroles,clusterrolebindings -l app.kubernetes.io/name=kueue -o name") [[ -z "${NO_ROLES:-}" ]] || return 1
+      printf "%s\n" clusterrole.rbac.authorization.k8s.io/kueue-manager-role clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding ;;
+    "-n kube-system get rolebindings -l app.kubernetes.io/name=kueue -o name") echo rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader ;;
+  esac
+}
+clear_kueue_and_operator /dev/null'
+}
+if cleared && grep -qx 'delete clusterrole.rbac.authorization.k8s.io/kueue-manager-role --ignore-not-found' "$work/calls" &&
+  grep -qx 'delete clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding --ignore-not-found' "$work/calls" &&
+  grep -qx -- '-n kube-system delete rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader --ignore-not-found' "$work/calls"; then
+  ok "the clear deletes Kueue's roles and bindings, which no namespace takes with it"
+else
+  bad "the clear left Kueue's roles: $(paste -sd'|' "$work/calls")"
+fi
+if cleared NO_ROLES=1; then bad "roles that could not be listed were read as none"; else ok "roles that cannot be listed fail the clear"; fi
+
+# --- 6. what the owner approves: the registered time and the bounded cost ----------------------------------------------
 got="$least $(printf '%.2f' "$(studies_cost $((least + KILL_DESTROY_MINUTES)))")"
 if [[ "$got" == "296 2.50" ]]; then
   ok "the least time and the bounded cost are the registered ones"

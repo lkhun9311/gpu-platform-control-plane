@@ -58,6 +58,7 @@ policy.spec.rateLimit       --> token-bucket config (nil → unlimited, logged +
 | input larger than the bucket can ever hold      | 413         | `payload_too_large`         |
 | no InferenceDeployment for model                | 404         | `model_not_found`           |
 | upstream connect/refused/DNS                    | 502         | `bad_gateway`               |
+| in-flight lease lost before the answer began    | 503         | `inflight_lease_lost`       |
 
 > ⚠️ **The two 413 rows share a status AND a code**, and they are different refusals: a body over the size cap
 > is turned away before admission runs, while an input larger than the bucket can ever hold IS an admission
@@ -90,6 +91,7 @@ By default the gateway tries a second `InferenceDeployment` of the model only wh
 The first attempt's connection is closed before the second is opened, so only one of them can reach the client and the usage ledger.
 A stream that has begun is never sent again.
 `--resend-share` (0.1) and `--resend-burst` (10) bound how many requests of a model that may be.
+The share is a whole number of thousandths, and any other value is refused at start, because the budget counts in thousandths and would round it.
 A request that admission charged to one backend, or whose engine an endpoint picker chose, is never sent again.
 [The design](superpowers/specs/2026-12-28-fence-and-resend-design.md) gives every phase and the limits.
 
@@ -274,6 +276,8 @@ Before that abort, a server-sent event stream cut by its upstream or by the idle
 On 2026-12-06 such a cut reached the end-to-end client with no `[DONE]` and no error event, so a client that checks neither would take the truncated answer as whole ([results](../results/2026-12-06-e2e-control-plane/README.md)); whether a proxy in front of the gateway passes the abort on is up to the proxy, and the event does not depend on it.
 The event is best effort and is sent only where it cannot change what the client already has: on an event boundary, before a complete `[DONE]`, to a client still connected, and to an uncompressed event stream with no `Content-Length` and no `Cache-Control: no-transform`.
 A cut in the middle of an event is left to the abort, so the absence of an error event is not proof that a stream completed; only `[DONE]`, or a non-null `finish_reason` on every choice the request asked for, is.
+When the idle bound or a lost in-flight lease ends a response, the write to the client is bounded at the same moment, so the request ends and gives back what it holds whether or not its client is reading (`internal/gateway/clientstall.go`).
+A client that reads, however slowly, keeps completing writes and is not cut by this, and the API server still has no write timeout.
 
 ### Usage ledger
 
