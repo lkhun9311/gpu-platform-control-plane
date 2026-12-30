@@ -365,6 +365,23 @@ class UsageGrpcTest : PostgresTest() {
     }
 
     /**
+     * The use cases join the call's transaction, so the isolation level a use case asks for itself is not applied
+     * there, and the call's own level is what its statements run at.
+     *
+     * Mutation that turns this red: build the template of the gRPC calls without an isolation level.
+     */
+    @Test
+    fun `a call on the gRPC port reads from one snapshot`() {
+        val seen = runBlocking {
+            calls.run {
+                jdbc.sql("SHOW transaction_isolation").query(String::class.java).single() to
+                    jdbc.sql("SHOW transaction_read_only").query(String::class.java).single()
+            }
+        }
+        assertThat(seen).isEqualTo("repeatable read" to "on")
+    }
+
+    /**
      * A window that overlaps a gap is complete only up to the gap's start, so billing, which refuses to finalize a
      * window whose ingested-through time is before its end, keeps that invoice open; a window clear of every gap keeps
      * the plain mark.

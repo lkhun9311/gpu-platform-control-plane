@@ -31,6 +31,7 @@ import org.springframework.security.authentication.dao.DaoAuthenticationProvider
 import org.springframework.security.core.userdetails.UserDetailsService
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
 
 /** A service with work left over from calls it has already answered. */
@@ -82,7 +83,22 @@ class GrpcServerConfig {
 
     @Bean
     fun domainCalls(tx: PlatformTransactionManager, jdbc: JdbcClient, props: GrpcProperties): DomainCalls =
-        DomainCalls(TransactionTemplate(tx).apply { isReadOnly = true }, jdbc, props.maxCallDuration)
+        DomainCalls(domainCallTemplate(tx), jdbc, props.maxCallDuration)
+
+    /**
+     * The transaction every call on the gRPC port runs in.
+     *
+     * A use case that asks for an isolation level of its own joins this transaction, and a joined transaction keeps
+     * the level it was opened with.
+     * So the level is set here: one snapshot for the whole call, which is what the usage answer needs to read its
+     * sources, their marks and the rows together.
+     * The calls only read, so the snapshot costs them no serialization failure.
+     */
+    internal fun domainCallTemplate(tx: PlatformTransactionManager): TransactionTemplate =
+        TransactionTemplate(tx).apply {
+            isReadOnly = true
+            isolationLevel = TransactionDefinition.ISOLATION_REPEATABLE_READ
+        }
 
     @Bean
     fun servedModels(props: GrpcProperties): ServedModels {
