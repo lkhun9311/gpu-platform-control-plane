@@ -1,0 +1,9 @@
+apiVersion: platform.lkhun9311.github.io/v1
+kind: MLTrainingJob
+metadata: {name: unknown, namespace: classes}
+spec:
+  queue: gpu-classes
+  image: gpuclass-job:busybox
+  command: ["sleep", "3600"]
+  gpuClass: h100
+  gpuCount: 1

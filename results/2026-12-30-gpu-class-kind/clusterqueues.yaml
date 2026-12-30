@@ -1,0 +1,151 @@
+apiVersion: v1
+items:
+- apiVersion: kueue.x-k8s.io/v1beta2
+  kind: ClusterQueue
+  metadata:
+    creationTimestamp: "2026-12-30T01:40:51Z"
+    finalizers:
+    - kueue.x-k8s.io/resource-in-use
+    generation: 1
+    name: gpu-classes
+    ownerReferences:
+    - apiVersion: platform.lkhun9311.github.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: GPUQuotaPolicy
+      name: classes
+      uid: 9368a4b0-51a7-477c-9432-db7c049c4401
+    resourceVersion: "1388"
+    uid: b8cf17b3-fd94-4bf4-a290-d4d49edad2f0
+  spec:
+    cohortName: gpu-platform
+    flavorFungibility:
+      whenCanBorrow: MayStopSearch
+      whenCanPreempt: TryNextFlavor
+    namespaceSelector:
+      matchExpressions:
+      - key: kubernetes.io/metadata.name
+        operator: In
+        values:
+        - classes
+    preemption:
+      borrowWithinCohort:
+        policy: Never
+      reclaimWithinCohort: Any
+      withinClusterQueue: LowerPriority
+    queueingStrategy: BestEffortFIFO
+    resourceGroups:
+    - coveredResources:
+      - nvidia.com/gpu
+      flavors:
+      - name: gpu-a10g
+        resources:
+        - name: nvidia.com/gpu
+          nominalQuota: "2"
+      - name: gpu-l40s
+        resources:
+        - name: nvidia.com/gpu
+          nominalQuota: "2"
+    stopPolicy: None
+  status:
+    admittedWorkloads: 0
+    conditions:
+    - lastTransitionTime: "2026-12-30T01:40:51Z"
+      message: Can admit new workloads
+      observedGeneration: 1
+      reason: Ready
+      status: "True"
+      type: Active
+    flavorsReservation:
+    - name: gpu-a10g
+      resources:
+      - borrowed: "0"
+        name: nvidia.com/gpu
+        total: "0"
+    - name: gpu-l40s
+      resources:
+      - borrowed: "0"
+        name: nvidia.com/gpu
+        total: "0"
+    flavorsUsage:
+    - name: gpu-a10g
+      resources:
+      - borrowed: "0"
+        name: nvidia.com/gpu
+        total: "0"
+    - name: gpu-l40s
+      resources:
+      - borrowed: "0"
+        name: nvidia.com/gpu
+        total: "0"
+    pendingWorkloads: 0
+    reservingWorkloads: 0
+- apiVersion: kueue.x-k8s.io/v1beta2
+  kind: ClusterQueue
+  metadata:
+    creationTimestamp: "2026-12-30T01:40:51Z"
+    finalizers:
+    - kueue.x-k8s.io/resource-in-use
+    generation: 1
+    name: gpu-plain
+    ownerReferences:
+    - apiVersion: platform.lkhun9311.github.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: GPUQuotaPolicy
+      name: plain
+      uid: d5c7870c-979f-4932-9977-673051e8a9e6
+    resourceVersion: "1397"
+    uid: 636faa3f-ecf2-49fb-9e72-074289fe86be
+  spec:
+    cohortName: gpu-platform
+    flavorFungibility:
+      whenCanBorrow: MayStopSearch
+      whenCanPreempt: TryNextFlavor
+    namespaceSelector:
+      matchExpressions:
+      - key: kubernetes.io/metadata.name
+        operator: In
+        values:
+        - plain
+    preemption:
+      borrowWithinCohort:
+        policy: Never
+      reclaimWithinCohort: Any
+      withinClusterQueue: LowerPriority
+    queueingStrategy: BestEffortFIFO
+    resourceGroups:
+    - coveredResources:
+      - nvidia.com/gpu
+      flavors:
+      - name: gpu
+        resources:
+        - name: nvidia.com/gpu
+          nominalQuota: "1"
+    stopPolicy: None
+  status:
+    admittedWorkloads: 0
+    conditions:
+    - lastTransitionTime: "2026-12-30T01:40:51Z"
+      message: Can admit new workloads
+      observedGeneration: 1
+      reason: Ready
+      status: "True"
+      type: Active
+    flavorsReservation:
+    - name: gpu
+      resources:
+      - borrowed: "0"
+        name: nvidia.com/gpu
+        total: "0"
+    flavorsUsage:
+    - name: gpu
+      resources:
+      - borrowed: "0"
+        name: nvidia.com/gpu
+        total: "0"
+    pendingWorkloads: 0
+    reservingWorkloads: 0
+kind: List
+metadata:
+  resourceVersion: ""

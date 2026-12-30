@@ -15,8 +15,9 @@ jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
-    # The longest of the 24 Go analyses of 2026-12-28 and 29 took 5.9 minutes.
-    timeout-minutes: 20
+    # The longest of the 24 Go analyses of 2026-12-28 and 29 took 5.9 minutes, and the Kotlin build is the slow one here.
+    # A database build that hangs would otherwise hold a runner for the six hour default.
+    timeout-minutes: 60
     permissions:
       contents: read
       security-events: write
@@ -28,6 +29,13 @@ jobs:
             build-mode: manual
           - language: actions
             build-mode: none
+          # The console; TypeScript needs no build to be analysed.
+          - language: javascript-typescript
+            build-mode: none
+          # The control API and billing.
+          # Kotlin is analysed only from a build CodeQL watches, so this one is manual like Go's.
+          - language: java-kotlin
+            build-mode: manual
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,6 +48,13 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Set up Java
+        if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
       - name: Initialize CodeQL
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
@@ -50,6 +65,17 @@ jobs:
       - name: Build
         if: matrix.language == 'go'
         run: go build ./...
+
+      # The services' own code only: the tests are not part of what ships.
+      # No daemon and no build cache, so every source file is compiled inside the process CodeQL watches.
+      - name: Build the JVM services
+        if: matrix.language == 'java-kotlin'
+        run: |
+          # CodeQL's extractor works inside the Kotlin compiler, which ran out of the 512 MB that Gradle gives a build by default.
+          for service in control-api billing; do
+            (cd "services/$service" && ./gradlew --no-daemon --no-build-cache clean classes --console=plain \
+              -Dorg.gradle.jvmargs=-Xmx4g -Dkotlin.daemon.jvmargs=-Xmx4g)
+          done
 
       - name: Analyze
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7

@@ -132,6 +132,14 @@ rules:
 - apiGroups:
   - kueue.x-k8s.io
   resources:
+  - resourceflavors
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - kueue.x-k8s.io
+  resources:
   - workloads
   verbs:
   - get

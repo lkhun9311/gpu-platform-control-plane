@@ -352,6 +352,7 @@ func (ro *engineRollout) undecided(dep *appsv1.Deployment) bool {
 // countSpareGPU looks for a node that takes the template's Pod and has the GPUs it asks for, and returns nil when there is one.
 // It is a count and decides nothing: another Pod may take the GPU first, and a preemption or a new node may make room it cannot see.
 // The nodes come from the cache and the Pods from the API server, one list per GPU node until a spare is found.
+// A node's answer is shared by every rollout for one capacityPoll, so what it says may be that old; gpuUses says why.
 func (r *InferenceDeploymentReconciler) countSpareGPU(ctx context.Context, tmpl *corev1.PodTemplateSpec) (*capacityBlock, error) {
 	want := &corev1.Pod{Spec: tmpl.Spec}
 	need := gpumeter.EffectiveGPURequest(want, nvidiaGPUResource)
@@ -362,35 +363,47 @@ func (r *InferenceDeploymentReconciler) countSpareGPU(ctx context.Context, tmpl 
 	if err := r.List(ctx, &nodes); err != nil {
 		return nil, fmt.Errorf("list nodes for a spare GPU: %w", err)
 	}
-	admitting, total, held := 0, int64(0), int64(0)
+	type gpuNode struct {
+		name string
+		gpus int64
+	}
+	var admitting []gpuNode
 	for i := range nodes.Items {
 		node := &nodes.Items[i]
 		gpus := node.Status.Allocatable[nvidiaGPUResource]
 		if gpus.Value() == 0 || !nodeAdmits(ctx, want, node) {
 			continue
 		}
-		var pods corev1.PodList
-		if err := r.apiReader().List(ctx, &pods, client.MatchingFields{"spec.nodeName": node.Name}); err != nil {
-			return nil, fmt.Errorf("list the pods on node %s: %w", node.Name, err)
-		}
-		var used int64
-		for j := range pods.Items {
-			if !podFinished(&pods.Items[j]) {
-				used += gpumeter.EffectiveGPURequest(&pods.Items[j], nvidiaGPUResource)
-			}
-		}
-		if gpus.Value()-used >= need {
+		admitting = append(admitting, gpuNode{node.Name, gpus.Value()})
+	}
+	// A node read within this poll costs nothing to ask again, so a spare GPU already seen ends the count without a read.
+	for _, n := range admitting {
+		if used, ok := r.gpuUse.known(n.name, r.now); ok && n.gpus-used >= need {
 			return nil, nil
 		}
-		admitting, total, held = admitting+1, total+gpus.Value(), held+used
 	}
-	if admitting == 0 {
+	// The cache lists nodes in no fixed order.
+	// Reading them by name lets reconciles that run together meet on the same read, and lets a rollout that follows
+	// another read on from where the first one stopped.
+	slices.SortFunc(admitting, func(a, b gpuNode) int { return strings.Compare(a.name, b.name) })
+	total, held := int64(0), int64(0)
+	for _, n := range admitting {
+		used, err := r.gpuUse.on(ctx, n.name, r.now, func(ctx context.Context) (int64, error) { return r.gpuRequestedOn(ctx, n.name) })
+		if err != nil {
+			return nil, err
+		}
+		if n.gpus-used >= need {
+			return nil, nil
+		}
+		total, held = total+n.gpus, held+used
+	}
+	if len(admitting) == 0 {
 		return &capacityBlock{reason: capacityReasonNoSpareGPU,
 			message: "the new engine may not fit: no node with a GPU takes it, by its labels, taints or cordon"}, nil
 	}
 	return &capacityBlock{reason: capacityReasonNoSpareGPU, message: fmt.Sprintf(
 		"the new engine may not fit: it needs %d on one node, and the %d GPU node(s) that take it have %d of %d requested",
-		need, admitting, held, total)}, nil
+		need, len(admitting), held, total)}, nil
 }
 
 // nodeAdmits reports whether pod's selector, affinity and tolerations let it onto node.

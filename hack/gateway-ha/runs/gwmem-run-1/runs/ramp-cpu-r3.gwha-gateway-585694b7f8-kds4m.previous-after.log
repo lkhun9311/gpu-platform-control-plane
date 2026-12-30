@@ -1,0 +1,3 @@
+2026-12-30T09:48:32Z	INFO	gateway	this gateway does not meter usage: no request it serves is recorded or can be billed; set --usage-ledger-path to meter it
+2026-12-30T09:48:32Z	INFO	gateway	serving	{"addr": ":8080"}
+2026-12-30T09:48:32Z	INFO	gateway	cache synced; gateway ready

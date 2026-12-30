@@ -126,7 +126,7 @@ var _ = Describe("deltaWatcher on deltas that are not content", func() {
 
 // watchedStream hands the trace the content timing of a 2xx event stream, as the proxy stage does.
 func watchedStream(tr *requestTrace) *streamTiming {
-	st := newStreamTiming(time.Now(), "record-unit-tenant", "record-unit-model")
+	st := newStreamTiming(time.Now(), "record-unit-model")
 	st.start(http.StatusOK, http.Header{"Content-Type": []string{"text/event-stream"}})
 	tr.watch(st)
 	return st
@@ -304,18 +304,18 @@ var _ = Describe("the request record in the pipeline", func() {
 		defer up.Close()
 		s := newAdmissionServer(up.URL, tierStandard, AdmissionOff, offAdmitter{})
 		read := record(s)
-		byteN, byteSum := histSample(timeToFirstByte, testTenant, testModel)
-		contentN, contentSum := histSample(timeToFirstContent, testTenant, testModel)
+		byteN, byteSum := histSample(timeToFirstByte, testModel)
+		contentN, contentSum := histSample(timeToFirstContent, testModel)
 
 		s.Handler().ServeHTTP(noFlushWriter{httptest.NewRecorder()}, authedRequest(body))
 
 		d := read()[1]
 		Expect(d["firstContentAtEnd"]).To(BeTrue())
 		Expect(d["firstContentUnixNanos"]).To(Equal(d["endedUnixNanos"]))
-		n, sum := histSample(timeToFirstByte, testTenant, testModel)
+		n, sum := histSample(timeToFirstByte, testModel)
 		Expect(n - byteN).To(BeEquivalentTo(1))
 		firstByte := sum - byteSum
-		n, sum = histSample(timeToFirstContent, testTenant, testModel)
+		n, sum = histSample(timeToFirstContent, testModel)
 		Expect(n - contentN).To(BeEquivalentTo(1))
 		// Both were settled at one instant, so they are equal up to the rounding of two running float sums; the record's write alone is microseconds.
 		Expect(sum - contentSum).To(BeNumerically(">=", firstByte-1e-9))

@@ -50,7 +50,8 @@ const (
 const (
 	// AccuracyEngineFinal is the engine's usage object on a response that ended properly.
 	AccuracyEngineFinal = "engine_final"
-	// AccuracyEnginePartial is the last running usage object of a stream that did not end properly.
+	// AccuracyEnginePartial is the last running usage object of a stream that did not end properly, or of one that ended
+	// without a count of the whole request.
 	// It is the engine's count of what it had produced by then, so it is a lower bound of what was served.
 	AccuracyEnginePartial = "engine_partial"
 	// AccuracyEstimated is a stream with no usage object: only its content events were counted, and they are kept

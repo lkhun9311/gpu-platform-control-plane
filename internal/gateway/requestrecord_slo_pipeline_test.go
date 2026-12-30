@@ -120,8 +120,9 @@ var _ = Describe("the request record's stream fields", func() {
 					for _, l := range m.GetLabel() {
 						labels[l.GetName()] = l.GetValue()
 					}
-					if labels["tenant"] == testTenant {
-						out[name+"|"+labels["model"]+"|"+labels["outcome"]] = true
+					// The first content histogram has no tenant, so another spec's requests for this model are in it too.
+					if tenant, has := labels["tenant"]; !has || tenant == testTenant {
+						out[name+"|"+tenant+"|"+labels["model"]+"|"+labels["outcome"]] = true
 					}
 				}
 			}
@@ -168,7 +169,7 @@ var _ = Describe("the request record's stream fields", func() {
 		replayed := map[string]bool{}
 		for _, s := range series {
 			name := strings.TrimSuffix(strings.TrimSuffix(s.Name, "_count"), "_bucket")
-			replayed[name+"|"+s.Labels["model"]+"|"+s.Labels["outcome"]] = true
+			replayed[name+"|"+s.Labels["tenant"]+"|"+s.Labels["model"]+"|"+s.Labels["outcome"]] = true
 		}
 		after := exported()
 		Expect(replayed).To(HaveKey(ContainSubstring("|"+unresolvedModelLabel+"|")), "the unresolved request is in no replayed series")

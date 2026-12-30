@@ -1,0 +1,1 @@
+{"pods":{"gwha-gateway-79c4d47955-qxv72":{"uid":"523f8641-568e-41c4-9ea3-1eb14b0b1670","container":"containerd://ba769c64fae402e3a9392e1256a197f70f68f84c4e86796010de7efe65b39abe","restarts":3,"ready":false,"waiting":null,"terminating":false,"last_reason":"OOMKilled","last_exit":137}}}

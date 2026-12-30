@@ -142,9 +142,9 @@ tests:
         values: '50x460'
       - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="client_left_late"}'
         values: '0x460'
-      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",tenant="a",model="m"}'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",model="m"}'
         values: '100x460'
-      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",tenant="a",model="m",le="1.5"}'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",model="m",le="1.5"}'
         values: '10x460'
     alert_rule_test:
       - {eval_time: 450m, alertname: GatewayStreamLossBurnFast, exp_alerts: []}
@@ -225,23 +225,23 @@ tests:
   - name: late first content pages, and so do clients that gave up waiting for it
     interval: 1m
     input_series:
-      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",tenant="a",model="slow"}'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",model="slow"}'
         values: '0+100x100'
-      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",tenant="a",model="slow",le="1.5"}'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",model="slow",le="1.5"}'
         values: '0+20x100'
-      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",tenant="a",model="slow",le="2.5"}'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",model="slow",le="2.5"}'
         values: '0+100x100'
       - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="slow",outcome="client_left_late"}'
         values: '0x100'
-      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",tenant="a",model="given-up"}'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",model="given-up"}'
         values: '0+50x100'
-      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",tenant="a",model="given-up",le="1.5"}'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",model="given-up",le="1.5"}'
         values: '0+50x100'
       - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="given-up",outcome="client_left_late"}'
         values: '0+50x100'
-      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",tenant="a",model="ok"}'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",model="ok"}'
         values: '0+100x100'
-      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",tenant="a",model="ok",le="1.5"}'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",model="ok",le="1.5"}'
         values: '0+96x100'
       - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="ok",outcome="client_left_late"}'
         values: '0x100'
@@ -273,9 +273,9 @@ tests:
   - name: one late stream on a quiet model wakes nobody
     interval: 1m
     input_series:
-      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",tenant="a",model="m"}'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",model="m"}'
         values: '0x29 1x90'
-      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",tenant="a",model="m",le="1.5"}'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",model="m",le="1.5"}'
         values: '0x120'
       - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="client_left_late"}'
         values: '0x120'
@@ -292,9 +292,9 @@ tests:
   - name: a first-content page stops when content is on time again
     interval: 1m
     input_series:
-      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",tenant="a",model="m"}'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",model="m"}'
         values: '0+100x560'
-      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",tenant="a",model="m",le="1.5"}'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",model="m",le="1.5"}'
         values: '0+100x400 40000x59 40100+100x100'
       - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="client_left_late"}'
         values: '0x560'
@@ -321,9 +321,9 @@ tests:
   - name: first content that is a little late for days is a ticket and not a page
     interval: 1m
     input_series:
-      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",tenant="a",model="m"}'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",model="m"}'
         values: '0+100x4400'
-      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",tenant="a",model="m",le="1.5"}'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_bucket{namespace="gw",pod="g0",model="m",le="1.5"}'
         values: '0+92x4400'
       - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g0",tenant="a",model="m",outcome="client_left_late"}'
         values: '0x4400'
@@ -365,9 +365,9 @@ tests:
   - name: streams without outcomes are reported
     interval: 1m
     input_series:
-      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",tenant="a",model="old"}'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g0",model="old"}'
         values: '0+10x60'
-      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g1",tenant="a",model="new"}'
+      - series: 'gpuaas_gateway_time_to_first_content_seconds_count{namespace="gw",pod="g1",model="new"}'
         values: '0+10x60'
       - series: 'gpuaas_gateway_stream_outcomes_total{namespace="gw",pod="g1",tenant="a",model="new",outcome="complete"}'
         values: '0+10x60'

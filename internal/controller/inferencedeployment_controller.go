@@ -109,6 +109,9 @@ type InferenceDeploymentReconciler struct {
 	// reads runs the engine readings off the reconcile workers; SetupWithManager creates it.
 	reads *engineReads
 
+	// gpuUse shares each node's count of requested GPUs among the rollouts that wait for one.
+	gpuUse gpuUses
+
 	autoscaleMu sync.Mutex
 	// lastAutoscale is when each deployment's engines were last read, so a burst of reconciles reads them once.
 	lastAutoscale map[types.NamespacedName]time.Time

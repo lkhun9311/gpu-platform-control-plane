@@ -16,9 +16,9 @@ import (
 )
 
 // histSample reads one child's observation count and sum, so a spec can assert on the delta its request added.
-func histSample(vec *prometheus.HistogramVec, tenant, model string) (uint64, float64) {
+func histSample(vec *prometheus.HistogramVec, model string) (uint64, float64) {
 	m := &dto.Metric{}
-	o, err := vec.GetMetricWithLabelValues(tenant, model)
+	o, err := vec.GetMetricWithLabelValues(model)
 	if err != nil {
 		return 0, 0
 	}
@@ -182,18 +182,18 @@ var _ = Describe("time_to_first_content_seconds and inter_chunk_gap_seconds", fu
 		defer up.Close()
 		s := newProxyServer(up.URL, 600)
 
-		byteN, byteSum := histSample(timeToFirstByte, testTenant, testModel)
-		firstN, firstSum := histSample(timeToFirstContent, testTenant, testModel)
-		gapN, gapSum := histSample(interChunkGap, testTenant, testModel)
+		byteN, byteSum := histSample(timeToFirstByte, testModel)
+		firstN, firstSum := histSample(timeToFirstContent, testModel)
+		gapN, gapSum := histSample(interChunkGap, testModel)
 
 		rr := httptest.NewRecorder()
 		s.Handler().ServeHTTP(rr, authedRequest(`{"model":"`+testModel+`","stream":true}`))
 		Expect(rr.Code).To(Equal(http.StatusOK))
 
-		n, sum := histSample(timeToFirstByte, testTenant, testModel)
+		n, sum := histSample(timeToFirstByte, testModel)
 		Expect(n - byteN).To(BeEquivalentTo(1))
 		firstByte := sum - byteSum
-		n, sum = histSample(timeToFirstContent, testTenant, testModel)
+		n, sum = histSample(timeToFirstContent, testModel)
 		Expect(n - firstN).To(BeEquivalentTo(1))
 		firstContent := sum - firstSum
 		// 100ms + 50ms + 100ms of upstream delay precede the blank line that completes the first content event.
@@ -202,7 +202,7 @@ var _ = Describe("time_to_first_content_seconds and inter_chunk_gap_seconds", fu
 		// The header flush is the first byte, so it comes well before the first content.
 		Expect(firstByte).To(BeNumerically("<", firstContent-0.2))
 
-		n, sum = histSample(interChunkGap, testTenant, testModel)
+		n, sum = histSample(interChunkGap, testModel)
 		// Three content events give two gaps of about 100ms each.
 		Expect(n - gapN).To(BeEquivalentTo(2))
 		Expect(sum - gapSum).To(BeNumerically("~", 0.2, 0.1))
@@ -220,14 +220,14 @@ var _ = Describe("time_to_first_content_seconds and inter_chunk_gap_seconds", fu
 		})
 		defer up.Close()
 		s := newProxyServer(up.URL, 600)
-		firstN, _ := histSample(timeToFirstContent, testTenant, testModel)
-		gapN, gapSum := histSample(interChunkGap, testTenant, testModel)
+		firstN, _ := histSample(timeToFirstContent, testModel)
+		gapN, gapSum := histSample(interChunkGap, testModel)
 
 		s.Handler().ServeHTTP(httptest.NewRecorder(), authedRequest(`{"model":"`+testModel+`","stream":true}`))
 
-		n, _ := histSample(timeToFirstContent, testTenant, testModel)
+		n, _ := histSample(timeToFirstContent, testModel)
 		Expect(n - firstN).To(BeEquivalentTo(1))
-		n, sum := histSample(interChunkGap, testTenant, testModel)
+		n, sum := histSample(interChunkGap, testModel)
 		Expect(n - gapN).To(BeEquivalentTo(2))
 		Expect(sum - gapSum).To(BeNumerically("<", 0.01))
 	})
@@ -241,8 +241,8 @@ var _ = Describe("time_to_first_content_seconds and inter_chunk_gap_seconds", fu
 			})
 			defer up.Close()
 			s := newProxyServer(up.URL, 600)
-			firstN, _ := histSample(timeToFirstContent, testTenant, testModel)
-			gapN, _ := histSample(interChunkGap, testTenant, testModel)
+			firstN, _ := histSample(timeToFirstContent, testModel)
+			gapN, _ := histSample(interChunkGap, testModel)
 
 			req := authedRequest(`{"model":"` + testModel + `"}`)
 			if encoding != "" {
@@ -251,9 +251,9 @@ var _ = Describe("time_to_first_content_seconds and inter_chunk_gap_seconds", fu
 			}
 			s.Handler().ServeHTTP(httptest.NewRecorder(), req)
 
-			n, _ := histSample(timeToFirstContent, testTenant, testModel)
+			n, _ := histSample(timeToFirstContent, testModel)
 			Expect(n).To(Equal(firstN))
-			n, _ = histSample(interChunkGap, testTenant, testModel)
+			n, _ = histSample(interChunkGap, testModel)
 			Expect(n).To(Equal(gapN))
 		},
 		Entry("a non-streaming JSON completion", http.StatusOK, "application/json", ""),
@@ -268,11 +268,11 @@ var _ = Describe("time_to_first_content_seconds and inter_chunk_gap_seconds", fu
 		})
 		defer up.Close()
 		s := newProxyServer(up.URL, 600)
-		firstN, _ := histSample(timeToFirstContent, testTenant, testModel)
+		firstN, _ := histSample(timeToFirstContent, testModel)
 
 		s.Handler().ServeHTTP(&flushesThenFails{ResponseWriter: httptest.NewRecorder(), ok: 1}, authedRequest(`{"model":"`+testModel+`","stream":true}`))
 
-		n, _ := histSample(timeToFirstContent, testTenant, testModel)
+		n, _ := histSample(timeToFirstContent, testModel)
 		Expect(n).To(Equal(firstN))
 	})
 
@@ -282,19 +282,19 @@ var _ = Describe("time_to_first_content_seconds and inter_chunk_gap_seconds", fu
 			{0, "data: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\n\n"},
 		})
 		defer up.Close()
-		firstN, _ := histSample(timeToFirstContent, testTenant, testModel)
-		gapN, _ := histSample(interChunkGap, testTenant, testModel)
+		firstN, _ := histSample(timeToFirstContent, testModel)
+		gapN, _ := histSample(interChunkGap, testModel)
 
 		rec := &statusRecorder{ResponseWriter: failingFlusher{httptest.NewRecorder()}, code: http.StatusOK,
-			stream: newStreamTiming(time.Now(), testTenant, testModel)}
+			stream: newStreamTiming(time.Now(), testModel)}
 		u, err := url.Parse(up.URL)
 		Expect(err).NotTo(HaveOccurred())
 		newReverseProxy(u, http.DefaultTransport, func(int, error) {}).ServeHTTP(rec,
 			httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}")))
 
-		n, _ := histSample(timeToFirstContent, testTenant, testModel)
+		n, _ := histSample(timeToFirstContent, testModel)
 		Expect(n).To(Equal(firstN))
-		n, _ = histSample(interChunkGap, testTenant, testModel)
+		n, _ = histSample(interChunkGap, testModel)
 		Expect(n).To(Equal(gapN))
 	})
 })
