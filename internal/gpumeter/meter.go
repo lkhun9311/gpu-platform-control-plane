@@ -128,6 +128,10 @@ func (m *Meter) Poll(ctx context.Context) (PollResult, error) {
 			}
 			if skip != SkipNone {
 				res.Skipped[skip]++
+				// A pod that ran and cannot be timed still goes to the ledger, as a pod it has no interval for.
+				if o.Unplaceable != "" {
+					obs = append(obs, o)
+				}
 				continue
 			}
 			obs = append(obs, o)

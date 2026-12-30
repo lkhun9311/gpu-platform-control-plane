@@ -174,7 +174,20 @@ type Observation struct {
 	// End is the latest finish of the regular containers' final runs, set only when every one of them carries it.
 	// A zero End on a terminal observation means the end is unknown.
 	End time.Time
+	// Created is when the pod object was created, the earliest moment it can have held anything.
+	Created time.Time
+	// Unplaceable is set when the pod was seen and nothing it shows can be turned into an interval.
+	// Such an observation changes no interval and is recorded as an unplaced pod.
+	Unplaceable string
 }
+
+// Reasons a pod is recorded as unplaced.
+const (
+	// UnplacedStartLost is a terminal pod that has run and whose status carries no start.
+	UnplacedStartLost = "start_lost"
+	// UnplacedEndBeforeStart is a terminal pod whose latest finish is before its earliest start.
+	UnplacedEndBeforeStart = "end_before_start"
+)
 
 // earliestStart lowers start to the earliest start one container status carries.
 func earliestStart(cs *corev1.ContainerStatus, start *time.Time) {
@@ -291,6 +304,7 @@ func Observe(pod *corev1.Pod, res corev1.ResourceName, attr Attributor) (Observa
 		GPUs:            gpus,
 		Start:           start,
 		StartIncomplete: lost,
+		Created:         pod.CreationTimestamp.Time,
 	}
 	if !terminal {
 		return o, SkipNone
@@ -306,7 +320,9 @@ func Observe(pod *corev1.Pod, res corev1.ResourceName, attr Attributor) (Observa
 		return o, SkipNone
 	}
 	if end.Before(start) {
-		return Observation{}, SkipEndBeforeStart
+		// Still skipped as an interval, and handed on so the ledger can say that a pod it has no time for was seen.
+		return Observation{UID: o.UID, Namespace: o.Namespace, Name: o.Name, Attribution: o.Attribution, GPUs: gpus,
+			Created: o.Created, Unplaceable: UnplacedEndBeforeStart}, SkipEndBeforeStart
 	}
 	o.End = end
 	return o, SkipNone

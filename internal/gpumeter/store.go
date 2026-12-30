@@ -41,14 +41,20 @@ import (
 // with it.
 // Neither left this branch's tests, so no version-1 ledger exists in the field and none is migrated; the bump only
 // makes such a file refuse by version instead of failing later on a missing column.
-const schemaVersion = 2
+//
+// Version 3 adds the tables of schemaV3 and changes no existing one, so a version-2 file is migrated in place.
+const schemaVersion = 3
+
+// DefaultMaxListGap is how far apart two complete lists may be and still count as unbroken listing.
+// It is four of the default 15 s intervals, a setting and not a measurement.
+const DefaultMaxListGap = time.Minute
 
 // ledgerKind marks a file as this meter's ledger.
 // internal/ledger and internal/usage also keep a schema_migrations table at a low version, so the version alone
 // cannot tell their files from this one.
 const ledgerKind = "gpu-second-meter"
 
-// schema is version 2.
+// schema is version 2, the tables every version since has kept as they are.
 //
 // uid is the primary key so that a re-list, including one by a restarted operator, updates the pod's row rather
 // than adding a second one.
@@ -100,6 +106,44 @@ var schema = []string{
 	`CREATE INDEX gpu_intervals_open ON gpu_intervals (uid) WHERE state = 'open'`,
 }
 
+// schemaV3 is what version 3 adds.
+//
+// meter_coverage holds the spans over which complete lists followed each other without a longer pause than the
+// meter allows.
+// An interval row cannot say this: a quiet hour and an hour the meter was down leave the same rows behind.
+// A reader that must not take missing time for zero time needs the difference.
+//
+// unplaced_pods holds the GPU pods the meter saw and could give no time: a terminal pod that has run and whose
+// status lost every start, and one whose finish is before its start.
+// Such a pod held devices at some moment between its creation and the list that first saw it, and without this row
+// a complete list would vouch for that time while a pod was left out of it.
+var schemaV3 = []string{
+	`CREATE TABLE meter_coverage (
+		started_at_unix_nanos INTEGER NOT NULL PRIMARY KEY,
+		through_unix_nanos    INTEGER NOT NULL,
+		CHECK (started_at_unix_nanos > 0),
+		CHECK (through_unix_nanos >= started_at_unix_nanos)
+	) STRICT`,
+	`CREATE TABLE unplaced_pods (
+		uid                    TEXT NOT NULL PRIMARY KEY,
+		namespace              TEXT NOT NULL,
+		name                   TEXT NOT NULL,
+		tenant                 TEXT NOT NULL,
+		unattributed           TEXT NOT NULL,
+		gpus                   INTEGER NOT NULL,
+		reason                 TEXT NOT NULL,
+		created_at_unix_nanos  INTEGER NOT NULL,
+		first_seen_unix_nanos  INTEGER NOT NULL,
+		CHECK (length(uid) > 0),
+		CHECK (unattributed IN ('', 'no_policy', 'multiple_policies', 'empty_tenant')),
+		CHECK ((unattributed = '') = (tenant <> '')),
+		CHECK (gpus > 0),
+		CHECK (reason IN ('start_lost', 'end_before_start')),
+		CHECK (first_seen_unix_nanos > 0)
+	) STRICT`,
+	`CREATE INDEX unplaced_pods_first_seen ON unplaced_pods (first_seen_unix_nanos)`,
+}
+
 // Interval is one pod's row in the ledger.
 type Interval struct {
 	UID       string
@@ -128,6 +172,19 @@ type Store struct {
 	db       *sql.DB
 	path     string
 	resource corev1.ResourceName
+	// maxListGap is the longest pause between two complete lists that still extends a coverage span.
+	maxListGap time.Duration
+}
+
+// SetMaxListGap sets the longest pause between two complete lists that the ledger still records as unbroken
+// listing.
+// It must be called before the meter starts, and a value that is not positive is refused.
+func (s *Store) SetMaxListGap(d time.Duration) error {
+	if d <= 0 {
+		return fmt.Errorf("the longest pause between complete lists must be positive, not %s", d)
+	}
+	s.maxListGap = d
+	return nil
 }
 
 // fileURI escapes path so that '?', '#' and '%' in a file name are read as part of the name.
@@ -153,7 +210,7 @@ func Open(path string, resource corev1.ResourceName) (*Store, error) {
 	}
 	// One connection serialises the poller's transactions, which is the only writer there is.
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db, path: path, resource: resource}
+	s := &Store{db: db, path: path, resource: resource, maxListGap: DefaultMaxListGap}
 	if err := s.initialise(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -221,7 +278,7 @@ func (s *Store) verify(ctx context.Context, q queryer) (corev1.ResourceName, err
 				s.path, have, schemaVersion)
 		}
 	}
-	for _, table := range []string{"schema_migrations", "meter_meta", "gpu_intervals"} {
+	for _, table := range []string{"schema_migrations", "meter_meta", "gpu_intervals", "meter_coverage", "unplaced_pods"} {
 		ok, err := tableExists(ctx, q, table)
 		if err != nil {
 			return "", fmt.Errorf("read gpu meter ledger %s schema: %w", s.path, err)
@@ -274,6 +331,10 @@ func (s *Store) initialise() error {
 		}
 	}
 	if exists {
+		migrated, err := s.migrateV2(ctx, tx)
+		if err != nil {
+			return err
+		}
 		have, err := s.verify(ctx, tx)
 		if err != nil {
 			return err
@@ -282,9 +343,12 @@ func (s *Store) initialise() error {
 			return fmt.Errorf("gpu meter ledger %s meters %s and this meter was given %s; use another ledger for another resource",
 				s.path, have, s.resource)
 		}
+		if migrated {
+			return tx.Commit()
+		}
 		return nil
 	}
-	for _, stmt := range schema {
+	for _, stmt := range append(append([]string{}, schema...), schemaV3...) {
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("gpu meter ledger %s schema: %w", s.path, err)
 		}
@@ -299,6 +363,38 @@ func (s *Store) initialise() error {
 	return tx.Commit()
 }
 
+// migrateV2 adds version 3's tables to a file that is exactly at version 2, and reports whether it did.
+//
+// The file keeps its intervals and gains no coverage span, because version 2 never recorded when it was listing.
+// Its whole past is therefore time the ledger cannot vouch for, which is true of it.
+// A file at any other version is left for verify to refuse.
+func (s *Store) migrateV2(ctx context.Context, tx *sql.Tx) (bool, error) {
+	var have int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&have); err != nil {
+		return false, fmt.Errorf("read gpu meter ledger %s schema version: %w", s.path, err)
+	}
+	if have != 2 {
+		return false, nil
+	}
+	// Only a meter ledger is migrated: internal/usage and internal/ledger keep the same table at low versions.
+	var kind string
+	if ok, err := tableExists(ctx, tx, "meter_meta"); err != nil || !ok {
+		return false, err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM meter_meta WHERE key = 'kind'`).Scan(&kind); err != nil || kind != ledgerKind {
+		return false, nil
+	}
+	for _, stmt := range schemaV3 {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return false, fmt.Errorf("migrate gpu meter ledger %s to version 3: %w", s.path, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations VALUES (3, ?)`, time.Now().UnixNano()); err != nil {
+		return false, fmt.Errorf("record gpu meter ledger %s migration: %w", s.path, err)
+	}
+	return true, nil
+}
+
 // ApplyResult is what one list changed in the ledger.
 type ApplyResult struct {
 	// Upserted is how many observations were offered to the ledger; a terminal one without a start changes a row
@@ -311,6 +407,8 @@ type ApplyResult struct {
 	// Refused names the pods whose observation a constraint of the ledger refused.
 	// Each was left as the ledger held it, and the rest of the list was recorded.
 	Refused []string
+	// Unplaced is how many pods this list first recorded as seen and impossible to time.
+	Unplaced int
 }
 
 // metaLastCompleteList is the meter_meta key of the start of the latest list that was recorded in full.
@@ -342,6 +440,14 @@ const markPolicyChanged = `UPDATE gpu_intervals SET policy_changed = 1
 // It creates no row, because a pod never seen with a start has no time the meter can place.
 const closeWithoutStart = `UPDATE gpu_intervals SET state = 'end_unknown'
 	WHERE uid = ? AND state IN ('open', 'unobserved_end')`
+
+// recordUnplaced keeps the first sighting of a pod the meter could give no time.
+// A pod the ledger already holds an interval for is not written: its time is on that row, however it ends.
+const recordUnplaced = `INSERT INTO unplaced_pods (uid, namespace, name, tenant, unattributed, gpus, reason,
+		created_at_unix_nanos, first_seen_unix_nanos)
+	SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+	WHERE NOT EXISTS (SELECT 1 FROM gpu_intervals WHERE uid = ?)
+	ON CONFLICT (uid) DO NOTHING`
 
 const insertColumns = `INSERT INTO gpu_intervals (uid, namespace, name, tenant, unattributed, gpus, state,
 		started_at_unix_nanos, ended_at_unix_nanos, last_seen_running_unix_nanos, start_incomplete, policy_changed)`
@@ -393,13 +499,20 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 		if _, err := tx.ExecContext(ctx, `SAVEPOINT observation`); err != nil {
 			return res, fmt.Errorf("begin recording pod %s/%s (%s): %w", o.Namespace, o.Name, o.UID, err)
 		}
+		unplaced := ""
 		switch {
+		case o.Unplaceable != "":
+			unplaced = o.Unplaceable
 		case o.Start.IsZero():
 			var r sql.Result
 			if r, err = tx.ExecContext(ctx, closeWithoutStart, o.UID); err == nil {
 				var n int64
 				n, err = r.RowsAffected()
 				res.Closed += int(n)
+			}
+			// A status that lost runs it once showed says the pod ran, and nothing says when.
+			if o.StartIncomplete {
+				unplaced = UnplacedStartLost
 			}
 		case !o.Terminal:
 			_, err = tx.ExecContext(ctx, upsertOpen, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
@@ -410,6 +523,15 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 		default:
 			_, err = tx.ExecContext(ctx, upsertEndUnknown, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
 				o.Start.UnixNano(), incomplete)
+		}
+		if err == nil && unplaced != "" {
+			var r sql.Result
+			if r, err = tx.ExecContext(ctx, recordUnplaced, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
+				unplaced, o.Created.UnixNano(), seen, o.UID); err == nil {
+				var n int64
+				n, err = r.RowsAffected()
+				res.Unplaced += int(n)
+			}
 		}
 		if refusedByConstraint(err) {
 			// ROLLBACK TO leaves the savepoint in place, so it is released with it.
@@ -430,7 +552,9 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 		if _, err := tx.ExecContext(ctx, `RELEASE observation`); err != nil {
 			return res, fmt.Errorf("finish recording pod %s/%s (%s): %w", o.Namespace, o.Name, o.UID, err)
 		}
-		res.Upserted++
+		if o.Unplaceable == "" {
+			res.Upserted++
+		}
 	}
 
 	rows, err := tx.QueryContext(ctx, `SELECT uid FROM gpu_intervals WHERE state = 'open'`)
@@ -474,10 +598,40 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 		ON CONFLICT (key) DO UPDATE SET value = excluded.value`, metaLastCompleteList, strconv.FormatInt(seen, 10)); err != nil {
 		return res, fmt.Errorf("record the time of this list: %w", err)
 	}
+	if err := s.extendCoverage(ctx, tx, seen); err != nil {
+		return res, err
+	}
 	if err := tx.Commit(); err != nil {
 		return res, fmt.Errorf("commit gpu meter apply: %w", err)
 	}
 	return res, nil
+}
+
+// extendCoverage records that a complete list was taken at seen.
+//
+// It runs in the list's own transaction and only for a list recorded in full, so a span never reaches past rows
+// that were rolled back or refused.
+// The latest span grows when the list came within maxListGap of its end, and a new span starts otherwise, which
+// leaves the pause between them outside every span.
+// A list no later than the span's end changes nothing: a clock that stepped back vouches for no new time.
+func (s *Store) extendCoverage(ctx context.Context, tx *sql.Tx, seen int64) error {
+	var started, through int64
+	err := tx.QueryRowContext(ctx, `SELECT started_at_unix_nanos, through_unix_nanos FROM meter_coverage
+		ORDER BY started_at_unix_nanos DESC LIMIT 1`).Scan(&started, &through)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		_, err = tx.ExecContext(ctx, `INSERT INTO meter_coverage VALUES (?, ?)`, seen, seen)
+	case err != nil:
+	case seen <= through:
+	case seen-through > int64(s.maxListGap):
+		_, err = tx.ExecContext(ctx, `INSERT INTO meter_coverage VALUES (?, ?)`, seen, seen)
+	default:
+		_, err = tx.ExecContext(ctx, `UPDATE meter_coverage SET through_unix_nanos = ? WHERE started_at_unix_nanos = ?`, seen, started)
+	}
+	if err != nil {
+		return fmt.Errorf("record the coverage of this list: %w", err)
+	}
+	return nil
 }
 
 // LastCompleteList is the start of the latest list the meter recorded in full, and false when the ledger names none.
@@ -521,6 +675,15 @@ func checkRepresentable(t time.Time) error {
 // The selection is the one Summarize applies, made in the query so that history outside the period and other
 // tenants' rows are never loaded.
 func (s *Store) Intervals(ctx context.Context, from, to time.Time, tenant string) ([]Interval, error) {
+	return s.intervals(ctx, s.db, from, to, tenant, -1)
+}
+
+type rowQueryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// intervals is Intervals over q, which may be a transaction, returning at most limit rows; a negative limit is none.
+func (s *Store) intervals(ctx context.Context, q rowQueryer, from, to time.Time, tenant string, limit int) ([]Interval, error) {
 	if err := checkRepresentable(from); err != nil {
 		return nil, err
 	}
@@ -528,7 +691,7 @@ func (s *Store) Intervals(ctx context.Context, from, to time.Time, tenant string
 		return nil, err
 	}
 	f, t := from.UnixNano(), to.UnixNano()
-	rows, err := s.db.QueryContext(ctx, `SELECT uid, namespace, name, tenant, unattributed, gpus, state,
+	rows, err := q.QueryContext(ctx, `SELECT uid, namespace, name, tenant, unattributed, gpus, state,
 		started_at_unix_nanos, ended_at_unix_nanos, last_seen_running_unix_nanos, start_incomplete, policy_changed
 		FROM gpu_intervals
 		WHERE started_at_unix_nanos < ?
@@ -536,7 +699,7 @@ func (s *Store) Intervals(ctx context.Context, from, to time.Time, tenant string
 			OR (state = 'observed' AND ended_at_unix_nanos > ?)
 			OR (state IN ('unobserved_end', 'end_unknown') AND last_seen_running_unix_nanos > ?))
 		AND (? = '' OR tenant = ?)
-		ORDER BY uid`, t, f, f, f, tenant, tenant)
+		ORDER BY uid LIMIT ?`, t, f, f, f, tenant, tenant, limit)
 	if err != nil {
 		return nil, fmt.Errorf("read gpu intervals from %s: %w", s.path, err)
 	}
