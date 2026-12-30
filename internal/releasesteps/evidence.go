@@ -65,6 +65,8 @@ func ProcessID(podUID, startText string) string { return podUID + "@" + startTex
 //
 // witnessed is the processes on record for the cohort that is judged.
 // A row is Partial when a replica could not be read, when a witnessed process is not among those read, when none was witnessed, or when a count is lower than the same process gave before.
+// It is Back as well in the last case, which is the one a later reading cannot mend.
+// FailedBy names the failed picks of each process that was read.
 // It is Left only when every replica was read and each says it credits a later epoch of the same release.
 // CoveredSince is the latest start of any process read, so one that began inside the cohort shows there.
 func (g *GatewayEvidence) Evidence(ctx context.Context, namespace, model, backendUID string, epochs, witnessed []string) (Reading, error) {
@@ -123,11 +125,16 @@ func (g *GatewayEvidence) Evidence(ctx context.Context, namespace, model, backen
 				row.Left = false
 			}
 			c := p.Picks[PickKey{Namespace: namespace, UID: backendUID, Epoch: epoch}]
+			// Kept by process as well, so that the record can hold each process to the failures it reported.
+			if row.FailedBy == nil {
+				row.FailedBy = map[string]int64{}
+			}
+			row.FailedBy[ids[i]] = c.Failed
 			row.Started, row.OK, row.Failed, row.Unjudged = row.Started+c.Started, row.OK+c.OK, row.Failed+c.Failed, row.Unjudged+c.Unjudged
 			// A count only rises while its process lives, so a lower one is a row the process dropped.
 			was := before[ids[i]+"/"+epoch]
 			if c.Started < was.Started || c.OK < was.OK || c.Failed < was.Failed || c.Unjudged < was.Unjudged {
-				row.Partial = true
+				row.Partial, row.Back = true, true
 				c = was
 			}
 			now[ids[i]+"/"+epoch] = c

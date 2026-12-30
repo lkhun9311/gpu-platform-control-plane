@@ -36,10 +36,10 @@ var (
 		MinSamples: 20, MaxErrorPermille: 50, Grace: 30 * time.Second, ProofMaxAge: time.Minute}
 )
 
-// observing is a release in its first step, begun at t0.
+// observing is a release in its first step, begun at t0 before the two gateway processes that ran then.
 func observing() State {
 	return State{Release: "r1", Plan: plan3, Candidate: cand, Stable: stab, CandidateArtifact: "rev-new", StableArtifact: "rev-old", StableReplicas: 2,
-		Phase: PhaseObserving, Step: 0, Seq: 1, StepSince: t0, Since: t0}
+		Phase: PhaseObserving, Step: 0, Seq: 1, StepSince: t0, Since: t0, Gateways: both}
 }
 
 // settling is the same release with its first cohort closed a minute after t0.
@@ -65,9 +65,10 @@ func cohort(uid, short string) string {
 	return State{Release: release, Candidate: Identity{UID: uid}}.Epoch(n)
 }
 
+// Both processes were read, and the first of them reported every failure.
 func counts(epoch string, started, ok, failed, unjudged int64) Evidence {
 	return Evidence{Epoch: cohort(cand.UID, epoch), Backend: cand.UID, Started: started, OK: ok, Failed: failed, Unjudged: unjudged,
-		Left: true, CoveredSince: t0.Add(-time.Hour)}
+		Left: true, CoveredSince: t0.Add(-time.Hour), FailedBy: map[string]int64{both[0]: failed, both[1]: 0}}
 }
 
 func evWith(e Evidence, change func(*Evidence)) Evidence {
@@ -106,7 +107,13 @@ func TestDecide(t *testing.T) {
 	})
 	lastStep := with(settling(), func(s *State) { s.Step, s.Judged, s.Seq = 2, 5, 6 })
 	in := func(now time.Time, budget BudgetState, proof *Proof, ev ...Evidence) Inputs {
-		return Inputs{Now: now, Candidate: cand, Evidence: ev, Budget: budget, StableProof: proof, CandidateProof: candProven(now)}
+		// The epochs that are open in the records of this table are read whole and without a pick, unless a row reads them otherwise.
+		for _, open := range []string{"r1.2", "r1.6"} {
+			if !slices.ContainsFunc(ev, func(e Evidence) bool { return e.Epoch == cohort(cand.UID, open) }) {
+				ev = append(ev, stillOpen(open, 0, 0, 0, 0))
+			}
+		}
+		return Inputs{Now: now, Candidate: cand, Evidence: ev, Budget: budget, StableProof: proof, CandidateProof: candProven(now), Gateways: both}
 	}
 	rows := []struct {
 		name    string
@@ -139,7 +146,12 @@ func TestDecide(t *testing.T) {
 			}},
 		{"observing: a spent budget does not stop a rollback", observing(), in(mid, BudgetSpent, proven(mid), bad), ActionRollBack, VerdictFail, ReasonErrorRate, nil},
 		{"observing: two failures of three already exceed what the smallest passing cohort allows", observing(), in(mid, BudgetOK, proven(mid), counts("r1.1", 3, 1, 2, 0)), ActionRollBack, VerdictFail, ReasonErrorRate, nil},
-		{"observing: one failure of three does not", observing(), in(mid, BudgetOK, proven(mid), counts("r1.1", 3, 2, 1, 0)), ActionWait, VerdictNone, ReasonObserving, nil},
+		{"observing: one failure of three does not, and goes on record", observing(), in(mid, BudgetOK, proven(mid), counts("r1.1", 3, 2, 1, 0)), ActionWitness, VerdictNone, ReasonObserving,
+			func(t *testing.T, n State) {
+				if n.Phase != PhaseObserving || n.Seq != 1 || n.Weight() != 10 || n.Failures[cohort(cand.UID, "r1.1")][both[0]] != 1 {
+					t.Errorf("next = %+v", n)
+				}
+			}},
 		{"observing: failures of an earlier release's epoch are refused", observing(), in(mid, BudgetOK, proven(mid), counts("r0.1", 40, 30, 10, 0)), ActionWait, VerdictNone, ReasonObserving, nil},
 		{"observing: failures of another backend are refused", observing(), in(mid, BudgetOK, proven(mid), evWith(bad, func(e *Evidence) { e.Backend = stab.UID })), ActionWait, VerdictNone, ReasonObserving, nil},
 		{"observing: counts that cannot be are refused", observing(), in(mid, BudgetOK, proven(mid), counts("r1.1", 5, 0, 10, 0)), ActionWait, VerdictNone, ReasonObserving, nil},
@@ -198,7 +210,7 @@ func TestDecide(t *testing.T) {
 		{"settling: a failure after 100 rolls back", lastStep, in(judge, BudgetOK, proven(judge), counts("r1.5", 100, 80, 20, 0)), ActionRollBack, VerdictFail, ReasonErrorRate, nil},
 		{"settling: the watch does not complete while the budget is spent", lastStep, in(judge, BudgetSpent, nil, counts("r1.5", 100, 100, 0, 0)), ActionHold, VerdictPass, ReasonBudgetSpent, nil},
 
-		{"held: goes on when the budget is ok, without a second verdict", held, read(in(late.Add(time.Hour), BudgetOK, nil)), ActionAdvance, VerdictNone, "",
+		{"held: goes on when the budget is ok, without a second verdict", held, in(late.Add(time.Hour), BudgetOK, nil, counts("r1.1", 100, 95, 5, 0)), ActionAdvance, VerdictNone, "",
 			func(t *testing.T, n State) {
 				if n.Step != 1 || n.Seq != 3 || n.Phase != PhaseObserving || len(n.Verdicts) != 1 {
 					t.Errorf("next = %+v", n)
@@ -209,7 +221,8 @@ func TestDecide(t *testing.T) {
 		{"held: a failure in the open epoch still rolls back", held, in(late, BudgetOK, proven(late), counts("r1.2", 40, 30, 10, 0)), ActionRollBack, VerdictFail, ReasonErrorRate, nil},
 		{"held: a later failure in the cohort that passed is counted once with its pass", held, in(late, BudgetOK, proven(late), evWith(counts("r1.1", 100, 92, 8, 0), func(e *Evidence) { e.Partial = true })), ActionRollBack, VerdictFail, ReasonErrorRate,
 			func(t *testing.T, n State) {
-				if len(n.Verdicts) != 2 || n.Affected() != 8 {
+				// The pass, the reading of the open epoch beside the failure, and the failure.
+				if len(n.Verdicts) != 3 || n.Affected() != 8 {
 					t.Errorf("affected %d of %+v, want the cohort's 8 failures once", n.Affected(), n.Verdicts)
 				}
 			}},
@@ -404,7 +417,7 @@ func TestTheRecordNamesTheGatewayProcessesOfItsCohort(t *testing.T) {
 	// It may have counted picks of the cohort unseen, and off the record it could vanish and leave the rest to pass.
 	closed := with(settling(), func(s *State) { s.Gateways = []string{"a@1"} })
 	in = Inputs{Now: t0.Add(70 * time.Second), Candidate: cand, Budget: BudgetOK, Gateways: []string{"a@1", "z@9"},
-		Evidence: []Evidence{counts("r1.1", 100, 100, 0, 0)}, CandidateProof: candProven(t0.Add(70 * time.Second))}
+		Evidence: []Evidence{counts("r1.1", 100, 100, 0, 0), stillOpen("r1.2", 0, 0, 0, 0)}, CandidateProof: candProven(t0.Add(70 * time.Second))}
 	d = Decide(closed, in)
 	if d.Action != ActionWitness || !slices.Equal(d.Next.Gateways, []string{"a@1", "z@9"}) || d.Next.Phase != PhaseSettling || d.Next.Seq != closed.Seq ||
 		!d.Next.Since.Equal(closed.Since) || len(d.Next.Verdicts) != 0 {
@@ -434,7 +447,7 @@ func TestAWeightGoesUpOnlyForACandidateThatStillAnswersWithItsArtifact(t *testin
 	judge := t0.Add(70 * time.Second)
 	good := counts("r1.1", 100, 100, 0, 0)
 	in := func(p *Proof) Inputs {
-		return Inputs{Now: judge, Candidate: cand, Budget: BudgetOK, Evidence: []Evidence{good}, CandidateProof: p}
+		return Inputs{Now: judge, Candidate: cand, Budget: BudgetOK, Evidence: []Evidence{good, stillOpen("r1.2", 0, 0, 0, 0)}, CandidateProof: p, Gateways: both}
 	}
 	if d := Decide(settling(), in(candProven(judge))); d.Action != ActionAdvance || d.Next.Weight() != 50 {
 		t.Fatalf("with a proof = %s at weight %d", d.Action, d.Next.Weight())
@@ -473,7 +486,7 @@ func TestAWeightGoesUpOnlyForACandidateThatStillAnswersWithItsArtifact(t *testin
 	// The watch at full weight ends without one: no weight goes up there.
 	last := with(settling(), func(s *State) { s.Step, s.Judged, s.Seq = 2, 5, 6 })
 	done := in(nil)
-	done.Evidence = []Evidence{counts("r1.5", 100, 100, 0, 0)}
+	done.Evidence = []Evidence{counts("r1.5", 100, 100, 0, 0), stillOpen("r1.6", 0, 0, 0, 0)}
 	if d := Decide(last, done); d.Action != ActionComplete {
 		t.Errorf("the end of the watch with no proof: %s (%s)", d.Action, d.Reason)
 	}
@@ -510,7 +523,7 @@ func TestAThirdDeploymentHoldsAStepThatPassedUntilItIsGone(t *testing.T) {
 	}{"in the middle": {settling(), "r1.1", ActionAdvance}, "at the end": {last, "r1.5", ActionComplete}} {
 		now := c.from.Since.Add(10 * time.Second)
 		in := Inputs{Now: now, Candidate: cand, Budget: BudgetOK, CandidateProof: candProven(now), OtherBackends: 1,
-			Evidence: []Evidence{counts(c.epoch, 100, 100, 0, 0)}}
+			Evidence: []Evidence{counts(c.epoch, 100, 100, 0, 0), stillOpen("r1.2", 0, 0, 0, 0), stillOpen("r1.6", 0, 0, 0, 0)}}
 		d := Decide(c.from, in)
 		if d.Action != ActionHold || d.Reason != ReasonOtherBackend || d.Next.Weight() != c.from.Weight() {
 			t.Errorf("%s: with a third deployment the step did %s for %q", name, d.Action, d.Reason)
@@ -525,7 +538,7 @@ func TestAThirdDeploymentHoldsAStepThatPassedUntilItIsGone(t *testing.T) {
 
 // read is the inputs with every gateway process read.
 func read(in Inputs) Inputs {
-	in.Gateways = []string{"gw-a@1", "gw-b@1"}
+	in.Gateways = both
 	return in
 }
 
@@ -533,17 +546,23 @@ func read(in Inputs) Inputs {
 //
 // Mutation that turns this red: go on from a hold without asking whether the gateways were read.
 func TestAHoldDoesNotEndOnCountsThatNobodyCouldRead(t *testing.T) {
-	d := Decide(settling(), Inputs{Now: settling().Since.Add(10 * time.Second), Candidate: cand, Budget: BudgetSpent, Evidence: []Evidence{counts("r1.1", 100, 100, 0, 0)}})
+	whole := []Evidence{counts("r1.1", 100, 100, 0, 0), stillOpen("r1.2", 0, 0, 0, 0)}
+	d := Decide(settling(), Inputs{Now: settling().Since.Add(10 * time.Second), Candidate: cand, Budget: BudgetSpent, Evidence: whole})
 	if d.Action != ActionHold {
 		t.Fatalf("the step did %s for %q, want a hold", d.Action, d.Reason)
 	}
 	now := d.Next.Since.Add(time.Minute)
 	for name, gateways := range map[string][]string{"no answer at all": nil, "one replica unread": {"gw-a@1", ProcessID("gw-b", UnreadProcess)}} {
-		in := Inputs{Now: now, Candidate: cand, Budget: BudgetOK, CandidateProof: candProven(now), Gateways: gateways}
-		if got := Decide(d.Next, in); got.Action != ActionWait || got.Reason != ReasonEvidenceUnread {
+		in := Inputs{Now: now, Candidate: cand, Budget: BudgetOK, CandidateProof: candProven(now), Gateways: gateways, Evidence: whole}
+		held := d.Next
+		// The replica that gave no answer goes on record first, as any process seen during a hold does.
+		if got := Decide(held, in); len(gateways) > 0 && got.Action == ActionWitness {
+			held = got.Next
+		}
+		if got := Decide(held, in); got.Action != ActionWait || got.Reason != ReasonEvidenceUnread {
 			t.Errorf("%s: the hold did %s for %q", name, got.Action, got.Reason)
 		}
-		if got := Decide(d.Next, read(in)); got.Action != ActionAdvance {
+		if got := Decide(held, read(in)); got.Action != ActionAdvance {
 			t.Errorf("%s, then all read: the hold did %s for %q", name, got.Action, got.Reason)
 		}
 	}

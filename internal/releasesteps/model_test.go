@@ -19,6 +19,7 @@ package releasesteps
 import (
 	"encoding/json"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,11 +46,116 @@ func witnessPass(s State, in Inputs) bool {
 		}
 		seen = true
 	}
-	return seen
+	// The cohort is one of the watched epochs, and it passes on readings that lost nothing.
+	return seen && closedWhole(s, in)
+}
+
+// closedWhole says whether the closed cohort alone was read with nothing lost.
+func closedWhole(s State, in Inputs) bool {
+	only := s
+	only.Seq = s.Judged
+	only.Phase = PhaseObserving
+	return nothingLost(only, in)
 }
 
 func countsCanBe(e Evidence) bool {
 	return min(e.Started, e.OK, e.Failed, e.Unjudged) >= 0 && e.Started >= e.OK+e.Failed+e.Unjudged
+}
+
+// watchedBy lists the epochs whose counts matter to the record now.
+func watchedBy(s State) []string {
+	if s.Phase == PhaseSettling || s.Phase == PhaseHeld {
+		return []string{s.Epoch(s.Seq), s.Epoch(s.Judged)}
+	}
+	return []string{s.Epoch(s.Seq)}
+}
+
+// ours lists the readings of one watched epoch that can be the candidate's counts.
+func ours(s State, in Inputs, epoch string) []Evidence {
+	var out []Evidence
+	for _, e := range in.Evidence {
+		if e.Epoch == epoch && e.Backend == s.Candidate.UID && countsCanBe(e) && slices.Contains(watchedBy(s), epoch) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// mostFailures is the most failed picks of an epoch that the record or any reading of this look knows of, for one process on record.
+func mostFailures(s State, in Inputs, epoch, process string) int64 {
+	most := s.Failures[epoch][process]
+	for _, e := range ours(s, in, epoch) {
+		if slices.Contains(s.Gateways, process) {
+			most = max(most, e.FailedBy[process])
+		}
+	}
+	return most
+}
+
+// reporters lists every process that the record or a reading names for an epoch.
+func reporters(s State, in Inputs, epoch string) []string {
+	var out []string
+	for process := range s.Failures[epoch] {
+		out = append(out, process)
+	}
+	for _, e := range ours(s, in, epoch) {
+		for process := range e.FailedBy {
+			out = append(out, process)
+		}
+	}
+	return out
+}
+
+// lostBy says whether counts of a watched epoch went missing, in a look on record or in this one.
+// This look shows it by a count that went back in its process, or by a process that reports fewer failures than the record holds for it.
+func lostBy(s State, in Inputs, epoch string) bool {
+	for _, e := range ours(s, in, epoch) {
+		if e.Back {
+			return true
+		}
+		for process, now := range e.FailedBy {
+			if now < s.Failures[epoch][process] {
+				return true
+			}
+		}
+	}
+	return slices.Contains(s.Lost, epoch)
+}
+
+// newFailures says whether a process reports more failed picks of a watched epoch than the record holds, or a loss shows that the record does not name.
+func newFailures(s State, in Inputs) bool {
+	for _, epoch := range watchedBy(s) {
+		for _, process := range reporters(s, in, epoch) {
+			if mostFailures(s, in, epoch, process) > s.Failures[epoch][process] {
+				return true
+			}
+		}
+		if lostBy(s, in, epoch) && !slices.Contains(s.Lost, epoch) {
+			return true
+		}
+	}
+	return false
+}
+
+// nothingLost says whether each watched epoch was read, and by no reading that lost counts or lacks a process whose failures are known.
+func nothingLost(s State, in Inputs) bool {
+	for _, epoch := range watchedBy(s) {
+		read := ours(s, in, epoch)
+		if len(read) == 0 || lostBy(s, in, epoch) {
+			return false
+		}
+		for _, e := range read {
+			if e.Partial || e.CoveredSince.IsZero() || s.StepSince.Before(e.CoveredSince) {
+				return false
+			}
+			for _, process := range reporters(s, in, epoch) {
+				if now, told := e.FailedBy[process]; mostFailures(s, in, epoch, process) > 0 && (!told || now < mostFailures(s, in, epoch, process)) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // witnessFail says whether the inputs show the candidate failing.
@@ -92,9 +198,15 @@ func oracle(s State, in Inputs) Action {
 	if over || in.Now.Before(s.Since) {
 		return ActionWait
 	}
-	next, mayGoOn := ActionAdvance, in.Budget == BudgetOK && in.OtherBackends == 0 && witnessCandidate(s, in)
+	read := allAnswered(in) && nothingLost(s, in)
+	next, mayGoOn := ActionAdvance, in.Budget == BudgetOK && in.OtherBackends == 0 && read && witnessCandidate(s, in)
 	if s.Step == len(s.Plan.Steps)-1 {
-		next, mayGoOn = ActionComplete, in.Budget == BudgetOK && in.OtherBackends == 0
+		next, mayGoOn = ActionComplete, in.Budget == BudgetOK && in.OtherBackends == 0 && read
+	}
+	// A look that would write nothing else writes the failures it read for the first time.
+	quiet := ActionWait
+	if newFailures(s, in) {
+		quiet = ActionWitness
 	}
 	switch {
 	case s.Phase == PhaseFrozen && witnessProof(s, in):
@@ -111,12 +223,12 @@ func oracle(s State, in Inputs) Action {
 		return ActionRollBack
 	case in.Abort:
 		return ActionFreeze
-	case (s.Phase == PhaseObserving || s.Phase == PhaseSettling) && unwitnessed(s, in):
+	case unwitnessed(s, in):
 		return ActionWitness
 	case s.Phase == PhaseObserving && in.Now.Sub(s.Since) >= s.Plan.Steps[s.Step].Observe:
 		return ActionCloseEpoch
 	case s.Phase == PhaseObserving:
-		return ActionWait
+		return quiet
 	case s.Phase == PhaseSettling && witnessPass(s, in) && mayGoOn:
 		return next
 	case s.Phase == PhaseSettling && witnessPass(s, in):
@@ -124,11 +236,11 @@ func oracle(s State, in Inputs) Action {
 	case s.Phase == PhaseSettling && in.Now.Sub(s.Since) > s.Plan.Grace:
 		return ActionFreeze
 	case s.Phase == PhaseSettling:
-		return ActionWait
-	case mayGoOn && allAnswered(in):
+		return quiet
+	case mayGoOn:
 		return next
 	}
-	return ActionWait
+	return quiet
 }
 
 // allAnswered says whether the inputs name gateway processes and each of them gave its counts.
@@ -235,8 +347,32 @@ func randomEvidence(r *rand.Rand, s State, m mood) []Evidence {
 			e.Backend = s.Stable.UID
 		case 5:
 			e.OK = e.Started + 1
+		case 6:
+			e.Partial, e.Back = true, true
+		}
+		// The failures are told by process in most readings, by the two that are usually on record and now and then by another.
+		if r.IntN(5) > 0 {
+			first := e.Failed
+			if r.IntN(3) == 0 {
+				first = int64(r.IntN(int(e.Failed) + 1))
+			}
+			e.FailedBy = map[string]int64{"gw-a@1": first, "gw-b@" + string(rune('1'+len(s.Verdicts)%3+r.IntN(2))): e.Failed - first}
+			if r.IntN(15) == 0 {
+				delete(e.FailedBy, "gw-a@1")
+			}
 		}
 		out = append(out, e)
+	}
+	// Most looks read both watched epochs, as the driver asks for them, so that enough traces can leave a step.
+	for _, epoch := range watchedBy(s) {
+		if r.IntN(4) > 0 && !slices.ContainsFunc(out, func(e Evidence) bool { return e.Epoch == epoch }) {
+			e := Evidence{Epoch: epoch, Backend: s.Candidate.UID, Left: epoch != s.Epoch(s.Seq), CoveredSince: s.StepSince.Add(-time.Second),
+				FailedBy: map[string]int64{"gw-a@1": 0}}
+			if m != starved {
+				e.Started, e.OK = 400, 400
+			}
+			out = append(out, e)
+		}
 	}
 	return out
 }
@@ -383,9 +519,12 @@ func TestModelCheckAgainstTheOracle(t *testing.T) {
 			// Putting a process on record changes nothing else, and never loses a name.
 			if d.Action == ActionWitness {
 				was := s
-				was.Gateways = n.Gateways
+				was.Gateways, was.Failures, was.Lost = n.Gateways, n.Failures, n.Lost
 				if asJSON(t, was) != asJSON(t, n) || unwitnessed(n, Inputs{Gateways: s.Gateways}) || unwitnessed(n, in) {
-					fail("a witness changed more than the names on record, or lost one")
+					fail("a witness changed more than the names, the failures and the losses on record, or lost a name")
+				}
+				if !unwitnessed(s, in) && !newFailures(s, in) {
+					fail("a witness with nothing to put on record")
 				}
 			}
 			// A cohort is opened before the processes the reading named, and no step ends while one of them is off the record.
@@ -402,8 +541,31 @@ func TestModelCheckAgainstTheOracle(t *testing.T) {
 			if s.Phase == PhaseSettling && (d.Action == ActionHold || d.Action == ActionAdvance || d.Action == ActionComplete) {
 				passWritten[s.Step] = witnessPass(s, in)
 			}
+			// Failures that were read stay on record for as long as their epoch is watched.
+			// The step goes on in these three, and the others end it or the release.
+			if d.Action == ActionWitness || d.Action == ActionCloseEpoch || d.Action == ActionHold {
+				for _, epoch := range watchedBy(s) {
+					for _, process := range reporters(s, in, epoch) {
+						// A process is on record before its failures are, and both are written by the look that first read it.
+						known := s
+						known.Gateways = n.Gateways
+						if n.Failures[epoch][process] < mostFailures(known, in, epoch, process) {
+							fail("the failures of %s in %s on record are %d, and %d were read", process, epoch, n.Failures[epoch][process], mostFailures(known, in, epoch, process))
+						}
+						if n.Failures[epoch][process] > 0 && !slices.Contains(n.Gateways, process) {
+							fail("the failures of %s are on record and the process is not", process)
+						}
+					}
+					if lostBy(s, in, epoch) && !slices.Contains(n.Lost, epoch) {
+						fail("a loss in %s was seen and is not on record", epoch)
+					}
+				}
+			}
 			// Never promote without enough evidence.
 			if n.Weight() > s.Weight() || (n.Phase == PhaseCompleted && s.Phase != PhaseCompleted) {
+				if !allAnswered(in) || !nothingLost(s, in) || unwitnessed(s, in) {
+					fail("promoted on a reading that lost counts, or beside a process off the record")
+				}
 				if !passWritten[s.Step] || in.Budget != BudgetOK || (s.Phase != PhaseSettling && s.Phase != PhaseHeld) {
 					fail("promoted without a pass on a closed cohort and an ok budget")
 				}
