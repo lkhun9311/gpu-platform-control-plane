@@ -230,7 +230,7 @@ var _ = Describe("the Redis in-flight store against a real Redis", Ordered, func
 
 	BeforeAll(func() {
 		// Configured as the store requires, so CheckServer accepts it as it accepts the study's Redis.
-		c, err := testcontainers.Run(ctx, redisTestImage,
+		c, err := startRedis(ctx,
 			testcontainers.WithCmd("redis-server", "--save", "", "--appendonly", "no"),
 			testcontainers.WithExposedPorts("6379/tcp"),
 			testcontainers.WithWaitStrategy(wait.ForListeningPort("6379/tcp").WithStartupTimeout(60*time.Second)))
