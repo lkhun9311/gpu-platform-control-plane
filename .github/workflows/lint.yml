@@ -1,7 +1,9 @@
 name: Lint
 
+# A push runs this on dev and main only: a feature branch is checked through its pull request, once for each commit.
 on:
   push:
+    branches: [dev, main]
   pull_request:
 
 permissions: {}
@@ -17,6 +19,8 @@ jobs:
       contents: read
     name: Run on Ubuntu
     runs-on: ubuntu-latest
+    # The median of the 35 runs of 2026-12-28 and 29 was 4.1 minutes, and one sat 44 minutes in a checkout that hung.
+    timeout-minutes: 20
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,6 +42,8 @@ jobs:
       contents: read
     name: Reachable Go vulnerabilities
     runs-on: ubuntu-latest
+    # The longest of the 35 runs of 2026-12-28 and 29 took 0.6 minutes.
+    timeout-minutes: 10
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

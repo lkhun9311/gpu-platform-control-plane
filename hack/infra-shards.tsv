@@ -1,0 +1,24 @@
+# Which CI shard runs which part of make infra-validate: shard, make target, and at most one make variable.
+# The job Infra validate of .github/workflows/ci.yml runs one leg per shard named here, with make infra-shard.
+# hack/test/check-infra-shards.sh fails unless every command and harness of infra-validate is run by exactly one shard.
+# A target that only downloads a tool is not listed: make builds it wherever a listed target needs it.
+static	shell-check
+static	gateway-monitoring
+static	monitoring
+static	gitops-monitoring
+static	infra-offline
+static	terraform-validate
+static	kustomize-builds
+static	workflow-checks
+scorers	scorer-tests
+scorers	w2-control
+scorers	sweeper-tests
+scorers	workload-tests
+docs-and-sessions	session-refusals
+docs-and-sessions	session-manifest
+docs-and-sessions	docs-check
+spot-lifecycle	spot-lifecycle
+harness-1	harness-check	SHARD=1/4
+harness-2	harness-check	SHARD=2/4
+harness-3	harness-check	SHARD=3/4
+harness-4	harness-check	SHARD=4/4

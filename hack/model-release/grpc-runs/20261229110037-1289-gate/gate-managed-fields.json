@@ -1,0 +1,26 @@
+[
+  {
+    "manager": "kubectl-client-side-apply",
+    "operation": "Update",
+    "time": "2026-12-29T11:04:16Z",
+    "subresource": null
+  },
+  {
+    "manager": "kubectl-label",
+    "operation": "Update",
+    "time": "2026-12-29T11:04:21Z",
+    "subresource": null
+  },
+  {
+    "manager": "fabric8-kubernetes-client",
+    "operation": "Update",
+    "time": "2026-12-29T11:06:29Z",
+    "subresource": null
+  },
+  {
+    "manager": "manager",
+    "operation": "Update",
+    "time": "2026-12-29T11:06:29Z",
+    "subresource": "status"
+  }
+]
