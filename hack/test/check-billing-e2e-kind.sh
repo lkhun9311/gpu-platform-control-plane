@@ -160,6 +160,41 @@ else
 fi
 rm -rf "$R/results"
 
+# --- TARGET=existing on a cluster that still holds another branch's definitions under another field manager.
+# The paid run of 2026-12-29 ended there: Argo CD had left its definitions, and the apply without a force was a conflict.
+# kubectl refuses the definitions without --force-conflicts as that cluster did, and fails the first step after them.
+mkdir -p "$TMP/exbin"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "kubectl $*" >>"$CALLS"' 'case "$*" in' \
+  '  "kustomize "*) echo "kind: List" ;;' \
+  '  *"apply --server-side"*"/crd.yaml"*) case "$*" in *--force-conflicts*) exit 0 ;; esac' \
+  '    echo "error: Apply failed with 1 conflict: conflict with \"argocd-controller\": .spec.versions" >&2; exit 1 ;;' \
+  '  *"create namespace"*) exit 1 ;;' 'esac' 'exit 0' >"$TMP/exbin/kubectl"
+chmod +x "$TMP/exbin/kubectl"
+echo "BILLING_IMAGE=e" >>"$TMP/images.env"
+attempt handover PATH="$TMP/exbin:$TMP/bin:$PATH" "${existing[@]}"
+handover_log=$(cat "$R"/results/billing-e2e-kind/*/log.txt 2>/dev/null)
+if grep -q 'FAILED at: namespace gpu-platform-control-plane-system' <<<"$handover_log" && ! grep -q 'FAILED at: CRDs' <<<"$handover_log"; then
+  ok "definitions that another field manager left are taken over, and the run goes on"
+else
+  bad "the run did not get past definitions another manager left: exit $rc, $(grep 'FAILED at' <<<"$handover_log" | head -1)"
+fi
+# Only the definitions are forced: Kueue, the operator and the gateway meeting an owner is a cluster that was not cleared.
+forced=$(grep -E '^kubectl .*apply --server-side' "$CALLS" | grep -- '--force-conflicts' | grep -v '/crd\.yaml' || true)
+if grep -q '^kubectl .*apply --server-side -f .*/kueue-controller\.yaml' "$CALLS" && [ -z "$forced" ]; then
+  ok "and no other apply is forced"
+else
+  bad "an apply other than the definitions' is forced, or Kueue's was not seen: ${forced:0:200}"
+fi
+rm -rf "$R/results"
+# hack/e2e-kind/run.sh installs on a session's cluster after the same clear, and probes with a dry run first.
+crd_applies=$(grep -c 'kustomize config/crd | k apply --server-side' "$REPO/hack/e2e-kind/run.sh")
+crd_forced=$(grep -c 'kustomize config/crd | k apply --server-side --force-conflicts' "$REPO/hack/e2e-kind/run.sh")
+if [ "$crd_applies" = 2 ] && [ "$crd_forced" = 2 ]; then
+  ok "hack/e2e-kind/run.sh takes the definitions over in its probe and in its apply"
+else
+  bad "hack/e2e-kind/run.sh applies the definitions $crd_applies time(s) and forces $crd_forced of them; both of two must be forced"
+fi
+
 # --- TARGET=eks: the stack must carry the control API's ingest gaps migration, whatever version number it has.
 # Another branch's control API also has a version 3 (usage trace id), so a check by number alone admits a stack whose
 # binaries lack the gaps the cells score, and the run would then record old behaviour under this commit.
