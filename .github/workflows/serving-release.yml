@@ -13,6 +13,7 @@ on:
       - cmd/benchharness/**
       - internal/controller/**
       - internal/gateway/**
+      - internal/gpuclass/**
       # The images also build from these, as go list -deps ./cmd ./cmd/gateway ./cmd/benchharness shows.
       # hack/test/check-serving-release-paths.sh checks that list against these paths.
       - internal/bench/**
