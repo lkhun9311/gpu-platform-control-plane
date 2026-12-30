@@ -255,12 +255,12 @@ func harnessTerminationContract() (canaryContract, error) {
 // changed and that the operator's template had, and would have to work out that those were one event.
 // What this field is for is everything the operator imposes that the MLTrainingJob did not carry.
 //
-// Every field is non-zero, INCLUDING gpuClass, which BuildJob reads nowhere at all today, and that is the
-// difference between a probe that keeps working and one that quietly stops.
+// Every field is non-zero, and that is the difference between a probe that keeps working and one that quietly stops.
 // A zero-valued input renders the same template as a real submission only while the renderer stays
-// unconditional; a later line that adds something when a spec field is set — gpuClass becoming a nodeSelector
-// is the obvious candidate — would be exercised by every run and skipped here, and the hash would go on
-// matching a template that had changed underneath it.
+// unconditional; a line that adds something when a spec field is set would be exercised by every run and skipped
+// here, and the hash would go on matching a template that had changed underneath it.
+// gpuClass is the case that happened: BuildJob read it nowhere when this probe was written, and now renders it as a
+// toleration for the class taint, which the hash saw because the sentinel was already set.
 //
 // The three numbers are distinct for the same kind of reason.
 // Parallelism and completions do not reach the Pod template today, so if one of them ever does, a rendering
@@ -273,16 +273,20 @@ func harnessTerminationContract() (canaryContract, error) {
 // This job now has TWO jobs, and they pull against each other, which is worth writing down where the values are
 // chosen.
 // Non-zero sentinels exist so the HASH sees any field the renderer starts using — but the same rendering is now
-// the Pod the canary runs, so a field that starts being rendered carries a sentinel into a real Pod. gpuClass
-// becoming a nodeSelector is the concrete case: `template-probe-class` matches no node, and a nodeSelector is
+// the Pod the canary runs, so a field that starts being rendered carries a sentinel into a real Pod.
+//
+// gpuClass does that today, and harmlessly: it is rendered as a toleration, and a toleration for
+// `template-probe-class` on a node without that taint keeps the probe off nothing.
+// A nodeSelector would be the harmful shape: `template-probe-class` matches no node, and a nodeSelector is
 // checked by the kubelet's admission even with spec.nodeName pinned, so the probe would be rejected and the
 // canary would refuse at the start budget rather than take a reading.
+// BuildJob renders none, and a test beside it says so.
 //
 // That is the same shape as the device-rename case probePodFrom names, one size larger, and it fails in the
 // same safe direction: a refusal that quotes the kubelet's own words, never a reading taken under something
 // nobody meant.
-// The fix when it happens is to give this job a value that can actually schedule — which is a decision
-// about the probe, and belongs to whoever adds the field rather than being guessed at now.
+// The fix if a field ever renders that way is to give this job a value that can actually schedule — which is a
+// decision about the probe, and belongs to whoever adds the field rather than being guessed at now.
 func templateProbeJob() *platformv1.MLTrainingJob {
 	return &platformv1.MLTrainingJob{
 		Name: "template-probe", Namespace: "template-probe",
@@ -302,7 +306,7 @@ func templateProbeJob() *platformv1.MLTrainingJob {
 			// into a real Pod -- and the answer it asked for is made here rather than deferred.
 			// A claim named `template-probe-state` exists nowhere, and a Pod referencing a missing claim
 			// stays Pending, so the sentinel cannot be allowed to reach the probe.
-			// Unlike gpuClass, it can be removed without changing what the probe measures: probePodFrom
+			// It can be removed without changing what the probe measures: probePodFrom
 			// strips it exactly as it strips the device request, which is the same trade made for the same
 			// reason one size smaller.
 			StateVolume: &platformv1.StateVolume{

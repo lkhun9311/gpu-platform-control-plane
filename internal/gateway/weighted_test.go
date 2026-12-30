@@ -71,11 +71,12 @@ func weightedClient(t *testing.T, objs ...client.Object) client.Client {
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	// The request path looks a model's deployments up by this index, which NewCache installs in production.
+	// The request path looks a model's deployments and a tenant's policy up by these indexes, which NewCache installs in production.
 	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).
 		WithIndex(&platformv1.InferenceDeployment{}, ModelNameIndex, func(o client.Object) []string {
 			return []string{o.(*platformv1.InferenceDeployment).Spec.Model.Name}
-		}).Build()
+		}).
+		WithIndex(&platformv1.GPUQuotaPolicy{}, PolicyTenantIndex, PolicyTenantIndexer).Build()
 }
 
 // here is the context of a client that is still there.

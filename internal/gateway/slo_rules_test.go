@@ -254,7 +254,7 @@ func follow(t *testing.T, code int) *followed {
 	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", nil)
 	tr, w := traceStream(client, r, time.Now(), "t", true)
 	tw := &eventTailWriter{ResponseWriter: w}
-	rec := &statusRecorder{ResponseWriter: tw, code: http.StatusOK, stream: newStreamTiming(tr.entry, "t", "order")}
+	rec := &statusRecorder{ResponseWriter: tw, code: http.StatusOK, stream: newStreamTiming(tr.entry, "order")}
 	tr.follow(rec, tw)
 	rec.Header().Set("Content-Type", "text/event-stream")
 	rec.WriteHeader(code)

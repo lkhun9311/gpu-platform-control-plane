@@ -512,6 +512,8 @@ scorer-tests: ## Run the study scorers' own tests, which pin what each published
 	python3 -m unittest experiments/gateway-replica-limit/test_score.py
 	python3 -m unittest hack/gateway-ha/test_score.py
 	python3 -m unittest hack/weighted-release/test_check.py
+	python3 -m unittest hack/gateway-ha/test_replica_memory_score.py
+	python3 -m unittest experiments/gateway-held-memory/test_summarize.py
 	python3 -m unittest experiments/otel-collector-fault/test_score.py
 	python3 -m unittest experiments/otel-collector-fault/test_score.py experiments/otel-collector-fault/test_render.py experiments/otel-collector-fault/test_log_pattern.py
 	cd experiments/gateway-sustained-capacity && python3 -m unittest test_ladder

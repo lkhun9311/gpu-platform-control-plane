@@ -74,7 +74,8 @@ type increment struct {
 // unresolvedModel is the model label of a request the gateway never routed.
 const unresolvedModel = "_unresolved"
 
-// group is the tenant and model whose series the gateway creates together.
+// group is the tenant and model whose outcome series the gateway creates together.
+// The first content histogram carries no tenant, so the first of a model's groups creates it for all of them.
 type group struct{ tenant, model string }
 
 // increments reads from one process's records when each of its counters went up, when each of its series was created, and its last stamp.
@@ -125,14 +126,18 @@ func increments(p Process) (incs []increment, begins map[group]int64, created ma
 			// Content that left only as the handler returned was observed by the histogram later than the record timed it.
 			return fail("replay: request %s of %s had content and no first content wait the histogram observed", d.RequestID, p.Pod)
 		}
-		incs = append(incs, increment{d.FirstContentUnixNanos, seriesCount + "\x00" + id})
+		all := histogramKey(p.Pod, d.Model)
+		incs = append(incs, increment{d.FirstContentUnixNanos, seriesCount + all})
 		if time.Duration(d.FirstContentWaitNanos) <= firstContentBar {
-			incs = append(incs, increment{d.FirstContentUnixNanos, seriesBucket + "\x00" + id})
+			incs = append(incs, increment{d.FirstContentUnixNanos, seriesBucket + all})
 		}
 	}
 	sort.Slice(incs, func(i, j int) bool { return incs[i].at < incs[j].at })
 	return incs, begins, created, last, nil
 }
+
+// histogramKey is the part of a histogram series' key that follows its name.
+func histogramKey(pod, model string) string { return "\x00" + pod + "\x00" + model }
 
 // planned is one series of one process: its name, its key among the increments, its labels and when the gateway created it.
 type planned struct {
@@ -143,14 +148,20 @@ type planned struct {
 // plan lists the series a process exported, which are exactly those the gateway created.
 func plan(pod string, begins map[group]int64, created map[string]int64) []planned {
 	out := make([]planned, 0, len(begins)*(2+len(gatewayOutcomeClass))+len(created))
+	models := map[string]int64{}
 	for g, began := range begins {
+		if at, seen := models[g.model]; !seen || began < at {
+			models[g.model] = began
+		}
 		id := pod + "\x00" + g.tenant + "\x00" + g.model + "\x00"
-		out = append(out,
-			planned{seriesCount, seriesCount + "\x00" + id, g.tenant, g.model, "", "", began},
-			planned{seriesBucket, seriesBucket + "\x00" + id, g.tenant, g.model, "le", "1.5", began})
 		for o := range gatewayOutcomeClass {
 			out = append(out, planned{seriesOutcomes, seriesOutcomes + "\x00" + id + o, g.tenant, g.model, "outcome", o, began})
 		}
+	}
+	for model, began := range models {
+		out = append(out,
+			planned{seriesCount, seriesCount + histogramKey(pod, model), "", model, "", "", began},
+			planned{seriesBucket, seriesBucket + histogramKey(pod, model), "", model, "le", "1.5", began})
 	}
 	for key, began := range created {
 		part := strings.Split(key, "\x00")
@@ -162,7 +173,8 @@ func plan(pod string, begins map[group]int64, created map[string]int64) []planne
 // BuildSeries turns done lines into the counters the gateway exported while it wrote them.
 //
 // A stream outcome is counted when the handler returns, and a first content when it is flushed, so those are the stamps used.
-// Every series of a tenant and model begins at zero on the first step after that pair's first stream entered, because the gateway creates them all then.
+// Every outcome series of a tenant and model begins at zero on the first step after that pair's first stream entered, because the gateway creates them all then.
+// The first content series of a model begin with its first stream of any tenant.
 // A series of the unresolved model begins already raised on the first step after its first count, because that count created it.
 // Each process is sampled once more after its last record; a process that was killed may not have been.
 func BuildSeries(procs []Process, cfg ReplayConfig) ([]*Series, error) {
@@ -186,7 +198,10 @@ func BuildSeries(procs []Process, cfg ReplayConfig) ([]*Series, error) {
 			began := n.began
 			s := byKey[n.key]
 			if s == nil {
-				s = &Series{Name: n.name, Labels: map[string]string{"namespace": cfg.Namespace, "pod": p.Pod, "tenant": n.tenant, "model": n.model}}
+				s = &Series{Name: n.name, Labels: map[string]string{"namespace": cfg.Namespace, "pod": p.Pod, "model": n.model}}
+				if n.tenant != "" {
+					s.Labels["tenant"] = n.tenant
+				}
 				if n.label != "" {
 					s.Labels[n.label] = n.value
 				}

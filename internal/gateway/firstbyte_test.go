@@ -36,15 +36,15 @@ import (
 // The second is WHETHER: a request that produced no byte has no first-byte latency at all, and filing the
 // elapsed time anyway would enter every cancelled request as a slow success.
 
-// firstByteSamples reads the histogram's observation count for one label pair.
+// firstByteSamples reads the histogram's observation count for one model.
 //
 // testutil.ToFloat64 cannot do this -- it refuses anything but a single-value metric -- and CollectAndCount
 // returns the number of SERIES, which is 1 both before and after an observation.
 // The sample count is the only reading that answers "was an observation made", so the child is written out
 // and read back directly.
-func firstByteSamples(tenant, model string) uint64 {
+func firstByteSamples(model string) uint64 {
 	m := &dto.Metric{}
-	o, err := timeToFirstByte.GetMetricWithLabelValues(tenant, model)
+	o, err := timeToFirstByte.GetMetricWithLabelValues(model)
 	if err != nil {
 		return 0
 	}
@@ -72,13 +72,13 @@ var _ = Describe("time_to_first_byte_seconds", func() {
 		defer upstream.Close()
 
 		s := newProxyServer(upstream.URL, 60)
-		before := firstByteSamples(testTenant, testModel)
+		before := firstByteSamples(testModel)
 
 		rr := httptest.NewRecorder()
 		s.Handler().ServeHTTP(rr, authedRequest(`{"model":"`+testModel+`"}`))
 
 		Expect(rr.Code).To(Equal(http.StatusOK))
-		Expect(firstByteSamples(testTenant, testModel)).To(Equal(before+1),
+		Expect(firstByteSamples(testModel)).To(Equal(before+1),
 			"a response the client received has a first-byte latency")
 	})
 
@@ -87,13 +87,13 @@ var _ = Describe("time_to_first_byte_seconds", func() {
 		// This pins the guard in server.go: an observation here would be an elapsed time that is not a
 		// first-byte latency, filed as if it were.
 		s := newProxyServer("", 60)
-		before := firstByteSamples("", "")
+		before := firstByteSamples("")
 
 		rr := httptest.NewRecorder()
 		s.Handler().ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
 
 		Expect(rr.Code).To(Equal(http.StatusUnauthorized))
-		Expect(firstByteSamples("", "")).To(Equal(before))
+		Expect(firstByteSamples("")).To(Equal(before))
 	})
 
 	It("is observed when the gateway writes the error itself", func() {
@@ -110,13 +110,13 @@ var _ = Describe("time_to_first_byte_seconds", func() {
 		up.Close()
 
 		s := newProxyServer(addr, 600)
-		before := firstByteSamples(testTenant, testModel)
+		before := firstByteSamples(testModel)
 
 		rr := httptest.NewRecorder()
 		s.Handler().ServeHTTP(rr, authedRequest(`{"model":"`+testModel+`"}`))
 
 		Expect(rr.Code).To(Equal(http.StatusBadGateway))
-		Expect(firstByteSamples(testTenant, testModel)).To(Equal(before+1),
+		Expect(firstByteSamples(testModel)).To(Equal(before+1),
 			"the error envelope reached the client, so its latency is a real first-byte latency")
 	})
 
@@ -221,7 +221,7 @@ var _ = Describe("time_to_first_byte_seconds", func() {
 	It("does not stamp first content after a flush that failed", func() {
 		// The stamp is the request record's first content, and a failed flush delivered none (review of #739, item 6).
 		rec := &statusRecorder{ResponseWriter: failingFlusher{httptest.NewRecorder()}, code: http.StatusOK,
-			stream: newStreamTiming(time.Now(), "failed-flush-tenant", "failed-flush-model")}
+			stream: newStreamTiming(time.Now(), "failed-flush-model")}
 
 		rec.Header().Set("Content-Type", "text/event-stream")
 		rec.WriteHeader(http.StatusOK)

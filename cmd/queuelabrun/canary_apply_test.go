@@ -414,9 +414,21 @@ func TestTheProbePodIsTheWorkloadAsTheRunWouldSubmitIt(t *testing.T) {
 	}
 	// The node is tainted by the canary's own acquisition moments before the probe is created, and the
 	// toleration is the same shape internal/queuelab's ResourceFlavor gives the arm's Pods.
-	if len(p.Spec.Tolerations) != 1 || p.Spec.Tolerations[0].Key != workerTaintKey ||
-		p.Spec.Tolerations[0].Value != "canary-abcd1234" {
-		t.Fatalf("the probe does not tolerate the ownership taint this canary installed: %+v", p.Spec.Tolerations)
+	//
+	// The operator's template now carries one toleration of its own, for the GPU class the job names, and the probe
+	// keeps it: it is part of the workload as a run submits it, and a toleration for a taint the node does not carry
+	// keeps the probe off nothing.
+	// So the ownership toleration is looked for by key, and the count says nothing else was added.
+	tpl := renderedPodTemplate(templateProbeJob())
+	owned := 0
+	for _, tol := range p.Spec.Tolerations {
+		if tol.Key == workerTaintKey && tol.Value == "canary-abcd1234" {
+			owned++
+		}
+	}
+	if owned != 1 || len(p.Spec.Tolerations) != len(tpl.Spec.Tolerations)+1 {
+		t.Fatalf("the probe must carry the template's %d toleration(s) and the ownership taint's once: %+v",
+			len(tpl.Spec.Tolerations), p.Spec.Tolerations)
 	}
 	// And the container it put the arm's command in is the one the OPERATOR names, which is what says this Pod
 	// came out of the template rather than out of this file.

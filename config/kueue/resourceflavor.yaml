@@ -1,6 +1,7 @@
-# The gpu ResourceFlavor is the single flavor every tenant ClusterQueue references.
+# The gpu ResourceFlavor is the flavor a GPUQuotaPolicy with one plain limit charges.
 #
 # An empty flavor spec matches any node that advertises nvidia.com/gpu, including the fake GPU simulator, so the two-tenant demo runs on kind with no real hardware.
+# It counts cards of every class together, which is what such a policy has always meant.
 #
 # This flavor is shared across all tenants, so it is a static fixture here rather than an object the GPUQuotaPolicy controller creates or owns.
 apiVersion: kueue.x-k8s.io/v1beta1
@@ -12,3 +13,69 @@ metadata:
     app.kubernetes.io/component: kueue
     app.kubernetes.io/managed-by: kustomize
 spec: {}
+---
+# The flavor of class a10g, charged by a GPUQuotaPolicy that sets limits.classes.
+#
+# nodeLabels is what places the Pod: Kueue copies it into the node selector of every Pod it admits on this flavor.
+# nodeTaints is what picks the flavor: Kueue gives it only to a job that tolerates it, and the operator renders that toleration from spec.gpuClass.
+# The nodes need the label and need no taint.
+# internal/gpuclass reads this shape, and a flavor that loses either field makes its class unknown.
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ResourceFlavor
+metadata:
+  name: gpu-a10g
+  labels:
+    app.kubernetes.io/name: gpu-platform-control-plane
+    app.kubernetes.io/component: kueue
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  nodeLabels:
+    platform.lkhun9311.github.io/gpu-class: a10g
+  nodeTaints:
+    - key: platform.lkhun9311.github.io/gpu-class
+      value: a10g
+      effect: NoSchedule
+---
+# The flavor of class l40s, charged by a GPUQuotaPolicy that sets limits.classes.
+#
+# nodeLabels is what places the Pod: Kueue copies it into the node selector of every Pod it admits on this flavor.
+# nodeTaints is what picks the flavor: Kueue gives it only to a job that tolerates it, and the operator renders that toleration from spec.gpuClass.
+# The nodes need the label and need no taint.
+# internal/gpuclass reads this shape, and a flavor that loses either field makes its class unknown.
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ResourceFlavor
+metadata:
+  name: gpu-l40s
+  labels:
+    app.kubernetes.io/name: gpu-platform-control-plane
+    app.kubernetes.io/component: kueue
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  nodeLabels:
+    platform.lkhun9311.github.io/gpu-class: l40s
+  nodeTaints:
+    - key: platform.lkhun9311.github.io/gpu-class
+      value: l40s
+      effect: NoSchedule
+---
+# The flavor of class t4, charged by a GPUQuotaPolicy that sets limits.classes.
+#
+# nodeLabels is what places the Pod: Kueue copies it into the node selector of every Pod it admits on this flavor.
+# nodeTaints is what picks the flavor: Kueue gives it only to a job that tolerates it, and the operator renders that toleration from spec.gpuClass.
+# The nodes need the label and need no taint.
+# internal/gpuclass reads this shape, and a flavor that loses either field makes its class unknown.
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ResourceFlavor
+metadata:
+  name: gpu-t4
+  labels:
+    app.kubernetes.io/name: gpu-platform-control-plane
+    app.kubernetes.io/component: kueue
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  nodeLabels:
+    platform.lkhun9311.github.io/gpu-class: t4
+  nodeTaints:
+    - key: platform.lkhun9311.github.io/gpu-class
+      value: t4
+      effect: NoSchedule
