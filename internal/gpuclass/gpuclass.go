@@ -28,6 +28,7 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	kueuev1beta1 "sigs.k8s.io/kueue/apis/kueue/v1beta1"
 )
@@ -74,7 +75,7 @@ func Toleration(class string) corev1.Toleration {
 //
 // A flavor that looks like a class flavor in one respect and fails another is an error and not a quiet "".
 // Without its node label Kueue would charge the class and let the Pod run on any card.
-// Without its taint Kueue would hand the flavor to a job of another class.
+// Without its taint, or with a toleration of its own for it, Kueue would hand the flavor to a job of another class.
 // Either way the quota would count something other than what ran.
 func Of(rf *kueuev1beta1.ResourceFlavor) (string, error) {
 	class, labelled := rf.Spec.NodeLabels[Key]
@@ -95,6 +96,13 @@ func Of(rf *kueuev1beta1.ResourceFlavor) (string, error) {
 	}) {
 		return "", fmt.Errorf("ResourceFlavor %s has no spec.nodeTaints entry %s=%s:%s, so a job of another class could be charged to it",
 			rf.Name, want.Key, want.Value, want.Effect)
+	}
+	// Kueue adds the flavor's own tolerations to the Pod's before it looks at the taint, so one that covers the taint
+	// takes the taint away for everybody.
+	if slices.ContainsFunc(rf.Spec.Tolerations, func(t corev1.Toleration) bool {
+		return t.ToleratesTaint(klog.Background(), &want, true)
+	}) {
+		return "", fmt.Errorf("ResourceFlavor %s tolerates its own taint in spec.tolerations, so a job of any class could be charged to it", rf.Name)
 	}
 	return class, nil
 }

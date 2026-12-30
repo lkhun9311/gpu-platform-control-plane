@@ -28,6 +28,7 @@ One key, `platform.lkhun9311.github.io/gpu-class`, in package `internal/gpuclass
 
 1. **Flavors define the classes.**
    A class flavor is named `gpu-<class>`, carries `nodeLabels: {key: <class>}` and `nodeTaints: [{key, <class>, NoSchedule}]`.
+   A flavor that tolerates that taint itself is not taken, because Kueue would then give it to any job.
    `gpuclass.Of` reads one flavor and `gpuclass.Known` lists the cluster's, and the webhook and the policy controller both call them, so there is no second list to drift.
    `config/kueue/resourceflavor.yaml` gains `gpu-a10g`, `gpu-l40s` and `gpu-t4`, the three classes the repository uses, and keeps `gpu` unchanged.
 2. **The operator states the class as a toleration, and Kueue writes the node selector.**

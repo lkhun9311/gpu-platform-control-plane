@@ -90,6 +90,11 @@ func TestOf(t *testing.T) {
 	otherTaint.Spec.NodeTaints[0].Value = "l40s"
 	wrongName := wellFormed("a10g")
 	wrongName.Name = "fast"
+	tolerating := func(ts ...corev1.Toleration) *kueuev1beta1.ResourceFlavor {
+		rf := wellFormed("a10g")
+		rf.Spec.Tolerations = ts
+		return rf
+	}
 	namedOnly := &kueuev1beta1.ResourceFlavor{}
 	namedOnly.Name = FlavorName("a10g")
 	plain := &kueuev1beta1.ResourceFlavor{}
@@ -112,6 +117,11 @@ func TestOf(t *testing.T) {
 		"taint of another class":        {otherTaint, "", "nodeTaints"},
 		"name of another class":         {wrongName, "", "must be named"},
 		"class name and empty spec":     {namedOnly, "", "nodeLabels"},
+		"its own taint tolerated":       {tolerating(Toleration("a10g")), "", "spec.tolerations"},
+		"every taint tolerated":         {tolerating(corev1.Toleration{Operator: corev1.TolerationOpExists}), "", "spec.tolerations"},
+		"every class tolerated":         {tolerating(corev1.Toleration{Key: Key, Operator: corev1.TolerationOpExists}), "", "spec.tolerations"},
+		"another taint tolerated":       {tolerating(corev1.Toleration{Key: "spot", Operator: corev1.TolerationOpExists}), "a10g", ""},
+		"another class tolerated":       {tolerating(Toleration("l40s")), "a10g", ""},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
