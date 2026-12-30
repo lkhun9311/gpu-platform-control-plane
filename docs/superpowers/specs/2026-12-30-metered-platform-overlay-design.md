@@ -15,11 +15,11 @@ Can one command install the operator, the metered gateway replicas, the control 
 |---|---|
 | The overlay renders, and the render keeps its rules | checked on every change, no cluster needed |
 | The install and the request check run to their exit codes | checked against stand-ins for `kubectl`, `kind` and `docker` |
-| The install on a real kind cluster | written, **not run yet** |
+| The install on a real kind cluster | run once on 2026-12-30: 4 requests, 517 input and 128 output tokens, on a final invoice with the exact amount |
 | Argo CD syncing the second root | written, **not run yet** |
 | A bad revision reverted through Git | not built |
 
-Nothing in this document is a result from a cluster.
+The kind install is the only result here that came from a cluster, and it is one run.
 
 ## The one command
 
@@ -174,7 +174,7 @@ The workflow's kind job reads the record itself and fails without a PASS verdict
 
 ## Limits
 
-- The kind install has not run, so nothing here shows that a real cluster answers as the stand-ins do.
+- The kind install passed once, on one machine; how often it passes is not known.
 - The kind command runs the operator without its admission webhook, so it does not show the webhook admitting what the check creates.
 - Argo CD is not installed by the kind command, so sync, prune, self-heal and a revert through Git are not shown.
 - No workflow publishes the control API and billing images, so the second root cannot pull them on a real cluster until one does.
