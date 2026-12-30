@@ -1,0 +1,77 @@
+Name:             gwha-gateway-585694b7f8-kds4m
+Namespace:        gateway-ha
+Priority:         0
+Service Account:  gwha-gateway
+Node:             gwmem-worker/<ip>
+Start Time:       Wed, 30 Dec 2026 18:45:36 +0900
+Labels:           app.kubernetes.io/component=gateway
+                  app.kubernetes.io/name=gpu-platform-control-plane
+                  pod-template-hash=585694b7f8
+Annotations:      kubectl.kubernetes.io/default-container: gateway
+Status:           Running
+SeccompProfile:   RuntimeDefault
+IP:               <ip>
+IPs:
+  IP:           <ip>
+Controlled By:  ReplicaSet/gwha-gateway-585694b7f8
+Containers:
+  gateway:
+    Container ID:  containerd://15e95f8c8ddfc7c8d42863327f5df6270a79ef4b91991b9f76c41fa525a7b4b7
+    Image:         gateway:gwmem
+    Image ID:      docker.io/library/import-2026-12-30@sha256:bbfff9189686f4c638c9fd9094bb2577f7d2d618f250d4723bbfbe3ced340745
+    Ports:         8080/TCP (http), 8081/TCP (metrics)
+    Host Ports:    0/TCP (http), 0/TCP (metrics)
+    Command:
+      /gateway
+    Args:
+      --rate-limit-store=memory
+      --tenant-max-inflight=tenant-load=100000,tenant-gcap=100000,tenant-cap=20
+    State:          Waiting
+      Reason:       CrashLoopBackOff
+    Last State:     Terminated
+      Reason:       OOMKilled
+      Exit Code:    137
+      Started:      Wed, 30 Dec 2026 18:48:32 +0900
+      Finished:     Wed, 30 Dec 2026 18:49:38 +0900
+    Ready:          False
+    Restart Count:  3
+    Limits:
+      cpu:     1
+      memory:  256Mi
+    Requests:
+      cpu:      10m
+      memory:   64Mi
+    Liveness:   http-get http://:8081/readyz delay=15s timeout=1s period=20s #success=1 #failure=6
+    Readiness:  http-get http://:8081/readyz delay=5s timeout=1s period=10s #success=1 #failure=3
+    Environment:
+      GATEWAY_NAMESPACE:       gateway-ha (v1:metadata.namespace)
+      GATEWAY_API_KEY_SECRET:  gateway-api-keys
+    Mounts:
+      /var/run/secrets/kubernetes.io/serviceaccount from kube-api-access-ntn6r (ro)
+Conditions:
+  Type                        Status
+  PodReadyToStartContainers   True 
+  Initialized                 True 
+  Ready                       False 
+  ContainersReady             False 
+  PodScheduled                True 
+Volumes:
+  kube-api-access-ntn6r:
+    Type:                    Projected (a volume that contains injected data from multiple sources)
+    TokenExpirationSeconds:  3607
+    ConfigMapName:           kube-root-ca.crt
+    Optional:                false
+    DownwardAPI:             true
+QoS Class:                   Burstable
+Node-Selectors:              <none>
+Tolerations:                 node.kubernetes.io/not-ready:NoExecute op=Exists for 300s
+                             node.kubernetes.io/unreachable:NoExecute op=Exists for 300s
+Events:
+  Type     Reason     Age                   From               Message
+  ----     ------     ----                  ----               -------
+  Normal   Scheduled  4m38s                 default-scheduler  Successfully assigned gateway-ha/gwha-gateway-585694b7f8-kds4m to gwmem-worker
+  Warning  Unhealthy  3m12s                 kubelet            spec.containers{gateway}: Readiness probe failed: Get "http://<ip>:8081/readyz": context deadline exceeded (Client.Timeout exceeded while awaiting headers)
+  Normal   Pulled     102s (x4 over 4m38s)  kubelet            spec.containers{gateway}: Container image "gateway:gwmem" already present on machine and can be accessed by the pod
+  Normal   Created    102s (x4 over 4m38s)  kubelet            spec.containers{gateway}: Container created
+  Normal   Started    102s (x4 over 4m38s)  kubelet            spec.containers{gateway}: Container started
+  Warning  BackOff    18s (x9 over 3m2s)    kubelet            spec.containers{gateway}: Back-off restarting failed container gateway in pod gwha-gateway-585694b7f8-kds4m_gateway-ha(f3e64a72-6d2b-425b-98ce-9a34fe5addb5)

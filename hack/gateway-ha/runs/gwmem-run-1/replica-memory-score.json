@@ -1,0 +1,1919 @@
+{
+ "study": "gateway-replica-memory-2026-12-30",
+ "commit": "36b48ee575739a99cf49f79c8d605328be2260ae",
+ "dirty_files": 0,
+ "reps": 3,
+ "rates": [
+  800,
+  1200,
+  1600,
+  2000,
+  2500,
+  3000,
+  4000,
+  5000
+ ],
+ "arms": {
+  "asis": {
+   "runs": [
+    {
+     "name": "ramp-asis-r1",
+     "valid": true,
+     "pod_uid": "523f8641-568e-41c4-9ea3-1eb14b0b1670",
+     "restarts": 3,
+     "stops": 4,
+     "cause": "oom",
+     "last_finished_at": "2026-12-30T09:04:09Z",
+     "settings": {
+      "memory_limit_bytes": 268435456,
+      "cpu_limit_millis": 500,
+      "gomemlimit": "",
+      "bound": 0
+     },
+     "scheduled": 603000,
+     "completed": 203481,
+     "refused_by_bound": 0,
+     "failed": 399519,
+     "max_rate_meeting_objective": 2000,
+     "steps": [
+      {
+       "step": 0,
+       "rate": 800,
+       "scheduled": 24000,
+       "completed": 24000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 38.634,
+       "met_objective": true
+      },
+      {
+       "step": 1,
+       "rate": 1200,
+       "scheduled": 36000,
+       "completed": 36000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 76.527,
+       "met_objective": true
+      },
+      {
+       "step": 2,
+       "rate": 1600,
+       "scheduled": 48000,
+       "completed": 48000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 94.525,
+       "met_objective": true
+      },
+      {
+       "step": 3,
+       "rate": 2000,
+       "scheduled": 60000,
+       "completed": 60000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 176.476,
+       "met_objective": true
+      },
+      {
+       "step": 4,
+       "rate": 2500,
+       "scheduled": 75000,
+       "completed": 13980,
+       "refused_by_bound": 0,
+       "failed": 61020,
+       "ttft_p99_ms": 1400.185,
+       "met_objective": false
+      },
+      {
+       "step": 5,
+       "rate": 3000,
+       "scheduled": 90000,
+       "completed": 13938,
+       "refused_by_bound": 0,
+       "failed": 76062,
+       "ttft_p99_ms": 6175.223,
+       "met_objective": false
+      },
+      {
+       "step": 6,
+       "rate": 4000,
+       "scheduled": 120000,
+       "completed": 5588,
+       "refused_by_bound": 0,
+       "failed": 114412,
+       "ttft_p99_ms": null,
+       "met_objective": false
+      },
+      {
+       "step": 7,
+       "rate": 5000,
+       "scheduled": 150000,
+       "completed": 1975,
+       "refused_by_bound": 0,
+       "failed": 148025,
+       "ttft_p99_ms": 6156.051,
+       "met_objective": false
+      }
+     ],
+     "cgroup": {
+      "first_ms": 1798621200233.772,
+      "last_ms": 1798621453841.586,
+      "readings": 89,
+      "oom_kills_before": 0,
+      "oom_kills": 8,
+      "pod_peak_bytes": 270622720,
+      "container_peak_bytes": 268435456,
+      "container_limits_bytes": [
+       268435456
+      ]
+     },
+     "samples": {
+      "answered": 65,
+      "unanswered": 22,
+      "max_held": 1531.0,
+      "max_held_peak": 1718.0,
+      "max_rss_bytes": 240623616.0,
+      "max_heap_inuse_bytes": 140337152.0,
+      "max_refused": 0.0
+     }
+    },
+    {
+     "name": "ramp-asis-r2",
+     "valid": true,
+     "pod_uid": "68223954-dcb9-4e34-84aa-e6636d06cfea",
+     "restarts": 4,
+     "stops": 4,
+     "cause": "oom",
+     "last_finished_at": "2026-12-30T09:45:24Z",
+     "settings": {
+      "memory_limit_bytes": 268435456,
+      "cpu_limit_millis": 500,
+      "gomemlimit": "",
+      "bound": 0
+     },
+     "scheduled": 603000,
+     "completed": 227301,
+     "refused_by_bound": 0,
+     "failed": 375699,
+     "max_rate_meeting_objective": 2000,
+     "steps": [
+      {
+       "step": 0,
+       "rate": 800,
+       "scheduled": 24000,
+       "completed": 24000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 50.295,
+       "met_objective": true
+      },
+      {
+       "step": 1,
+       "rate": 1200,
+       "scheduled": 36000,
+       "completed": 36000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 78.561,
+       "met_objective": true
+      },
+      {
+       "step": 2,
+       "rate": 1600,
+       "scheduled": 48000,
+       "completed": 48000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 126.095,
+       "met_objective": true
+      },
+      {
+       "step": 3,
+       "rate": 2000,
+       "scheduled": 60000,
+       "completed": 60000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 171.989,
+       "met_objective": true
+      },
+      {
+       "step": 4,
+       "rate": 2500,
+       "scheduled": 75000,
+       "completed": 34962,
+       "refused_by_bound": 0,
+       "failed": 40038,
+       "ttft_p99_ms": 5239.077,
+       "met_objective": false
+      },
+      {
+       "step": 5,
+       "rate": 3000,
+       "scheduled": 90000,
+       "completed": 22113,
+       "refused_by_bound": 0,
+       "failed": 67887,
+       "ttft_p99_ms": 6077.997,
+       "met_objective": false
+      },
+      {
+       "step": 6,
+       "rate": 4000,
+       "scheduled": 120000,
+       "completed": 914,
+       "refused_by_bound": 0,
+       "failed": 119086,
+       "ttft_p99_ms": null,
+       "met_objective": false
+      },
+      {
+       "step": 7,
+       "rate": 5000,
+       "scheduled": 150000,
+       "completed": 1312,
+       "refused_by_bound": 0,
+       "failed": 148688,
+       "ttft_p99_ms": 6062.216,
+       "met_objective": false
+      }
+     ],
+     "cgroup": {
+      "first_ms": 1798623684297.516,
+      "last_ms": 1798623932720.827,
+      "readings": 118,
+      "oom_kills_before": 0,
+      "oom_kills": 10,
+      "pod_peak_bytes": 269803520,
+      "container_peak_bytes": 268435456,
+      "container_limits_bytes": [
+       268435456
+      ]
+     },
+     "samples": {
+      "answered": 71,
+      "unanswered": 45,
+      "max_held": 1965.0,
+      "max_held_peak": 1965.0,
+      "max_rss_bytes": 247128064.0,
+      "max_heap_inuse_bytes": 139370496.0,
+      "max_refused": 0.0
+     }
+    },
+    {
+     "name": "ramp-asis-r3",
+     "valid": true,
+     "pod_uid": "556f4e27-dbb5-4f5d-aab1-b625723aef8d",
+     "restarts": 4,
+     "stops": 4,
+     "cause": "oom",
+     "last_finished_at": "2026-12-30T10:03:25Z",
+     "settings": {
+      "memory_limit_bytes": 268435456,
+      "cpu_limit_millis": 500,
+      "gomemlimit": "",
+      "bound": 0
+     },
+     "scheduled": 603000,
+     "completed": 236024,
+     "refused_by_bound": 0,
+     "failed": 366976,
+     "max_rate_meeting_objective": 2000,
+     "steps": [
+      {
+       "step": 0,
+       "rate": 800,
+       "scheduled": 24000,
+       "completed": 24000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 52.245,
+       "met_objective": true
+      },
+      {
+       "step": 1,
+       "rate": 1200,
+       "scheduled": 36000,
+       "completed": 36000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 76.114,
+       "met_objective": true
+      },
+      {
+       "step": 2,
+       "rate": 1600,
+       "scheduled": 48000,
+       "completed": 48000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 94.408,
+       "met_objective": true
+      },
+      {
+       "step": 3,
+       "rate": 2000,
+       "scheduled": 60000,
+       "completed": 60000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 166.367,
+       "met_objective": true
+      },
+      {
+       "step": 4,
+       "rate": 2500,
+       "scheduled": 75000,
+       "completed": 40293,
+       "refused_by_bound": 0,
+       "failed": 34707,
+       "ttft_p99_ms": 5682.495,
+       "met_objective": false
+      },
+      {
+       "step": 5,
+       "rate": 3000,
+       "scheduled": 90000,
+       "completed": 21028,
+       "refused_by_bound": 0,
+       "failed": 68972,
+       "ttft_p99_ms": 5777.83,
+       "met_objective": false
+      },
+      {
+       "step": 6,
+       "rate": 4000,
+       "scheduled": 120000,
+       "completed": 5424,
+       "refused_by_bound": 0,
+       "failed": 114576,
+       "ttft_p99_ms": 2828.198,
+       "met_objective": false
+      },
+      {
+       "step": 7,
+       "rate": 5000,
+       "scheduled": 150000,
+       "completed": 1279,
+       "refused_by_bound": 0,
+       "failed": 148721,
+       "ttft_p99_ms": 5887.233,
+       "met_objective": false
+      }
+     ],
+     "cgroup": {
+      "first_ms": 1798624769661.43,
+      "last_ms": 1798625018470.139,
+      "readings": 119,
+      "oom_kills_before": 0,
+      "oom_kills": 10,
+      "pod_peak_bytes": 271699968,
+      "container_peak_bytes": 268750848,
+      "container_limits_bytes": [
+       268435456
+      ]
+     },
+     "samples": {
+      "answered": 73,
+      "unanswered": 44,
+      "max_held": 1577.0,
+      "max_held_peak": 2082.0,
+      "max_rss_bytes": 249548800.0,
+      "max_heap_inuse_bytes": 153657344.0,
+      "max_refused": 0.0
+     }
+    }
+   ],
+   "summary": {
+    "result": true,
+    "reps": 3,
+    "restarted": 3,
+    "oom_killed": 3
+   },
+   "verdict": "REPRODUCED: OOM killed in 3 of 3"
+  },
+  "mem": {
+   "runs": [
+    {
+     "name": "ramp-mem-r1",
+     "valid": true,
+     "pod_uid": "a5aff566-0007-4121-a0a1-3fcb6c74a549",
+     "restarts": 3,
+     "stops": 3,
+     "cause": "oom",
+     "last_finished_at": "2026-12-30T09:08:15Z",
+     "settings": {
+      "memory_limit_bytes": 536870912,
+      "cpu_limit_millis": 500,
+      "gomemlimit": "",
+      "bound": 0
+     },
+     "scheduled": 603000,
+     "completed": 218605,
+     "refused_by_bound": 0,
+     "failed": 384395,
+     "max_rate_meeting_objective": 2000,
+     "steps": [
+      {
+       "step": 0,
+       "rate": 800,
+       "scheduled": 24000,
+       "completed": 24000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 43.116,
+       "met_objective": true
+      },
+      {
+       "step": 1,
+       "rate": 1200,
+       "scheduled": 36000,
+       "completed": 36000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 76.517,
+       "met_objective": true
+      },
+      {
+       "step": 2,
+       "rate": 1600,
+       "scheduled": 48000,
+       "completed": 48000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 114.042,
+       "met_objective": true
+      },
+      {
+       "step": 3,
+       "rate": 2000,
+       "scheduled": 60000,
+       "completed": 60000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 174.631,
+       "met_objective": true
+      },
+      {
+       "step": 4,
+       "rate": 2500,
+       "scheduled": 75000,
+       "completed": 18491,
+       "refused_by_bound": 0,
+       "failed": 56509,
+       "ttft_p99_ms": 4845.379,
+       "met_objective": false
+      },
+      {
+       "step": 5,
+       "rate": 3000,
+       "scheduled": 90000,
+       "completed": 25732,
+       "refused_by_bound": 0,
+       "failed": 64268,
+       "ttft_p99_ms": 7061.778,
+       "met_objective": false
+      },
+      {
+       "step": 6,
+       "rate": 4000,
+       "scheduled": 120000,
+       "completed": 2683,
+       "refused_by_bound": 0,
+       "failed": 117317,
+       "ttft_p99_ms": 7040.49,
+       "met_objective": false
+      },
+      {
+       "step": 7,
+       "rate": 5000,
+       "scheduled": 150000,
+       "completed": 3699,
+       "refused_by_bound": 0,
+       "failed": 146301,
+       "ttft_p99_ms": null,
+       "met_objective": false
+      }
+     ],
+     "cgroup": {
+      "first_ms": 1798621475604.42,
+      "last_ms": 1798621723260.656,
+      "readings": 100,
+      "oom_kills_before": 0,
+      "oom_kills": 8,
+      "pod_peak_bytes": 538828800,
+      "container_peak_bytes": 465543168,
+      "container_limits_bytes": [
+       536870912
+      ]
+     },
+     "samples": {
+      "answered": 66,
+      "unanswered": 32,
+      "max_held": 3340.0,
+      "max_held_peak": 3414.0,
+      "max_rss_bytes": 411271168.0,
+      "max_heap_inuse_bytes": 234790912.0,
+      "max_refused": 0.0
+     }
+    },
+    {
+     "name": "ramp-mem-r2",
+     "valid": true,
+     "pod_uid": "4637805c-f01a-4ef6-a280-9425844a3326",
+     "restarts": 3,
+     "stops": 3,
+     "cause": "oom",
+     "last_finished_at": "2026-12-30T09:25:49Z",
+     "settings": {
+      "memory_limit_bytes": 536870912,
+      "cpu_limit_millis": 500,
+      "gomemlimit": "",
+      "bound": 0
+     },
+     "scheduled": 603000,
+     "completed": 246070,
+     "refused_by_bound": 0,
+     "failed": 356930,
+     "max_rate_meeting_objective": 2000,
+     "steps": [
+      {
+       "step": 0,
+       "rate": 800,
+       "scheduled": 24000,
+       "completed": 24000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 47.792,
+       "met_objective": true
+      },
+      {
+       "step": 1,
+       "rate": 1200,
+       "scheduled": 36000,
+       "completed": 36000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 74.263,
+       "met_objective": true
+      },
+      {
+       "step": 2,
+       "rate": 1600,
+       "scheduled": 48000,
+       "completed": 48000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 92.595,
+       "met_objective": true
+      },
+      {
+       "step": 3,
+       "rate": 2000,
+       "scheduled": 60000,
+       "completed": 60000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 193.136,
+       "met_objective": true
+      },
+      {
+       "step": 4,
+       "rate": 2500,
+       "scheduled": 75000,
+       "completed": 41276,
+       "refused_by_bound": 0,
+       "failed": 33724,
+       "ttft_p99_ms": 5547.908,
+       "met_objective": false
+      },
+      {
+       "step": 5,
+       "rate": 3000,
+       "scheduled": 90000,
+       "completed": 17140,
+       "refused_by_bound": 0,
+       "failed": 72860,
+       "ttft_p99_ms": 6309.759,
+       "met_objective": false
+      },
+      {
+       "step": 6,
+       "rate": 4000,
+       "scheduled": 120000,
+       "completed": 19654,
+       "refused_by_bound": 0,
+       "failed": 100346,
+       "ttft_p99_ms": 6737.157,
+       "met_objective": false
+      },
+      {
+       "step": 7,
+       "rate": 5000,
+       "scheduled": 150000,
+       "completed": 0,
+       "refused_by_bound": 0,
+       "failed": 150000,
+       "ttft_p99_ms": null,
+       "met_objective": false
+      }
+     ],
+     "cgroup": {
+      "first_ms": 1798622552979.329,
+      "last_ms": 1798622802835.356,
+      "readings": 117,
+      "oom_kills_before": 0,
+      "oom_kills": 8,
+      "pod_peak_bytes": 539353088,
+      "container_peak_bytes": 527503360,
+      "container_limits_bytes": [
+       536870912
+      ]
+     },
+     "samples": {
+      "answered": 73,
+      "unanswered": 42,
+      "max_held": 3578.0,
+      "max_held_peak": 4160.0,
+      "max_rss_bytes": 483176448.0,
+      "max_heap_inuse_bytes": 283639808.0,
+      "max_refused": 0.0
+     }
+    },
+    {
+     "name": "ramp-mem-r3",
+     "valid": true,
+     "pod_uid": "6ba60a90-37ec-4f3f-833b-2e2d6fea11bc",
+     "restarts": 3,
+     "stops": 3,
+     "cause": "oom",
+     "last_finished_at": "2026-12-30T10:07:30Z",
+     "settings": {
+      "memory_limit_bytes": 536870912,
+      "cpu_limit_millis": 500,
+      "gomemlimit": "",
+      "bound": 0
+     },
+     "scheduled": 603000,
+     "completed": 242626,
+     "refused_by_bound": 0,
+     "failed": 360374,
+     "max_rate_meeting_objective": 1200,
+     "steps": [
+      {
+       "step": 0,
+       "rate": 800,
+       "scheduled": 24000,
+       "completed": 24000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 39.665,
+       "met_objective": true
+      },
+      {
+       "step": 1,
+       "rate": 1200,
+       "scheduled": 36000,
+       "completed": 36000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 75.676,
+       "met_objective": true
+      },
+      {
+       "step": 2,
+       "rate": 1600,
+       "scheduled": 48000,
+       "completed": 48000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 1345.297,
+       "met_objective": false
+      },
+      {
+       "step": 3,
+       "rate": 2000,
+       "scheduled": 60000,
+       "completed": 60000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 163.204,
+       "met_objective": true
+      },
+      {
+       "step": 4,
+       "rate": 2500,
+       "scheduled": 75000,
+       "completed": 55542,
+       "refused_by_bound": 0,
+       "failed": 19458,
+       "ttft_p99_ms": 4333.658,
+       "met_objective": false
+      },
+      {
+       "step": 5,
+       "rate": 3000,
+       "scheduled": 90000,
+       "completed": 12001,
+       "refused_by_bound": 0,
+       "failed": 77999,
+       "ttft_p99_ms": 9901.861,
+       "met_objective": false
+      },
+      {
+       "step": 6,
+       "rate": 4000,
+       "scheduled": 120000,
+       "completed": 7083,
+       "refused_by_bound": 0,
+       "failed": 112917,
+       "ttft_p99_ms": 8767.45,
+       "met_objective": false
+      },
+      {
+       "step": 7,
+       "rate": 5000,
+       "scheduled": 150000,
+       "completed": 0,
+       "refused_by_bound": 0,
+       "failed": 150000,
+       "ttft_p99_ms": null,
+       "met_objective": false
+      }
+     ],
+     "cgroup": {
+      "first_ms": 1798625038953.326,
+      "last_ms": 1798625288811.299,
+      "readings": 113,
+      "oom_kills_before": 0,
+      "oom_kills": 8,
+      "pod_peak_bytes": 538357760,
+      "container_peak_bytes": 536870912,
+      "container_limits_bytes": [
+       536870912
+      ]
+     },
+     "samples": {
+      "answered": 74,
+      "unanswered": 37,
+      "max_held": 4118.0,
+      "max_held_peak": 4769.0,
+      "max_rss_bytes": 493776896.0,
+      "max_heap_inuse_bytes": 329482240.0,
+      "max_refused": 0.0
+     }
+    }
+   ],
+   "summary": {
+    "result": true,
+    "reps": 3,
+    "restarted": 3,
+    "oom_killed": 3
+   },
+   "verdict": "DOES NOT STOP THE RESTART: restarted in 3 of 3, 3 from an OOM kill"
+  },
+  "cpu": {
+   "runs": [
+    {
+     "name": "ramp-cpu-r1",
+     "valid": true,
+     "pod_uid": "de619fc6-51b2-4d35-9492-65051d0b7259",
+     "restarts": 4,
+     "stops": 4,
+     "cause": "oom",
+     "last_finished_at": "2026-12-30T09:12:26Z",
+     "settings": {
+      "memory_limit_bytes": 268435456,
+      "cpu_limit_millis": 1000,
+      "gomemlimit": "",
+      "bound": 0
+     },
+     "scheduled": 603000,
+     "completed": 99425,
+     "refused_by_bound": 0,
+     "failed": 503575,
+     "max_rate_meeting_objective": 800,
+     "steps": [
+      {
+       "step": 0,
+       "rate": 800,
+       "scheduled": 24000,
+       "completed": 24000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 21.849,
+       "met_objective": true
+      },
+      {
+       "step": 1,
+       "rate": 1200,
+       "scheduled": 36000,
+       "completed": 15744,
+       "refused_by_bound": 0,
+       "failed": 20256,
+       "ttft_p99_ms": 16870.752,
+       "met_objective": false
+      },
+      {
+       "step": 2,
+       "rate": 1600,
+       "scheduled": 48000,
+       "completed": 0,
+       "refused_by_bound": 0,
+       "failed": 48000,
+       "ttft_p99_ms": null,
+       "met_objective": false
+      },
+      {
+       "step": 3,
+       "rate": 2000,
+       "scheduled": 60000,
+       "completed": 2418,
+       "refused_by_bound": 0,
+       "failed": 57582,
+       "ttft_p99_ms": 5130.872,
+       "met_objective": false
+      },
+      {
+       "step": 4,
+       "rate": 2500,
+       "scheduled": 75000,
+       "completed": 7846,
+       "refused_by_bound": 0,
+       "failed": 67154,
+       "ttft_p99_ms": 5015.424,
+       "met_objective": false
+      },
+      {
+       "step": 5,
+       "rate": 3000,
+       "scheduled": 90000,
+       "completed": 26,
+       "refused_by_bound": 0,
+       "failed": 89974,
+       "ttft_p99_ms": 5022.847,
+       "met_objective": false
+      },
+      {
+       "step": 6,
+       "rate": 4000,
+       "scheduled": 120000,
+       "completed": 49391,
+       "refused_by_bound": 0,
+       "failed": 70609,
+       "ttft_p99_ms": 3264.117,
+       "met_objective": false
+      },
+      {
+       "step": 7,
+       "rate": 5000,
+       "scheduled": 150000,
+       "completed": 0,
+       "refused_by_bound": 0,
+       "failed": 150000,
+       "ttft_p99_ms": null,
+       "met_objective": false
+      }
+     ],
+     "cgroup": {
+      "first_ms": 1798621743849.475,
+      "last_ms": 1798621992287.455,
+      "readings": 98,
+      "oom_kills_before": 0,
+      "oom_kills": 10,
+      "pod_peak_bytes": 270266368,
+      "container_peak_bytes": 268337152,
+      "container_limits_bytes": [
+       268435456
+      ]
+     },
+     "samples": {
+      "answered": 35,
+      "unanswered": 61,
+      "max_held": 2055.0,
+      "max_held_peak": 2056.0,
+      "max_rss_bytes": 235696128.0,
+      "max_heap_inuse_bytes": 143491072.0,
+      "max_refused": 0.0
+     }
+    },
+    {
+     "name": "ramp-cpu-r2",
+     "valid": true,
+     "pod_uid": "75f1d18f-926f-49fd-9032-b236a29df374",
+     "restarts": 3,
+     "stops": 3,
+     "cause": "oom",
+     "last_finished_at": "2026-12-30T09:30:50Z",
+     "settings": {
+      "memory_limit_bytes": 268435456,
+      "cpu_limit_millis": 1000,
+      "gomemlimit": "",
+      "bound": 0
+     },
+     "scheduled": 603000,
+     "completed": 382755,
+     "refused_by_bound": 0,
+     "failed": 220245,
+     "max_rate_meeting_objective": 800,
+     "steps": [
+      {
+       "step": 0,
+       "rate": 800,
+       "scheduled": 24000,
+       "completed": 24000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 22.442,
+       "met_objective": true
+      },
+      {
+       "step": 1,
+       "rate": 1200,
+       "scheduled": 36000,
+       "completed": 35512,
+       "refused_by_bound": 0,
+       "failed": 488,
+       "ttft_p99_ms": 828.609,
+       "met_objective": false
+      },
+      {
+       "step": 2,
+       "rate": 1600,
+       "scheduled": 48000,
+       "completed": 42706,
+       "refused_by_bound": 0,
+       "failed": 5294,
+       "ttft_p99_ms": 864.371,
+       "met_objective": false
+      },
+      {
+       "step": 3,
+       "rate": 2000,
+       "scheduled": 60000,
+       "completed": 46801,
+       "refused_by_bound": 0,
+       "failed": 13199,
+       "ttft_p99_ms": 1308.721,
+       "met_objective": false
+      },
+      {
+       "step": 4,
+       "rate": 2500,
+       "scheduled": 75000,
+       "completed": 15334,
+       "refused_by_bound": 0,
+       "failed": 59666,
+       "ttft_p99_ms": 5019.463,
+       "met_objective": false
+      },
+      {
+       "step": 5,
+       "rate": 3000,
+       "scheduled": 90000,
+       "completed": 89587,
+       "refused_by_bound": 0,
+       "failed": 413,
+       "ttft_p99_ms": 2133.266,
+       "met_objective": false
+      },
+      {
+       "step": 6,
+       "rate": 4000,
+       "scheduled": 120000,
+       "completed": 120000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 133.836,
+       "met_objective": true
+      },
+      {
+       "step": 7,
+       "rate": 5000,
+       "scheduled": 150000,
+       "completed": 8815,
+       "refused_by_bound": 0,
+       "failed": 141185,
+       "ttft_p99_ms": null,
+       "met_objective": false
+      }
+     ],
+     "cgroup": {
+      "first_ms": 1798622838614.421,
+      "last_ms": 1798623088310.101,
+      "readings": 118,
+      "oom_kills_before": 0,
+      "oom_kills": 8,
+      "pod_peak_bytes": 269377536,
+      "container_peak_bytes": 263700480,
+      "container_limits_bytes": [
+       268435456
+      ]
+     },
+     "samples": {
+      "answered": 83,
+      "unanswered": 33,
+      "max_held": 3134.0,
+      "max_held_peak": 3134.0,
+      "max_rss_bytes": 231550976.0,
+      "max_heap_inuse_bytes": 131710976.0,
+      "max_refused": 0.0
+     }
+    },
+    {
+     "name": "ramp-cpu-r3",
+     "valid": true,
+     "pod_uid": "f3e64a72-6d2b-425b-98ce-9a34fe5addb5",
+     "restarts": 3,
+     "stops": 3,
+     "cause": "oom",
+     "last_finished_at": "2026-12-30T09:49:38Z",
+     "settings": {
+      "memory_limit_bytes": 268435456,
+      "cpu_limit_millis": 1000,
+      "gomemlimit": "",
+      "bound": 0
+     },
+     "scheduled": 603000,
+     "completed": 382155,
+     "refused_by_bound": 0,
+     "failed": 220845,
+     "max_rate_meeting_objective": 800,
+     "steps": [
+      {
+       "step": 0,
+       "rate": 800,
+       "scheduled": 24000,
+       "completed": 24000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 21.994,
+       "met_objective": true
+      },
+      {
+       "step": 1,
+       "rate": 1200,
+       "scheduled": 36000,
+       "completed": 24650,
+       "refused_by_bound": 0,
+       "failed": 11350,
+       "ttft_p99_ms": 9413.705,
+       "met_objective": false
+      },
+      {
+       "step": 2,
+       "rate": 1600,
+       "scheduled": 48000,
+       "completed": 27459,
+       "refused_by_bound": 0,
+       "failed": 20541,
+       "ttft_p99_ms": 4917.65,
+       "met_objective": false
+      },
+      {
+       "step": 3,
+       "rate": 2000,
+       "scheduled": 60000,
+       "completed": 60000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 36.372,
+       "met_objective": true
+      },
+      {
+       "step": 4,
+       "rate": 2500,
+       "scheduled": 75000,
+       "completed": 26355,
+       "refused_by_bound": 0,
+       "failed": 48645,
+       "ttft_p99_ms": 5012.32,
+       "met_objective": false
+      },
+      {
+       "step": 5,
+       "rate": 3000,
+       "scheduled": 90000,
+       "completed": 89997,
+       "refused_by_bound": 0,
+       "failed": 3,
+       "ttft_p99_ms": 87.128,
+       "met_objective": true
+      },
+      {
+       "step": 6,
+       "rate": 4000,
+       "scheduled": 120000,
+       "completed": 120000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 202.209,
+       "met_objective": true
+      },
+      {
+       "step": 7,
+       "rate": 5000,
+       "scheduled": 150000,
+       "completed": 9694,
+       "refused_by_bound": 0,
+       "failed": 140306,
+       "ttft_p99_ms": null,
+       "met_objective": false
+      }
+     ],
+     "cgroup": {
+      "first_ms": 1798623965864.765,
+      "last_ms": 1798624214192.528,
+      "readings": 116,
+      "oom_kills_before": 0,
+      "oom_kills": 8,
+      "pod_peak_bytes": 269385728,
+      "container_peak_bytes": 268435456,
+      "container_limits_bytes": [
+       268435456
+      ]
+     },
+     "samples": {
+      "answered": 82,
+      "unanswered": 32,
+      "max_held": 2432.0,
+      "max_held_peak": 2434.0,
+      "max_rss_bytes": 240037888.0,
+      "max_heap_inuse_bytes": 139304960.0,
+      "max_refused": 0.0
+     }
+    }
+   ],
+   "summary": {
+    "result": true,
+    "reps": 3,
+    "restarted": 3,
+    "oom_killed": 3
+   },
+   "verdict": "DOES NOT STOP THE RESTART: restarted in 3 of 3, 3 from an OOM kill"
+  },
+  "gomemlimit": {
+   "runs": [
+    {
+     "name": "ramp-gomemlimit-r1",
+     "valid": true,
+     "pod_uid": "e8617729-31ad-47a2-819f-37351b054cf6",
+     "restarts": 3,
+     "stops": 3,
+     "cause": "oom",
+     "last_finished_at": "2026-12-30T09:16:59Z",
+     "settings": {
+      "memory_limit_bytes": 268435456,
+      "cpu_limit_millis": 500,
+      "gomemlimit": "192MiB",
+      "bound": 0
+     },
+     "scheduled": 603000,
+     "completed": 127213,
+     "refused_by_bound": 0,
+     "failed": 475787,
+     "max_rate_meeting_objective": 1200,
+     "steps": [
+      {
+       "step": 0,
+       "rate": 800,
+       "scheduled": 24000,
+       "completed": 24000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 53.282,
+       "met_objective": true
+      },
+      {
+       "step": 1,
+       "rate": 1200,
+       "scheduled": 36000,
+       "completed": 36000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 80.531,
+       "met_objective": true
+      },
+      {
+       "step": 2,
+       "rate": 1600,
+       "scheduled": 48000,
+       "completed": 38457,
+       "refused_by_bound": 0,
+       "failed": 9543,
+       "ttft_p99_ms": 4996.13,
+       "met_objective": false
+      },
+      {
+       "step": 3,
+       "rate": 2000,
+       "scheduled": 60000,
+       "completed": 5856,
+       "refused_by_bound": 0,
+       "failed": 54144,
+       "ttft_p99_ms": 3807.135,
+       "met_objective": false
+      },
+      {
+       "step": 4,
+       "rate": 2500,
+       "scheduled": 75000,
+       "completed": 20137,
+       "refused_by_bound": 0,
+       "failed": 54863,
+       "ttft_p99_ms": 6653.653,
+       "met_objective": false
+      },
+      {
+       "step": 5,
+       "rate": 3000,
+       "scheduled": 90000,
+       "completed": 0,
+       "refused_by_bound": 0,
+       "failed": 90000,
+       "ttft_p99_ms": null,
+       "met_objective": false
+      },
+      {
+       "step": 6,
+       "rate": 4000,
+       "scheduled": 120000,
+       "completed": 2763,
+       "refused_by_bound": 0,
+       "failed": 117237,
+       "ttft_p99_ms": 6397.401,
+       "met_objective": false
+      },
+      {
+       "step": 7,
+       "rate": 5000,
+       "scheduled": 150000,
+       "completed": 0,
+       "refused_by_bound": 0,
+       "failed": 150000,
+       "ttft_p99_ms": null,
+       "met_objective": false
+      }
+     ],
+     "cgroup": {
+      "first_ms": 1798622013202.051,
+      "last_ms": 1798622261922.624,
+      "readings": 89,
+      "oom_kills_before": 0,
+      "oom_kills": 8,
+      "pod_peak_bytes": 268914688,
+      "container_peak_bytes": 268435456,
+      "container_limits_bytes": [
+       268435456
+      ]
+     },
+     "samples": {
+      "answered": 49,
+      "unanswered": 38,
+      "max_held": 2651.0,
+      "max_held_peak": 3297.0,
+      "max_rss_bytes": 228638720.0,
+      "max_heap_inuse_bytes": 113131520.0,
+      "max_refused": 0.0
+     }
+    },
+    {
+     "name": "ramp-gomemlimit-r2",
+     "valid": true,
+     "pod_uid": "098bb460-c47f-40d3-b2db-daf72689f792",
+     "restarts": 4,
+     "stops": 4,
+     "cause": "oom",
+     "last_finished_at": "2026-12-30T09:35:46Z",
+     "settings": {
+      "memory_limit_bytes": 268435456,
+      "cpu_limit_millis": 500,
+      "gomemlimit": "192MiB",
+      "bound": 0
+     },
+     "scheduled": 603000,
+     "completed": 206593,
+     "refused_by_bound": 0,
+     "failed": 396407,
+     "max_rate_meeting_objective": 2000,
+     "steps": [
+      {
+       "step": 0,
+       "rate": 800,
+       "scheduled": 24000,
+       "completed": 24000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 37.091,
+       "met_objective": true
+      },
+      {
+       "step": 1,
+       "rate": 1200,
+       "scheduled": 36000,
+       "completed": 36000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 70.061,
+       "met_objective": true
+      },
+      {
+       "step": 2,
+       "rate": 1600,
+       "scheduled": 48000,
+       "completed": 48000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 96.429,
+       "met_objective": true
+      },
+      {
+       "step": 3,
+       "rate": 2000,
+       "scheduled": 60000,
+       "completed": 60000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 159.174,
+       "met_objective": true
+      },
+      {
+       "step": 4,
+       "rate": 2500,
+       "scheduled": 75000,
+       "completed": 12543,
+       "refused_by_bound": 0,
+       "failed": 62457,
+       "ttft_p99_ms": 8919.595,
+       "met_objective": false
+      },
+      {
+       "step": 5,
+       "rate": 3000,
+       "scheduled": 90000,
+       "completed": 23227,
+       "refused_by_bound": 0,
+       "failed": 66773,
+       "ttft_p99_ms": 5995.74,
+       "met_objective": false
+      },
+      {
+       "step": 6,
+       "rate": 4000,
+       "scheduled": 120000,
+       "completed": 0,
+       "refused_by_bound": 0,
+       "failed": 120000,
+       "ttft_p99_ms": null,
+       "met_objective": false
+      },
+      {
+       "step": 7,
+       "rate": 5000,
+       "scheduled": 150000,
+       "completed": 2823,
+       "refused_by_bound": 0,
+       "failed": 147177,
+       "ttft_p99_ms": 10351.617,
+       "met_objective": false
+      }
+     ],
+     "cgroup": {
+      "first_ms": 1798623109690.402,
+      "last_ms": 1798623357161.341,
+      "readings": 111,
+      "oom_kills_before": 0,
+      "oom_kills": 10,
+      "pod_peak_bytes": 269000704,
+      "container_peak_bytes": 268640256,
+      "container_limits_bytes": [
+       268435456
+      ]
+     },
+     "samples": {
+      "answered": 66,
+      "unanswered": 43,
+      "max_held": 2493.0,
+      "max_held_peak": 2601.0,
+      "max_rss_bytes": 222158848.0,
+      "max_heap_inuse_bytes": 118784000.0,
+      "max_refused": 0.0
+     }
+    },
+    {
+     "name": "ramp-gomemlimit-r3",
+     "valid": true,
+     "pod_uid": "0b33ddbd-acfa-41e7-af7c-e2aec47b45f3",
+     "restarts": 3,
+     "stops": 3,
+     "cause": "oom",
+     "last_finished_at": "2026-12-30T09:53:56Z",
+     "settings": {
+      "memory_limit_bytes": 268435456,
+      "cpu_limit_millis": 500,
+      "gomemlimit": "192MiB",
+      "bound": 0
+     },
+     "scheduled": 603000,
+     "completed": 202636,
+     "refused_by_bound": 0,
+     "failed": 400364,
+     "max_rate_meeting_objective": 2000,
+     "steps": [
+      {
+       "step": 0,
+       "rate": 800,
+       "scheduled": 24000,
+       "completed": 24000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 50.432,
+       "met_objective": true
+      },
+      {
+       "step": 1,
+       "rate": 1200,
+       "scheduled": 36000,
+       "completed": 36000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 80.906,
+       "met_objective": true
+      },
+      {
+       "step": 2,
+       "rate": 1600,
+       "scheduled": 48000,
+       "completed": 48000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 125.252,
+       "met_objective": true
+      },
+      {
+       "step": 3,
+       "rate": 2000,
+       "scheduled": 60000,
+       "completed": 60000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 204.297,
+       "met_objective": true
+      },
+      {
+       "step": 4,
+       "rate": 2500,
+       "scheduled": 75000,
+       "completed": 16103,
+       "refused_by_bound": 0,
+       "failed": 58897,
+       "ttft_p99_ms": 7084.248,
+       "met_objective": false
+      },
+      {
+       "step": 5,
+       "rate": 3000,
+       "scheduled": 90000,
+       "completed": 16009,
+       "refused_by_bound": 0,
+       "failed": 73991,
+       "ttft_p99_ms": 8614.602,
+       "met_objective": false
+      },
+      {
+       "step": 6,
+       "rate": 4000,
+       "scheduled": 120000,
+       "completed": 2524,
+       "refused_by_bound": 0,
+       "failed": 117476,
+       "ttft_p99_ms": 8133.521,
+       "met_objective": false
+      },
+      {
+       "step": 7,
+       "rate": 5000,
+       "scheduled": 150000,
+       "completed": 0,
+       "refused_by_bound": 0,
+       "failed": 150000,
+       "ttft_p99_ms": null,
+       "met_objective": false
+      }
+     ],
+     "cgroup": {
+      "first_ms": 1798624235028.522,
+      "last_ms": 1798624482375.56,
+      "readings": 110,
+      "oom_kills_before": 0,
+      "oom_kills": 8,
+      "pod_peak_bytes": 269111296,
+      "container_peak_bytes": 267636736,
+      "container_limits_bytes": [
+       268435456
+      ]
+     },
+     "samples": {
+      "answered": 68,
+      "unanswered": 40,
+      "max_held": 2879.0,
+      "max_held_peak": 2880.0,
+      "max_rss_bytes": 232394752.0,
+      "max_heap_inuse_bytes": 120242176.0,
+      "max_refused": 0.0
+     }
+    }
+   ],
+   "summary": {
+    "result": true,
+    "reps": 3,
+    "restarted": 3,
+    "oom_killed": 3
+   },
+   "verdict": "DOES NOT STOP THE RESTART: restarted in 3 of 3, 3 from an OOM kill"
+  },
+  "bound": {
+   "runs": [
+    {
+     "name": "ramp-bound-r1",
+     "valid": true,
+     "pod_uid": "975133ea-0954-4f97-a643-29336ae3a105",
+     "restarts": 0,
+     "stops": 0,
+     "cause": null,
+     "last_finished_at": null,
+     "settings": {
+      "memory_limit_bytes": 268435456,
+      "cpu_limit_millis": 500,
+      "gomemlimit": "",
+      "bound": 1024
+     },
+     "scheduled": 603000,
+     "completed": 322206,
+     "refused_by_bound": 280794,
+     "failed": 0,
+     "max_rate_meeting_objective": 800,
+     "steps": [
+      {
+       "step": 0,
+       "rate": 800,
+       "scheduled": 24000,
+       "completed": 24000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 54.684,
+       "met_objective": true
+      },
+      {
+       "step": 1,
+       "rate": 1200,
+       "scheduled": 36000,
+       "completed": 35992,
+       "refused_by_bound": 8,
+       "failed": 0,
+       "ttft_p99_ms": 1263.051,
+       "met_objective": false
+      },
+      {
+       "step": 2,
+       "rate": 1600,
+       "scheduled": 48000,
+       "completed": 40375,
+       "refused_by_bound": 7625,
+       "failed": 0,
+       "ttft_p99_ms": 1336.133,
+       "met_objective": false
+      },
+      {
+       "step": 3,
+       "rate": 2000,
+       "scheduled": 60000,
+       "completed": 56321,
+       "refused_by_bound": 3679,
+       "failed": 0,
+       "ttft_p99_ms": 826.767,
+       "met_objective": false
+      },
+      {
+       "step": 4,
+       "rate": 2500,
+       "scheduled": 75000,
+       "completed": 42803,
+       "refused_by_bound": 32197,
+       "failed": 0,
+       "ttft_p99_ms": 1756.572,
+       "met_objective": false
+      },
+      {
+       "step": 5,
+       "rate": 3000,
+       "scheduled": 90000,
+       "completed": 27914,
+       "refused_by_bound": 62086,
+       "failed": 0,
+       "ttft_p99_ms": 2319.226,
+       "met_objective": false
+      },
+      {
+       "step": 6,
+       "rate": 4000,
+       "scheduled": 120000,
+       "completed": 43481,
+       "refused_by_bound": 76519,
+       "failed": 0,
+       "ttft_p99_ms": 1650.999,
+       "met_objective": false
+      },
+      {
+       "step": 7,
+       "rate": 5000,
+       "scheduled": 150000,
+       "completed": 51320,
+       "refused_by_bound": 98680,
+       "failed": 0,
+       "ttft_p99_ms": 1145.306,
+       "met_objective": false
+      }
+     ],
+     "cgroup": {
+      "first_ms": 1798622284566.34,
+      "last_ms": 1798622529034.716,
+      "readings": 104,
+      "oom_kills_before": 0,
+      "oom_kills": 0,
+      "pod_peak_bytes": 268529664,
+      "container_peak_bytes": 268435456,
+      "container_limits_bytes": [
+       268435456
+      ]
+     },
+     "samples": {
+      "answered": 102,
+      "unanswered": 0,
+      "max_held": 1024.0,
+      "max_held_peak": 1024.0,
+      "max_rss_bytes": 266756096.0,
+      "max_heap_inuse_bytes": 184852480.0,
+      "max_refused": 280794.0
+     }
+    },
+    {
+     "name": "ramp-bound-r2",
+     "valid": true,
+     "pod_uid": "fa1e913f-e54e-4309-9ffc-9c88dec4c41b",
+     "restarts": 0,
+     "stops": 0,
+     "cause": null,
+     "last_finished_at": null,
+     "settings": {
+      "memory_limit_bytes": 268435456,
+      "cpu_limit_millis": 500,
+      "gomemlimit": "",
+      "bound": 1024
+     },
+     "scheduled": 603000,
+     "completed": 404481,
+     "refused_by_bound": 198519,
+     "failed": 0,
+     "max_rate_meeting_objective": 2000,
+     "steps": [
+      {
+       "step": 0,
+       "rate": 800,
+       "scheduled": 24000,
+       "completed": 24000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 40.949,
+       "met_objective": true
+      },
+      {
+       "step": 1,
+       "rate": 1200,
+       "scheduled": 36000,
+       "completed": 36000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 72.958,
+       "met_objective": true
+      },
+      {
+       "step": 2,
+       "rate": 1600,
+       "scheduled": 48000,
+       "completed": 48000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 91.137,
+       "met_objective": true
+      },
+      {
+       "step": 3,
+       "rate": 2000,
+       "scheduled": 60000,
+       "completed": 60000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 172.713,
+       "met_objective": true
+      },
+      {
+       "step": 4,
+       "rate": 2500,
+       "scheduled": 75000,
+       "completed": 58184,
+       "refused_by_bound": 16816,
+       "failed": 0,
+       "ttft_p99_ms": 931.831,
+       "met_objective": false
+      },
+      {
+       "step": 5,
+       "rate": 3000,
+       "scheduled": 90000,
+       "completed": 55844,
+       "refused_by_bound": 34156,
+       "failed": 0,
+       "ttft_p99_ms": 970.71,
+       "met_objective": false
+      },
+      {
+       "step": 6,
+       "rate": 4000,
+       "scheduled": 120000,
+       "completed": 61490,
+       "refused_by_bound": 58510,
+       "failed": 0,
+       "ttft_p99_ms": 833.838,
+       "met_objective": false
+      },
+      {
+       "step": 7,
+       "rate": 5000,
+       "scheduled": 150000,
+       "completed": 60963,
+       "refused_by_bound": 89037,
+       "failed": 0,
+       "ttft_p99_ms": 914.385,
+       "met_objective": false
+      }
+     ],
+     "cgroup": {
+      "first_ms": 1798623419852.477,
+      "last_ms": 1798623663206.209,
+      "readings": 112,
+      "oom_kills_before": 0,
+      "oom_kills": 0,
+      "pod_peak_bytes": 269328384,
+      "container_peak_bytes": 268963840,
+      "container_limits_bytes": [
+       268435456
+      ]
+     },
+     "samples": {
+      "answered": 110,
+      "unanswered": 0,
+      "max_held": 1024.0,
+      "max_held_peak": 1024.0,
+      "max_rss_bytes": 240996352.0,
+      "max_heap_inuse_bytes": 138690560.0,
+      "max_refused": 198519.0
+     }
+    },
+    {
+     "name": "ramp-bound-r3",
+     "valid": true,
+     "pod_uid": "b4a7d767-0fd5-4912-82e0-91e69befc610",
+     "restarts": 0,
+     "stops": 0,
+     "cause": null,
+     "last_finished_at": null,
+     "settings": {
+      "memory_limit_bytes": 268435456,
+      "cpu_limit_millis": 500,
+      "gomemlimit": "",
+      "bound": 1024
+     },
+     "scheduled": 603000,
+     "completed": 427953,
+     "refused_by_bound": 175047,
+     "failed": 0,
+     "max_rate_meeting_objective": 2000,
+     "steps": [
+      {
+       "step": 0,
+       "rate": 800,
+       "scheduled": 24000,
+       "completed": 24000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 54.913,
+       "met_objective": true
+      },
+      {
+       "step": 1,
+       "rate": 1200,
+       "scheduled": 36000,
+       "completed": 36000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 75.851,
+       "met_objective": true
+      },
+      {
+       "step": 2,
+       "rate": 1600,
+       "scheduled": 48000,
+       "completed": 48000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 92.012,
+       "met_objective": true
+      },
+      {
+       "step": 3,
+       "rate": 2000,
+       "scheduled": 60000,
+       "completed": 60000,
+       "refused_by_bound": 0,
+       "failed": 0,
+       "ttft_p99_ms": 173.93,
+       "met_objective": true
+      },
+      {
+       "step": 4,
+       "rate": 2500,
+       "scheduled": 75000,
+       "completed": 65414,
+       "refused_by_bound": 9586,
+       "failed": 0,
+       "ttft_p99_ms": 774.662,
+       "met_objective": false
+      },
+      {
+       "step": 5,
+       "rate": 3000,
+       "scheduled": 90000,
+       "completed": 66538,
+       "refused_by_bound": 23462,
+       "failed": 0,
+       "ttft_p99_ms": 768.008,
+       "met_objective": false
+      },
+      {
+       "step": 6,
+       "rate": 4000,
+       "scheduled": 120000,
+       "completed": 64822,
+       "refused_by_bound": 55178,
+       "failed": 0,
+       "ttft_p99_ms": 823.173,
+       "met_objective": false
+      },
+      {
+       "step": 7,
+       "rate": 5000,
+       "scheduled": 150000,
+       "completed": 63179,
+       "refused_by_bound": 86821,
+       "failed": 0,
+       "ttft_p99_ms": 879.472,
+       "met_objective": false
+      }
+     ],
+     "cgroup": {
+      "first_ms": 1798624504327.957,
+      "last_ms": 1798624748807.226,
+      "readings": 113,
+      "oom_kills_before": 0,
+      "oom_kills": 0,
+      "pod_peak_bytes": 268869632,
+      "container_peak_bytes": 268517376,
+      "container_limits_bytes": [
+       268435456
+      ]
+     },
+     "samples": {
+      "answered": 111,
+      "unanswered": 0,
+      "max_held": 1024.0,
+      "max_held_peak": 1024.0,
+      "max_rss_bytes": 244252672.0,
+      "max_heap_inuse_bytes": 146497536.0,
+      "max_refused": 175047.0
+     }
+    }
+   ],
+   "summary": {
+    "result": true,
+    "reps": 3,
+    "restarted": 0,
+    "oom_killed": 0
+   },
+   "verdict": "STOPS THE RESTART: restarted in 0 of 3"
+  }
+ },
+ "every_arm_has_a_verdict": true
+}

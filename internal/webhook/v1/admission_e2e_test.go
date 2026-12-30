@@ -14,6 +14,7 @@ import (
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -21,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
+	kueuev1beta1 "sigs.k8s.io/kueue/apis/kueue/v1beta1"
 	"sigs.k8s.io/yaml"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
@@ -85,6 +87,10 @@ func startAdmissionEnvWithConfig(t *testing.T) (context.Context, client.Client, 
 		}
 	})
 
+	// The validator lists ResourceFlavors, so the manager's reader must know the kind before it is built.
+	if err := kueuev1beta1.AddToScheme(scheme.Scheme); err != nil {
+		t.Fatalf("add kueue to scheme: %v", err)
+	}
 	if err := platformv1.AddToScheme(scheme.Scheme); err != nil {
 		t.Fatalf("add scheme: %v", err)
 	}
@@ -127,7 +133,57 @@ func startAdmissionEnvWithConfig(t *testing.T) (context.Context, client.Client, 
 	if err != nil {
 		t.Fatalf("build client: %v", err)
 	}
+	applyShippedFlavors(t, ctx, c)
 	return ctx, c, cfg
+}
+
+// applyShippedFlavors creates the ResourceFlavors of config/kueue/resourceflavor.yaml, which is what a cluster gets.
+//
+// The MLTrainingJob validator reads the known GPU classes from them, so the specs below run against the classes the
+// repository ships and not against a list written for the test.
+func applyShippedFlavors(t *testing.T, ctx context.Context, c client.Client) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "kueue", "resourceflavor.yaml"))
+	if err != nil {
+		t.Fatalf("read the shipped flavors: %v", err)
+	}
+	n := 0
+	for doc := range strings.SplitSeq(string(raw), "\n---") {
+		var rf kueuev1beta1.ResourceFlavor
+		if err := yaml.UnmarshalStrict([]byte(doc), &rf); err != nil {
+			t.Fatalf("parse a shipped flavor: %v", err)
+		}
+		if err := c.Create(ctx, &rf); err != nil && !apierrors.IsAlreadyExists(err) {
+			t.Fatalf("create flavor %s: %v", rf.Name, err)
+		}
+		n++
+	}
+	if n < 2 {
+		t.Fatalf("the shipped file holds %d flavor(s), so no class flavor was created", n)
+	}
+}
+
+// The unit tests show the rule; this shows the API server consults it and stores nothing.
+func TestApiserverRefusesAnUnknownGPUClass(t *testing.T) {
+	ctx, c := startAdmissionEnv(t)
+
+	err := c.Create(ctx, mltj("unknown-class", func(j *platformv1.MLTrainingJob) { j.Spec.GPUClass = "h100" }))
+	if err == nil {
+		t.Fatal("apiserver stored a job naming class h100, which no shipped flavor defines")
+	}
+	for _, want := range []string{"spec.gpuClass", `"h100"`, `"a10g", "l40s", "t4"`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal does not say %s: %v", want, err)
+		}
+	}
+	var stored platformv1.MLTrainingJob
+	if err := c.Get(ctx, client.ObjectKey{Namespace: "default", Name: "unknown-class"}, &stored); !apierrors.IsNotFound(err) {
+		t.Fatalf("want the refused job absent, got %v", err)
+	}
+
+	if err := c.Create(ctx, mltj("known-class", func(j *platformv1.MLTrainingJob) { j.Spec.GPUClass = "a10g" })); err != nil {
+		t.Fatalf("apiserver refused a job naming the shipped class a10g: %v", err)
+	}
 }
 
 // registerEveryWebhookTheManifestDeclares registers a handler for every path in the configuration envtest

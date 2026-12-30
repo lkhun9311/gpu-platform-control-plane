@@ -1,0 +1,24 @@
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata: {name: classes}
+spec:
+  tenant: classes
+  targetNamespace: classes
+  trainingQuota: true
+  limits:
+    gpuCount: 4
+    classes:
+      - {class: a10g, gpuCount: 2}
+      - {class: l40s, gpuCount: 2}
+---
+# Written the way a policy was written before class limits existed.
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata: {name: plain}
+spec:
+  tenant: plain
+  targetNamespace: plain
+  gpuClass: l40s
+  trainingQuota: true
+  limits:
+    gpuCount: 1

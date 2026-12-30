@@ -1045,8 +1045,8 @@ func TestTheTemplateKeyDoesNotMoveWithWhatARunSubmits(t *testing.T) {
 // The probe is only as good as the fields it exercises, and the field it does not exercise is the one that
 // goes wrong silently.
 // A spec field left at its zero value renders whatever the operator does for an unset field, so a later line
-// that adds something only when that field IS set — gpuClass becoming a nodeSelector is the obvious one —
-// would be taken by every run and skipped by the key.
+// that adds something only when that field IS set — as gpuClass later became a toleration — would be taken by
+// every run and skipped by the key.
 //
 // This walks the spec by reflection rather than listing what it knows about, for the reason
 // TestEveryFieldOfTheKeyCanRefuseOnItsOwn does: a field added to the CRD after this was written is covered on

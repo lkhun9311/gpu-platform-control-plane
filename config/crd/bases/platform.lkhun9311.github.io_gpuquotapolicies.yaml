@@ -54,21 +54,59 @@ spec:
             properties:
               gpuClass:
                 description: |-
-                  gpuClass records the GPU class (e.g. "l40s") this policy is intended for.
+                  gpuClass is a note of the GPU class (e.g. "l40s") this policy was written for.
 
-                  Empty means all classes.
-
-                  NOTE: per-class quota scoping is not yet enforced.
-
-                  This milestone caps a single aggregate ceiling (requests.nvidia.com/gpu) regardless of class; the field is recorded for a later milestone that will enforce per-class resource keys (see the gpuClass note in the reconciler).
+                  Nothing reads it.
+                  Quota by class is set in limits.classes, and a policy without that list caps cards of every class together.
                 type: string
               limits:
                 description: limits is the quota ceiling for this tenant in the target
                   namespace.
                 properties:
+                  classes:
+                    description: |-
+                      classes splits the ceiling by GPU class, for a policy with trainingQuota.
+
+                      Without it the tenant may hold gpuCount cards of any class, and a job's class does not decide where it runs.
+                      With it each class has its own ceiling, a job is charged to the class it names and runs only on nodes of that class, and a job naming a class that is not listed waits.
+                      A Pod that names no class fits none of them and waits too; serving Pods are in that position today.
+
+                      Each class must be one a ResourceFlavor defines (internal/gpuclass), or the policy is Degraded.
+
+                      Whether the list is set is fixed at creation, and a class cannot be taken out of it.
+                      Kueue does not evict a running workload when its flavor leaves the queue, and stops counting it against the quotas that remain.
+                      Set a class to 0 to stop admitting it.
+                    items:
+                      description: GPUClassLimit is the ceiling for one GPU class.
+                      properties:
+                        class:
+                          description: class is the GPU class, as a job names it in
+                            spec.gpuClass.
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                          type: string
+                        gpuCount:
+                          description: gpuCount is the maximum number of GPUs of this
+                            class.
+                          format: int32
+                          minimum: 0
+                          type: integer
+                      required:
+                      - class
+                      - gpuCount
+                      type: object
+                    maxItems: 16
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - class
+                    x-kubernetes-list-type: map
                   gpuCount:
                     description: |-
                       gpuCount is the maximum number of GPUs (nvidia.com/gpu) allowed.
+
+                      With classes set it is their sum.
 
                       Locally this is backed by simulated capacity, not real hardware.
                     format: int32
@@ -77,6 +115,10 @@ spec:
                 required:
                 - gpuCount
                 type: object
+                x-kubernetes-validations:
+                - message: gpuCount must equal the sum of classes[].gpuCount
+                  rule: '!has(self.classes) || self.gpuCount == self.classes.map(c,
+                    c.gpuCount).sum()'
               rateLimit:
                 description: |-
                   rateLimit caps the per-tenant serving request rate enforced at the gateway (admission Layer 4).
@@ -151,6 +193,18 @@ spec:
                 GPU workloads, and create it again in the other mode'
               rule: (has(self.trainingQuota) && self.trainingQuota) == (has(oldSelf.trainingQuota)
                 && oldSelf.trainingQuota)
+            - message: 'limits.classes needs trainingQuota: only the Kueue queue counts
+                GPUs by class'
+              rule: '!has(self.limits.classes) || (has(self.trainingQuota) && self.trainingQuota)'
+            - message: 'the choice between one plain limit and limits.classes is fixed
+                at creation: delete the policy, drain the namespace''s GPU workloads,
+                and create it again'
+              rule: has(self.limits.classes) == has(oldSelf.limits.classes)
+            - message: 'a class cannot be taken out of limits.classes: set its gpuCount
+                to 0 instead'
+              rule: '!has(oldSelf.limits.classes) || !has(self.limits.classes) ||
+                oldSelf.limits.classes.all(o, self.limits.classes.exists(n, n.class
+                == o.class))'
           status:
             description: status defines the observed state of GPUQuotaPolicy
             properties:

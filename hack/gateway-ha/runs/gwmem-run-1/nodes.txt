@@ -1,0 +1,4 @@
+NAME                  STATUS   ROLES           AGE   VERSION   INTERNAL-IP   EXTERNAL-IP   OS-IMAGE                       KERNEL-VERSION     CONTAINER-RUNTIME
+gwmem-control-plane   Ready    control-plane   69m   v1.35.8   <ip>    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-31-generic   containerd://2.3.4
+gwmem-worker          Ready    <none>          69m   v1.35.8   <ip>    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-31-generic   containerd://2.3.4
+gwmem-worker2         Ready    <none>          69m   v1.35.8   <ip>    <none>        Debian GNU/Linux 13 (trixie)   7.0.0-31-generic   containerd://2.3.4

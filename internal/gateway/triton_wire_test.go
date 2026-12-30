@@ -414,8 +414,8 @@ var _ = Describe("the recorded exchanges of Triton's OpenAI frontend", func() {
 		content, use := wirePauses(strings.SplitAfter(wire("chat-stream-usage").raw(), "\n\n"))
 		Expect([]int{content, use}).To(Equal([]int{1, pieces + 1}), "both pauses have their place")
 		gw := serve(up)
-		n0, sum0 := histSample(timeToFirstContent, testTenant, testModel)
-		gaps0, _ := histSample(interChunkGap, testTenant, testModel)
+		n0, sum0 := histSample(timeToFirstContent, testModel)
+		gaps0, _ := histSample(interChunkGap, testModel)
 		how := ended()
 
 		resp, got, readErr := ask(gw, short, `,"stream":true,"stream_options":{"include_usage":true}`)
@@ -433,12 +433,12 @@ var _ = Describe("the recorded exchanges of Triton's OpenAI frontend", func() {
 		Expect(row.InputTokens).To(BeNumerically("==", promptTokens))
 		Expect(row.OutputTokens).To(BeNumerically("==", pieces))
 
-		n1, sum1 := histSample(timeToFirstContent, testTenant, testModel)
+		n1, sum1 := histSample(timeToFirstContent, testModel)
 		Expect(n1 - n0).To(BeNumerically("==", 1))
 		Expect(sum1-sum0).To(BeNumerically(">=", 0.15), "the role-only first event is not the first content")
 		Expect(sum1-sum0).To(BeNumerically("<", 0.4), "the first content is timed when it is sent, not when the stream ends")
 		// The frontend puts its last piece in the event that carries finish_reason, and that piece is content too.
-		gaps1, _ := histSample(interChunkGap, testTenant, testModel)
+		gaps1, _ := histSample(interChunkGap, testModel)
 		Expect(gaps1 - gaps0).To(BeNumerically("==", pieces-1))
 		Eventually(how).Should(Equal([]string{streamComplete}))
 

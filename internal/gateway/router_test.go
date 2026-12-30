@@ -52,6 +52,7 @@ func newRouterClient(objs ...client.Object) client.Client {
 		WithIndex(&platformv1.InferenceDeployment{}, ModelNameIndex, func(o client.Object) []string {
 			return []string{o.(*platformv1.InferenceDeployment).Spec.Model.Name}
 		}).
+		WithIndex(&platformv1.GPUQuotaPolicy{}, PolicyTenantIndex, PolicyTenantIndexer).
 		WithObjects(objs...).
 		Build()
 }

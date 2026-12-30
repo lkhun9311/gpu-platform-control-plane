@@ -1,0 +1,95 @@
+apiVersion: v1
+items:
+- apiVersion: kueue.x-k8s.io/v1beta2
+  kind: ResourceFlavor
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"kueue.x-k8s.io/v1beta1","kind":"ResourceFlavor","metadata":{"annotations":{},"labels":{"app.kubernetes.io/component":"kueue","app.kubernetes.io/managed-by":"kustomize","app.kubernetes.io/name":"gpu-platform-control-plane"},"name":"gpu"},"spec":{}}
+    creationTimestamp: "2026-12-30T01:40:27Z"
+    finalizers:
+    - kueue.x-k8s.io/resource-in-use
+    generation: 1
+    labels:
+      app.kubernetes.io/component: kueue
+      app.kubernetes.io/managed-by: kustomize
+      app.kubernetes.io/name: gpu-platform-control-plane
+    name: gpu
+    resourceVersion: "1063"
+    uid: 18b423ed-64ab-439f-a8c9-4f9fd8b45e57
+  spec: {}
+- apiVersion: kueue.x-k8s.io/v1beta2
+  kind: ResourceFlavor
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"kueue.x-k8s.io/v1beta1","kind":"ResourceFlavor","metadata":{"annotations":{},"labels":{"app.kubernetes.io/component":"kueue","app.kubernetes.io/managed-by":"kustomize","app.kubernetes.io/name":"gpu-platform-control-plane"},"name":"gpu-a10g"},"spec":{"nodeLabels":{"platform.lkhun9311.github.io/gpu-class":"a10g"},"nodeTaints":[{"effect":"NoSchedule","key":"platform.lkhun9311.github.io/gpu-class","value":"a10g"}]}}
+    creationTimestamp: "2026-12-30T01:40:27Z"
+    finalizers:
+    - kueue.x-k8s.io/resource-in-use
+    generation: 1
+    labels:
+      app.kubernetes.io/component: kueue
+      app.kubernetes.io/managed-by: kustomize
+      app.kubernetes.io/name: gpu-platform-control-plane
+    name: gpu-a10g
+    resourceVersion: "1064"
+    uid: f755183d-496a-487b-92c4-720a9d5774e0
+  spec:
+    nodeLabels:
+      platform.lkhun9311.github.io/gpu-class: a10g
+    nodeTaints:
+    - effect: NoSchedule
+      key: platform.lkhun9311.github.io/gpu-class
+      value: a10g
+- apiVersion: kueue.x-k8s.io/v1beta2
+  kind: ResourceFlavor
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"kueue.x-k8s.io/v1beta1","kind":"ResourceFlavor","metadata":{"annotations":{},"labels":{"app.kubernetes.io/component":"kueue","app.kubernetes.io/managed-by":"kustomize","app.kubernetes.io/name":"gpu-platform-control-plane"},"name":"gpu-l40s"},"spec":{"nodeLabels":{"platform.lkhun9311.github.io/gpu-class":"l40s"},"nodeTaints":[{"effect":"NoSchedule","key":"platform.lkhun9311.github.io/gpu-class","value":"l40s"}]}}
+    creationTimestamp: "2026-12-30T01:40:27Z"
+    finalizers:
+    - kueue.x-k8s.io/resource-in-use
+    generation: 1
+    labels:
+      app.kubernetes.io/component: kueue
+      app.kubernetes.io/managed-by: kustomize
+      app.kubernetes.io/name: gpu-platform-control-plane
+    name: gpu-l40s
+    resourceVersion: "1065"
+    uid: c45aad91-463e-4f66-8884-474a35876e94
+  spec:
+    nodeLabels:
+      platform.lkhun9311.github.io/gpu-class: l40s
+    nodeTaints:
+    - effect: NoSchedule
+      key: platform.lkhun9311.github.io/gpu-class
+      value: l40s
+- apiVersion: kueue.x-k8s.io/v1beta2
+  kind: ResourceFlavor
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"kueue.x-k8s.io/v1beta1","kind":"ResourceFlavor","metadata":{"annotations":{},"labels":{"app.kubernetes.io/component":"kueue","app.kubernetes.io/managed-by":"kustomize","app.kubernetes.io/name":"gpu-platform-control-plane"},"name":"gpu-t4"},"spec":{"nodeLabels":{"platform.lkhun9311.github.io/gpu-class":"t4"},"nodeTaints":[{"effect":"NoSchedule","key":"platform.lkhun9311.github.io/gpu-class","value":"t4"}]}}
+    creationTimestamp: "2026-12-30T01:40:27Z"
+    finalizers:
+    - kueue.x-k8s.io/resource-in-use
+    generation: 1
+    labels:
+      app.kubernetes.io/component: kueue
+      app.kubernetes.io/managed-by: kustomize
+      app.kubernetes.io/name: gpu-platform-control-plane
+    name: gpu-t4
+    resourceVersion: "1066"
+    uid: 9a0d0e17-3610-49be-a976-482017752e8b
+  spec:
+    nodeLabels:
+      platform.lkhun9311.github.io/gpu-class: t4
+    nodeTaints:
+    - effect: NoSchedule
+      key: platform.lkhun9311.github.io/gpu-class
+      value: t4
+kind: List
+metadata:
+  resourceVersion: ""

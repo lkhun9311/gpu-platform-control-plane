@@ -78,14 +78,18 @@ def body_complete(raw):
     return False
 
 
-def exchange(host, port, payload, kill_after, kill_cmd):
+def exchange(host, port, payload, kill_after, kill_cmd, mark=b'"role":null', headers=""):
+    """Sends one request and keeps what came back.
+
+    The server is killed once mark has been read kill_after times, and headers are request header lines to add.
+    """
     if payload is None:
         request = f"GET {MODELS} HTTP/1.1\r\nHost: triton-wire\r\n\r\n".encode()
     else:
         body = json.dumps(payload, separators=(",", ":")).encode()
         request = (
             f"POST {CHAT} HTTP/1.1\r\nHost: triton-wire\r\nContent-Type: application/json\r\n"
-            f"Content-Length: {len(body)}\r\n\r\n"
+            f"{headers}Content-Length: {len(body)}\r\n\r\n"
         ).encode() + body
     sock = socket.create_connection((host, port), timeout=30)
     start = time.monotonic()
@@ -102,7 +106,7 @@ def exchange(host, port, payload, kill_after, kill_cmd):
             break
         raw += data
         segments.append({"at_ms": round((time.monotonic() - start) * 1000, 1), "bytes": data.decode("utf-8")})
-        if kill_after and not killed and raw.count(b'"role":null') >= kill_after:
+        if kill_after and not killed and raw.count(mark) >= kill_after:
             subprocess.run(kill_cmd, shell=True, check=True)
             killed = True
     sock.close()

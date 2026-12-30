@@ -59,6 +59,7 @@ var operatorRights = map[string]string{
 	"inference.networking.k8s.io/inferencepools": "create delete get update",
 	"kueue.x-k8s.io/clusterqueues":               "create delete get list update watch",
 	"kueue.x-k8s.io/localqueues":                 "create delete get list update watch",
+	"kueue.x-k8s.io/resourceflavors":             "get list watch", // Read only: the flavors say which GPU classes exist.
 	"kueue.x-k8s.io/workloads":                   "get list patch watch",
 	// An update of the object is its finalizer, and an update of finalizers is what a blocking owner reference needs.
 	"platform.lkhun9311.github.io/gpuquotapolicies":                "get list update watch",
