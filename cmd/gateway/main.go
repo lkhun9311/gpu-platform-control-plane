@@ -393,7 +393,7 @@ func main() {
 			"long, any request after a lost connection or the 30s header timeout. The first attempt is closed before the second is opened. "+
 			"Set it above the healthy first-token p99, and only where engines run no tools of their own. 0, the default, sends nothing again.")
 	flag.Float64Var(&resends.Share, "resend-share", resends.Share,
-		"the most of a model's requests that may be sent again, as a fraction, so that an outage cannot double the load.")
+		"the most of a model's requests that may be sent again, as a fraction in whole thousandths from 0.001 to 1, so that an outage cannot double the load.")
 	flag.IntVar(&resends.Burst, "resend-burst", resends.Burst,
 		"how many of a model's requests may be sent again at once on top of --resend-share.")
 	zapOpts.BindFlags(flag.CommandLine)

@@ -1,0 +1,2 @@
+redacted under <home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z: 45 home directory, 20 ipv4 address
+one image layer id in studies/images.log, twelve digits by chance, was taken out on 2026-12-30 and the seal was written again

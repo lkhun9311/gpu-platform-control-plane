@@ -48,6 +48,10 @@ func (c ResendConfig) Validate() error {
 		return fmt.Errorf("the resend bound must not be negative, got %s", c.After)
 	case !(c.Share >= 1.0/wholeResend && c.Share <= 1):
 		return fmt.Errorf("the resend share must be between %g and 1, got %g", 1.0/wholeResend, c.Share)
+	// The budget earns in whole thousandths, so any other share would be rounded and earn at a rate nobody configured.
+	// The tolerance is for a decimal such as 0.1, whose product with a thousand is not exactly a whole number.
+	case math.Abs(c.Share*wholeResend-math.Round(c.Share*wholeResend)) > 1e-9:
+		return fmt.Errorf("the resend share must be a whole number of thousandths, got %g", c.Share)
 	case c.Burst < 1 || c.Burst > math.MaxInt32:
 		return fmt.Errorf("the resend burst must be at least 1, got %d", c.Burst)
 	}

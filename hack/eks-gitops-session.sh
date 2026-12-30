@@ -1475,6 +1475,7 @@ fi
 if [[ "$STUDY" == kindstudies ]]; then
   why="$(studies_prepare)" || die "STUDY=kindstudies: $why; no cluster is built"
   log "STUDY=kindstudies: $why"
+  why="$(studies_still_rehearsed)" || die "STUDY=kindstudies: $why; no cluster is built"
 fi
 
 # --- The session lease, armed before the kill switch and before anything is created --------------------
@@ -3021,7 +3022,9 @@ fi
 # conflicts on, and seed-key made the key Secret.
 # So the root Application goes first with its children (all but crds and kueue carry the cascade finalizer), then the
 # GitOps Kueue and the operator namespace.
-# The platform CRDs stay; the harness applies the same ones server-side.
+# The platform CRDs stay under Argo CD's field manager, and they are the deploy branch's, which can be older than the
+# commit a harness runs.
+# So each harness applies its own with --force-conflicts; a study on 2026-12-29 ended as no result at that apply without it.
 E2E_DIR="$EXDIR/e2e"
 E2E_SC=e2e-gp3
 E2E_VOLUMES="$E2E_DIR/volumes.txt"
@@ -3092,7 +3095,7 @@ e2e_clear_gitops() {
   kc get namespaces -o name >"$E2E_DIR/namespaces-after-clear.txt" 2>&1 || true
 }
 
-# clear_kueue_and_operator LOG: Kueue, its CRDs and webhooks, and the operator's namespace and webhooks, whoever
+# clear_kueue_and_operator LOG: Kueue, its CRDs, webhooks and roles, and the operator's namespace and webhooks, whoever
 # installed them; e2e_clear_gitops clears Argo CD's copy with it, and the boundary suite the harness's copy.
 clear_kueue_and_operator() {
   local log="$1" o list
@@ -3133,6 +3136,19 @@ clear_kueue_and_operator() {
     log "clear: Kueue CRDs were still present 300 s after their deletion"
     return 1
   }
+  # Kueue's roles and bindings are in no namespace that goes above, and the GitOps Application has no finalizer to
+  # delete them, so they would stay under Argo CD's field manager.
+  # The next install applies its own server-side and would end in a conflict as soon as its Kueue differs from the
+  # main branch's, so they go with the rest of Kueue.
+  # The label is the one every object of Kueue's own manifests carries, and kube-system holds its one RoleBinding.
+  list="$(kc get clusterroles,clusterrolebindings -l app.kubernetes.io/name=kueue -o name 2>>"$log")" || return 1
+  for o in $list; do
+    kc delete "$o" --ignore-not-found >>"$log" 2>&1 || return 1
+  done
+  list="$(kc -n kube-system get rolebindings -l app.kubernetes.io/name=kueue -o name 2>>"$log")" || return 1
+  for o in $list; do
+    kc -n kube-system delete "$o" --ignore-not-found >>"$log" 2>&1 || return 1
+  done
   # Whatever the operator-webhook Application left behind would still call a Service that is gone.
   list="$(kc get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>>"$log")" ||
     return 1

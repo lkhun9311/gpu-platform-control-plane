@@ -1,0 +1,16 @@
+error: error from server (NotFound): namespaces "gpu-platform-control-plane-system" not found in namespace "gpu-platform-control-plane-system"
+error: error from server (NotFound): namespaces "control-api" not found in namespace "control-api"
+No resources found in billing namespace.
+NAMESPACE            NAME                                                READY   STATUS    RESTARTS   AGE     IP           NODE                        NOMINATED NODE   READINESS GATES
+kube-system          coredns-7d764666f9-7f89n                            1/1     Running   0          2m37s   <ip>   studies-eks-control-plane   <none>           <none>
+kube-system          coredns-7d764666f9-8xpn7                            1/1     Running   0          2m37s   <ip>   studies-eks-control-plane   <none>           <none>
+kube-system          etcd-studies-eks-control-plane                      1/1     Running   0          2m44s   <ip>   studies-eks-control-plane   <none>           <none>
+kube-system          kindnet-2rblz                                       1/1     Running   0          2m37s   <ip>   studies-eks-control-plane   <none>           <none>
+kube-system          kindnet-pt2hn                                       1/1     Running   0          2m35s   <ip>   studies-eks-worker          <none>           <none>
+kube-system          kube-apiserver-studies-eks-control-plane            1/1     Running   0          2m44s   <ip>   studies-eks-control-plane   <none>           <none>
+kube-system          kube-controller-manager-studies-eks-control-plane   1/1     Running   0          2m44s   <ip>   studies-eks-control-plane   <none>           <none>
+kube-system          kube-proxy-9cs9s                                    1/1     Running   0          2m35s   <ip>   studies-eks-worker          <none>           <none>
+kube-system          kube-proxy-kkbbn                                    1/1     Running   0          2m37s   <ip>   studies-eks-control-plane   <none>           <none>
+kube-system          kube-scheduler-studies-eks-control-plane            1/1     Running   0          2m44s   <ip>   studies-eks-control-plane   <none>           <none>
+kueue-system         kueue-controller-manager-5759644bd8-qmmnw           1/1     Running   0          22s     <ip>   studies-eks-worker          <none>           <none>
+local-path-storage   local-path-provisioner-84f9bc98c-57pg7              1/1     Running   0          2m25s   <ip>   studies-eks-control-plane   <none>           <none>
