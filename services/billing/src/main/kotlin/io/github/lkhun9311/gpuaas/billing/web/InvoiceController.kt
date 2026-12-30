@@ -8,6 +8,8 @@ import java.time.Instant
 import java.time.format.DateTimeParseException
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.Authentication
+import org.springframework.transaction.annotation.Isolation
+import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestParam
@@ -111,8 +113,12 @@ const val MAX_WINDOWS = 200
 class InvoiceController(private val store: InvoiceStore, private val fx: FxRates, private val access: Access) {
 
     /**
+     * The answer is put together from several queries, and a rating run can commit between any two of them.
+     * They therefore read one snapshot, which Postgres gives at REPEATABLE READ and not at its default isolation.
+     *
      * @param window the ISO-8601 interval `<from>/<to>`, both instants, as the job was run with
      */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     @GetMapping("/invoices/{tenant}")
     fun invoice(@PathVariable tenant: String, @RequestParam window: String, auth: Authentication?): InvoiceView {
         if (!access.canRead(auth, tenant)) {
