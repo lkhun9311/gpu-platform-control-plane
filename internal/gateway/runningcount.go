@@ -313,8 +313,10 @@ func (f *countFilter) json(c byte) {
 
 // isUsage reports whether the name just read is usageMember, however it is spelled.
 func (f *countFilter) isUsage() bool {
+	// The name is kept as it was written, up to the quote that ends it, so quotes around it make it a JSON string again.
+	quoted := append(append([]byte{'"'}, f.name...), '"')
 	var name string
-	return json.Unmarshal([]byte(`"`+string(f.name)+`"`), &name) == nil && name == usageMember
+	return json.Unmarshal(quoted, &name) == nil && name == usageMember
 }
 
 // value follows one byte of a member's value, and finds the byte that ends it.
