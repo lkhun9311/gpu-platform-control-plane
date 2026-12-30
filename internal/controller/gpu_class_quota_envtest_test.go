@@ -169,6 +169,59 @@ var _ = Describe("GPUQuotaPolicy class limits", func() {
 		Expect(errors.IsNotFound(k8sClient.Get(ctx, cqKey, &kueuev1beta1.ClusterQueue{}))).To(BeTrue())
 	})
 
+	// Kueue accepts such an edit of a flavor in use, and would then give this quota to a job of any class.
+	//
+	// Mutation that turns this red: skip holdOnMalformedFlavor in syncKueueTrainingQuota.
+	It("stops new admissions while a flavor in use is malformed, and starts them again once it is whole", func() {
+		ensure(classFlavor("edited"))
+		Expect(k8sClient.Create(ctx, classPolicy(platformv1.GPUClassLimit{Class: "edited", GPUCount: 1}))).To(Succeed())
+		reconcileUntilSteady()
+		stopPolicy := func() kueuev1beta1.StopPolicy {
+			cq := &kueuev1beta1.ClusterQueue{}
+			Expect(k8sClient.Get(ctx, cqKey, cq)).To(Succeed())
+			return *cq.Spec.StopPolicy
+		}
+		edit := func(change func(*kueuev1beta1.ResourceFlavor)) {
+			rf := &kueuev1beta1.ResourceFlavor{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: gpuclass.FlavorName("edited")}, rf)).To(Succeed())
+			change(rf)
+			Expect(k8sClient.Update(ctx, rf)).To(Succeed())
+			reconcileUntilSteady()
+		}
+		whole := classFlavor("edited").Spec
+		Expect(stopPolicy()).To(Equal(kueuev1beta1.None))
+		for _, change := range []func(*kueuev1beta1.ResourceFlavor){
+			func(rf *kueuev1beta1.ResourceFlavor) { rf.Spec.NodeTaints = nil },
+			func(rf *kueuev1beta1.ResourceFlavor) {
+				rf.Spec.Tolerations = []corev1.Toleration{gpuclass.Toleration("edited")}
+			},
+		} {
+			edit(change)
+			Expect(stopPolicy()).To(Equal(kueuev1beta1.Hold))
+			Expect(synced().Status.Phase).To(Equal(phaseDegraded))
+			edit(func(rf *kueuev1beta1.ResourceFlavor) { rf.Spec = *whole.DeepCopy() })
+			Expect(stopPolicy()).To(Equal(kueuev1beta1.None))
+			Expect(synced().Status.Phase).To(Equal(phaseSynced))
+		}
+
+		// A queue that a person stopped stays stopped.
+		cq := &kueuev1beta1.ClusterQueue{}
+		Expect(k8sClient.Get(ctx, cqKey, cq)).To(Succeed())
+		drain := kueuev1beta1.HoldAndDrain
+		cq.Spec.StopPolicy = &drain
+		Expect(k8sClient.Update(ctx, cq)).To(Succeed())
+		edit(func(rf *kueuev1beta1.ResourceFlavor) { rf.Spec.NodeTaints = nil })
+		edit(func(rf *kueuev1beta1.ResourceFlavor) { rf.Spec = *whole.DeepCopy() })
+		Expect(stopPolicy()).To(Equal(kueuev1beta1.HoldAndDrain))
+	})
+
+	It("wakes the policies that limit the class of an edited flavor, and no other", func() {
+		Expect(k8sClient.Create(ctx, classPolicy(platformv1.GPUClassLimit{Class: "a10g", GPUCount: 1}))).To(Succeed())
+		r := &GPUQuotaPolicyReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		Expect(r.mapFlavorToPolicies(ctx, classFlavor("a10g"))).To(ConsistOf(reconcile.Request{NamespacedName: key}))
+		Expect(r.mapFlavorToPolicies(ctx, classFlavor("l40s"))).To(BeEmpty())
+	})
+
 	It("keeps rendering the plain flavor alone for a policy with one plain limit, with class flavors present", func() {
 		p := classPolicy()
 		p.Spec.Limits = platformv1.GPUQuotaLimits{GPUCount: 4}

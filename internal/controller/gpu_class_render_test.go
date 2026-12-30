@@ -109,13 +109,16 @@ func TestClassLimitsRenderOneFlavorForEachClassSorted(t *testing.T) {
 	policy := &platformv1.GPUQuotaPolicy{Spec: platformv1.GPUQuotaPolicySpec{
 		Tenant: "team", TargetNamespace: "team-ns", TrainingQuota: true,
 		Limits: platformv1.GPUQuotaLimits{GPUCount: 5, Classes: []platformv1.GPUClassLimit{
-			{Class: "l40s", GPUCount: 3}, {Class: "a10g", GPUCount: 2},
+			{Class: "l40s", GPUCount: 3}, {Class: "h100", GPUCount: 0}, {Class: "a10g", GPUCount: 2},
 		}},
 	}}
 	var cq kueuev1beta1.ClusterQueue
 	applyClusterQueueSpec(&cq, policy)
+	// A class at zero may not borrow either, or it would not be stopped.
+	zero := resource.MustParse("0")
 	want := []kueuev1beta1.FlavorQuotas{
 		{Name: "gpu-a10g", Resources: []kueuev1beta1.ResourceQuota{{Name: "nvidia.com/gpu", NominalQuota: resource.MustParse("2")}}},
+		{Name: "gpu-h100", Resources: []kueuev1beta1.ResourceQuota{{Name: "nvidia.com/gpu", NominalQuota: zero, BorrowingLimit: &zero}}},
 		{Name: "gpu-l40s", Resources: []kueuev1beta1.ResourceQuota{{Name: "nvidia.com/gpu", NominalQuota: resource.MustParse("3")}}},
 	}
 	if len(cq.Spec.ResourceGroups) != 1 {

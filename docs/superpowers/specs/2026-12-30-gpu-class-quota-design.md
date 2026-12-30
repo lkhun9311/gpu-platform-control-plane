@@ -49,6 +49,7 @@ One key, `platform.lkhun9311.github.io/gpu-class`, in package `internal/gpuclass
 5. **Changing flavors under running workloads.**
    Kueue does not evict on a flavor change and stops counting the old flavor against the new quotas.
    So the choice between the plain limit and class limits is fixed at creation, as `trainingQuota` is, and a class cannot be taken out of the list, only set to 0.
+   A class at 0 cannot borrow another tenant's idle cards either.
    Counts may change and classes may be added.
    A ResourceFlavor in use cannot be deleted (Kueue holds a finalizer), and editing its labels moves only workloads admitted afterwards.
 6. **Borrowing and preemption.**
@@ -102,5 +103,7 @@ One key, `platform.lkhun9311.github.io/gpu-class`, in package `internal/gpuclass
 - No unit test runs Kueue's quota arithmetic: that a full class waits and that classes do not share quota is shown only by the kind script, which passed once with simulated cards (`results/2026-12-30-gpu-class-kind`).
 - Kueue v0.18.3 and v0.20.7 were compared by reading their flavor assigner, not by running both.
 - Nothing labels nodes: on EKS the node groups need the class label, which is a change to the infrastructure code and is not made here.
-- The policy controller does not watch flavors, so a Degraded policy recovers at its one minute requeue.
+- A flavor in use can be edited out of shape, because Kueue accepts that.
+  The policy controller watches the flavors and then stops the queue's new admissions with `stopPolicy: Hold`, so a job of another class can be admitted only until that write.
+  The queue starts again when the flavor is whole, unless a person had stopped it.
 - Every GPU job's Pod template changes by one toleration, so the termination canary must be taken again.
