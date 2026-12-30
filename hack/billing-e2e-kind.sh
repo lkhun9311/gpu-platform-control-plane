@@ -371,7 +371,11 @@ for i in $(seq 30); do
   [ "$i" = 30 ] && die "resourceflavor"
   sleep 10
 done
-k apply --server-side -f "$WORK/crd.yaml" >>"$LOG" 2>&1 || die "CRDs"
+# This commit's definitions must win, because the operator built from it and every object below are written for them.
+# A cluster that someone else made can still hold another branch's definitions under another field manager: a paid
+# session's Argo CD left its own behind on 2026-12-29, and without the force this apply ended there with a conflict.
+# Only the definitions are forced, so any other object that already has an owner still stops the run.
+k apply --server-side --force-conflicts -f "$WORK/crd.yaml" >>"$LOG" 2>&1 || die "CRDs"
 k create namespace "$NS" >>"$LOG" 2>&1 || die "namespace $NS"
 k apply --server-side -f "$WORK/operator.yaml" >>"$LOG" 2>&1 || die "operator"
 DEP=$(k -n "$NS" get deploy -o name | grep controller-manager | head -1)

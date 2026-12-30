@@ -216,12 +216,15 @@ k -n kueue-system wait --for=condition=Available deploy/kueue-controller-manager
 # Kueue's Deployment reports Available before its webhook answers, and that webhook mutates every Deployment applied
 # after it, so the first apply below is retried until the webhook takes calls.
 for i in $(seq 1 30); do
-  kubectl kustomize config/crd | k apply --server-side --dry-run=server -f - >/dev/null 2>&1 \
+  kubectl kustomize config/crd | k apply --server-side --force-conflicts --dry-run=server -f - >/dev/null 2>&1 \
     && k create deployment webhook-probe --image=busybox --dry-run=server -o name >>"$LOG" 2>&1 && break
   [ "$i" = 30 ] && die "the Kueue webhook never answered"
   sleep 5
 done
-kubectl kustomize config/crd | k apply --server-side -f - >>"$LOG" 2>&1 || die "CRDs"
+# This commit's definitions must win over another branch's that Argo CD or an earlier run left under its own field
+# manager, because the operator built from it is written for them.
+# The probe above is forced too, or such a conflict would be read as a webhook that never answered.
+kubectl kustomize config/crd | k apply --server-side --force-conflicts -f - >>"$LOG" 2>&1 || die "CRDs"
 k create namespace "$NS" --dry-run=client -o yaml | k apply -f - >>"$LOG" 2>&1
 # --force-conflicts because a previous run on the same cluster left the image fields owned by kubectl set image.
 kubectl kustomize config/operator | k apply --server-side --force-conflicts -f - >>"$LOG" 2>&1 || die "operator"

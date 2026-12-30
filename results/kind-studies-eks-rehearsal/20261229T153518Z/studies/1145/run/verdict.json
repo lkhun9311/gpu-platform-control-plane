@@ -1,0 +1,83 @@
+{
+ "cells": {
+  "after": {
+   "verdict": "NO RESULT",
+   "why": [
+    "fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/after/fault.json'"
+   ]
+  },
+  "kill": {
+   "verdict": "NO RESULT",
+   "why": [
+    "fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/kill/fault.json'"
+   ]
+  },
+  "move-1": {
+   "verdict": "NO RESULT",
+   "why": [
+    "fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/move-1/fault.json'"
+   ]
+  },
+  "move-2": {
+   "verdict": "NO RESULT",
+   "why": [
+    "fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/move-2/fault.json'"
+   ]
+  },
+  "move-3": {
+   "verdict": "NO RESULT",
+   "why": [
+    "fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/move-3/fault.json'"
+   ]
+  },
+  "replace": {
+   "verdict": "NO RESULT",
+   "why": [
+    "fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/replace/fault.json'"
+   ]
+  },
+  "roll": {
+   "verdict": "NO RESULT",
+   "why": [
+    "fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/roll/fault.json'"
+   ]
+  },
+  "scale-down": {
+   "verdict": "NO RESULT",
+   "why": [
+    "fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/scale-down/fault.json'"
+   ]
+  },
+  "steady": {
+   "verdict": "NO RESULT",
+   "why": [
+    "fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/steady/fault.json'"
+   ]
+  },
+  "volume-lost": {
+   "verdict": "NO RESULT",
+   "why": [
+    "fault.json cannot be read: [Errno 2] No such file or directory: '<home>/workspace/temp/runs/crd-owner/results/kind-studies-eks-rehearsal/20261229T153518Z/studies/1145/run/cells/volume-lost/fault.json'"
+   ]
+  }
+ },
+ "predictions": [
+  {
+   "is": "no result",
+   "says": "a replaced replica gets its ledger volume back on another node"
+  },
+  {
+   "is": "no result",
+   "says": "it is ready within 120 s of the deletion each time"
+  },
+  {
+   "is": "no result",
+   "says": "every completed request whose row was not lost on purpose is on exactly one invoice"
+  },
+  {
+   "is": "no result",
+   "says": "the seven cells of the kind run end as they did on kind"
+  }
+ ],
+ "verdict": "NO RESULT"
+}
