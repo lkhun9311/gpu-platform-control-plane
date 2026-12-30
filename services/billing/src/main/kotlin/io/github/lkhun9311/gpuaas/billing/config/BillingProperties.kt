@@ -18,7 +18,23 @@ data class BillingProperties(
     val rating: Rating = Rating(),
     val fx: Fx = Fx(),
     val run: Run = Run(),
+    val gpuMeter: GpuMeter = GpuMeter(),
 ) {
+    /**
+     * The operator's GPU meter export, from which GPU time is rated.
+     *
+     * @param url the export's base URL, such as http://gpu-meter.platform-system.svc:8090; empty turns GPU rating off,
+     *   and invoices then carry no GPU figure at all
+     * @param tokenFile the bearer token the export demands; rating does not start with a URL and no token file
+     * @param deadline connecting, and the whole of one read
+     */
+    data class GpuMeter(val url: String = "", val tokenFile: String = "", val deadline: Duration = Duration.ofSeconds(15)) {
+        init {
+            // A URL without a token could only ever be answered 401, on every night, after the job had started.
+            require(url.isBlank() || tokenFile.isNotBlank()) { "billing.gpu-meter names a url and no token-file" }
+        }
+    }
+
     data class User(val name: String, val password: String, val role: Role, val tenant: String? = null)
 
     /**

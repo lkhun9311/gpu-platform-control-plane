@@ -99,6 +99,8 @@ tasks.named('test') {
     inputs.file('../../hack/eks-gitops-session.sh')
     // StaleAfterDeadlineTest reads the CronJob manifest for the same reason: a changed deadline must rerun it.
     inputs.file('../control-api/deploy/billing-kind.yaml')
+    // GpuMeterContractTest parses the page the operator's Go tests pin, so a changed wire format must rerun it.
+    inputs.file('../../internal/gpumeter/testdata/export-page.json')
     testLogging {
         events 'failed'
         exceptionFormat 'full'

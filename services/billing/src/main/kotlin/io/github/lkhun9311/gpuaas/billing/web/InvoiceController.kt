@@ -33,7 +33,25 @@ data class InvoiceView(
     val byModel: List<ModelView>,
     val byAccuracy: List<AccuracyView>,
     val settlements: List<Decision>,
+    val gpu: GpuView?,
 )
+
+/**
+ * The invoice's GPU time, a part of its own beside the token lines; null when GPU time was not rated for it.
+ * Null is not zero: a window that was rated and held no GPU has a view with zero seconds.
+ * Its amount is part of amountUsdExact, which is the sum of byModel, of this and of the settlements.
+ * gpuSeconds is exact, GPU-nanoseconds written as a decimal.
+ */
+data class GpuView(
+    val gpuClass: String,
+    val lines: Long,
+    val gpuSeconds: String,
+    val amountUsdExact: String,
+    val byEvidence: List<GpuEvidenceView>,
+)
+
+/** The GPU lines of one kind of evidence for when the pod stopped holding its GPUs. */
+data class GpuEvidenceView(val evidence: String, val lines: Long, val gpuSeconds: String, val amountUsdExact: String)
 
 /** A decision in what the reader may see of it, so a field added to one kind reaches no reader of the other. */
 sealed interface Decision
@@ -130,6 +148,15 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
                     TenantSettlementView(it.uncountedRequests, usd, it.settledAt.toString())
                 }
             },
+            gpu = store.gpuRating(key)?.let { rated ->
+                GpuView(
+                    rated.gpuClass,
+                    rated.lines,
+                    seconds(java.math.BigInteger.valueOf(rated.gpuNanos)),
+                    rated.usdExact.toPlainString(),
+                    store.gpuEvidenceSubtotals(key).map { GpuEvidenceView(it.evidence, it.lines, seconds(it.gpuNanos), it.usd.toPlainString()) },
+                )
+            },
         )
     }
 
@@ -183,6 +210,10 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
             line = line?.let { LineView(it.outcome, it.accuracy, it.inputTokens, it.outputTokens, it.usd.toPlainString()) },
         )
     }
+
+    /** GPU-nanoseconds as GPU-seconds, exact: the point is moved and nothing is rounded. */
+    private fun seconds(gpuNanos: java.math.BigInteger): String =
+        java.math.BigDecimal(gpuNanos, 9).stripTrailingZeros().toPlainString()
 
     private fun parse(tenant: String, window: String): InvoiceKey {
         val parts = window.split('/')

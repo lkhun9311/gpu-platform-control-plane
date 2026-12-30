@@ -3,6 +3,9 @@ package io.github.lkhun9311.gpuaas.billing.persistence
 import io.github.lkhun9311.gpuaas.billing.fx.FxRate
 import io.github.lkhun9311.gpuaas.billing.fx.FxRates
 import io.github.lkhun9311.gpuaas.billing.rating.GapRef
+import io.github.lkhun9311.gpuaas.billing.rating.GpuPriceSource
+import io.github.lkhun9311.gpuaas.billing.rating.GpuRater
+import io.github.lkhun9311.gpuaas.billing.rating.GpuRating
 import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
 import io.github.lkhun9311.gpuaas.billing.rating.RatedLine
 import io.github.lkhun9311.gpuaas.billing.rating.ReconcileStatus
@@ -104,7 +107,7 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
     }
 
     /**
-     * Moves an invoice that holds no line and is not final to another price version.
+     * Moves an invoice that holds no line, of tokens or of GPU time, and is not final to another price version.
      * Nothing was rated at the old version then, so no figure changes its price.
      *
      * The invoice row is locked first, in a statement of its own, and the caller's transaction holds that lock.
@@ -121,7 +124,9 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
             UPDATE invoices i SET price_version = ?
             WHERE i.tenant_id = ? AND i.window_from = ? AND i.window_to = ? AND i.price_version = ? AND NOT i.final
               AND NOT EXISTS (SELECT 1 FROM invoice_lines l WHERE l.tenant_id = i.tenant_id
-                  AND l.window_from = i.window_from AND l.window_to = i.window_to)""",
+                  AND l.window_from = i.window_from AND l.window_to = i.window_to)
+              AND NOT EXISTS (SELECT 1 FROM invoice_gpu_lines g WHERE g.tenant_id = i.tenant_id
+                  AND g.window_from = i.window_from AND g.window_to = i.window_to)""",
         ).params(to, key.tenant, utc(key.from), utc(key.to), from).update() == 1
     }
 
@@ -172,7 +177,9 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
             """
             SELECT i.tenant_id, i.window_from, i.window_to,
                 CASE WHEN EXISTS (SELECT 1 FROM invoice_lines l WHERE l.tenant_id = i.tenant_id
-                    AND l.window_from = i.window_from AND l.window_to = i.window_to) THEN i.price_version END
+                    AND l.window_from = i.window_from AND l.window_to = i.window_to)
+                  OR EXISTS (SELECT 1 FROM invoice_gpu_lines g WHERE g.tenant_id = i.tenant_id
+                    AND g.window_from = i.window_from AND g.window_to = i.window_to) THEN i.price_version END
             FROM invoices i
             WHERE NOT i.final AND i.tenant_id = ANY (?) AND (i.window_from >= ? OR i.created_at >= ?) AND i.window_to <= ?
             ORDER BY i.window_from, i.tenant_id""",
@@ -452,6 +459,7 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
         fxRateId: Long,
         krw: BigDecimal,
         settlements: List<Settlement> = emptyList(),
+        gpu: GpuRated? = null,
     ) {
         for (s in settlements) {
             jdbc.sql(
@@ -468,14 +476,94 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
         val n = jdbc.sql(
             """
             UPDATE invoices SET status = ?, final = true, requests = ?, input_tokens = ?, output_tokens = ?,
-                amount_usd_exact = ?, total_usd = ?, fx_rate_id = ?, total_krw = ?, finalized_at = now()
+                amount_usd_exact = ?, total_usd = ?, fx_rate_id = ?, total_krw = ?, gpu_nanos = ?, gpu_usd_exact = ?,
+                finalized_at = now()
             WHERE tenant_id = ? AND window_from = ? AND window_to = ? AND NOT final""",
         ).params(
             status.name, totals.requests, totals.inputTokens, totals.outputTokens, exact, payable, fxRateId, krw,
+            gpu?.gpuNanos, gpu?.usdExact,
             key.tenant, utc(key.from), utc(key.to),
         ).update()
         check(n == 1) { "invoice $key was not open to finalize" }
     }
 
+    /**
+     * Replaces the invoice's GPU rating and its lines with [rated], which was rated at [priceVersion].
+     * They are replaced whole, not merged: the lines are a function of the meter's rows, and a pod whose row changed
+     * since an earlier attempt must not keep that attempt's line beside the new ones.
+     * The invoice row is locked first, so [repin] and [finalize] wait for this, and lines priced at one version are
+     * never left under an invoice that names another.
+     */
+    fun replaceGpuRating(key: InvoiceKey, priceVersion: Long, rated: GpuRating.Rated) {
+        val pinned = jdbc.sql(
+            "SELECT price_version FROM invoices WHERE tenant_id = ? AND window_from = ? AND window_to = ? FOR UPDATE",
+        ).params(key.tenant, utc(key.from), utc(key.to)).query(Long::class.java).optional().orElse(null)
+        check(pinned == priceVersion) {
+            "invoice $key names price version $pinned and its GPU time was rated at $priceVersion; another run moved it"
+        }
+        for (table in listOf("invoice_gpu_lines", "invoice_gpu_ratings")) {
+            jdbc.sql("DELETE FROM $table WHERE tenant_id = ? AND window_from = ? AND window_to = ?")
+                .params(key.tenant, utc(key.from), utc(key.to)).update()
+        }
+        jdbc.sql(
+            """
+            INSERT INTO invoice_gpu_ratings (tenant_id, window_from, window_to, gpu_class, covered_from_unix_nanos,
+                covered_through_unix_nanos, lines, gpu_nanos, usd_exact)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        ).params(
+            key.tenant, utc(key.from), utc(key.to), rated.gpuClass, GpuRater.unixNanos(rated.covered.from),
+            GpuRater.unixNanos(rated.covered.through), rated.lines.size.toLong(), rated.gpuNanos, rated.usdExact,
+        ).update()
+        if (rated.lines.isEmpty()) {
+            return
+        }
+        template.batchUpdate(
+            """
+            INSERT INTO invoice_gpu_lines (tenant_id, window_from, window_to, pod_uid, namespace, pod_name, gpu_class, gpus,
+                held_from_unix_nanos, held_to_unix_nanos, gpu_nanos, evidence, ledger_state, start_incomplete,
+                policy_changed, usd_per_gpu_second, usd)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            rated.lines.map {
+                arrayOf<Any?>(
+                    key.tenant, utc(key.from), utc(key.to), it.podUid, it.namespace, it.podName, it.gpuClass, it.gpus,
+                    GpuRater.unixNanos(it.heldFrom), GpuRater.unixNanos(it.heldTo), it.gpuNanos, it.evidence, it.ledgerState,
+                    it.startIncomplete, it.policyChanged, it.usdPerGpuSecond, it.usd,
+                )
+            },
+        )
+    }
+
+    /** The invoice's GPU rating, or null when GPU time was not rated for it. */
+    fun gpuRating(key: InvoiceKey): GpuRated? =
+        jdbc.sql(
+            """
+            SELECT gpu_class, lines, gpu_nanos, usd_exact FROM invoice_gpu_ratings
+            WHERE tenant_id = ? AND window_from = ? AND window_to = ?""",
+        ).params(key.tenant, utc(key.from), utc(key.to))
+            .query { rs, _ -> GpuRated(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getBigDecimal(4)) }
+            .optional().orElse(null)
+
+    /** The GPU lines by evidence, so a reader sees how much rests on a kubelet finish and how much on a list. */
+    fun gpuEvidenceSubtotals(key: InvoiceKey): List<GpuEvidenceSubtotal> =
+        jdbc.sql(
+            """
+            SELECT evidence, count(*), sum(gpu_nanos), sum(usd) FROM invoice_gpu_lines
+            WHERE tenant_id = ? AND window_from = ? AND window_to = ? GROUP BY evidence ORDER BY evidence""",
+        ).params(key.tenant, utc(key.from), utc(key.to))
+            .query { rs, _ -> GpuEvidenceSubtotal(rs.getString(1), rs.getLong(2), rs.getBigDecimal(3).toBigIntegerExact(), rs.getBigDecimal(4)) }
+            .list()
+
     private fun utc(i: Instant): OffsetDateTime = i.atOffset(ZoneOffset.UTC)
+}
+
+/** An invoice's GPU rating as stored: how many lines, their GPU-nanoseconds and their exact amount. */
+data class GpuRated(val gpuClass: String, val lines: Long, val gpuNanos: Long, val usdExact: BigDecimal)
+
+data class GpuEvidenceSubtotal(val evidence: String, val lines: Long, val gpuNanos: java.math.BigInteger, val usd: BigDecimal)
+
+@Repository
+class JdbcGpuPriceSource(private val jdbc: JdbcClient) : GpuPriceSource {
+    override fun prices(version: Long): Map<String, BigDecimal> =
+        jdbc.sql("SELECT gpu_class, usd_per_gpu_second FROM gpu_prices WHERE version = ?").param(version)
+            .query { rs, _ -> rs.getString(1) to rs.getBigDecimal(2) }.list().toMap()
 }

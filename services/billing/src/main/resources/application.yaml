@@ -46,6 +46,11 @@ billing:
     ca-file: ${BILLING_CONTROL_API_CA_FILE:}
     # Local development only: the credentials then cross the network unencrypted.
     plaintext: ${BILLING_CONTROL_API_PLAINTEXT:false}
+  gpu-meter:
+    # The operator's GPU meter export; empty turns GPU rating off, and invoices then carry no GPU figure.
+    url: ${BILLING_GPU_METER_URL:}
+    token-file: ${BILLING_GPU_METER_TOKEN_FILE:}
+    deadline: ${BILLING_GPU_METER_DEADLINE:15s}
   rating:
     chunk-size: ${BILLING_CHUNK_SIZE:500}
     settle-after: ${BILLING_SETTLE_AFTER:2h}
