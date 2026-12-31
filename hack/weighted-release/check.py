@@ -223,7 +223,12 @@ def judge(scenario, d):
         held = [t for t in timeline if blocked["at"] <= t["at"] <= blocked["heldUntil"]]
         c.add("the weight stayed while the old revision could not serve",
               len(held) >= 10 and all(t.get("weight", "").startswith("10/") for t in held), sorted({t.get("weight", "") for t in held}))
-        covered("while the rollback was owed", blocked["at"], blocked["heldUntil"])
+        # The candidate failed before the freeze was seen, so the client's requests of that time are what the owed rollback rests on.
+        early = window(rows, figures["stableDown"]["downAt"], stamp(b["since"]))
+        bad = [r for r in early if r["status"] >= 500]
+        figures["failedBeforeFreeze"] = {"failed": len(bad), "of": len(early)}
+        c.add("a client request failed after the old revision was stopped and before the release froze", len(bad) > 0, [len(bad), len(early)])
+        covered("from its first request until the hold ended", min((r["sent"] for r in early), default=math.inf), blocked["heldUntil"])
         c.add("once the old revision served again the rollback was done", rec["phase"] == "rolled-back" and final["weight"] == 0, [rec["phase"], final["weight"]])
         c.add("the rollback came after the old revision was back", stamp(rec["since"]) >= figures["stableDown"]["restoredAt"],
               [rec["since"], figures["stableDown"]["restoredAt"]])

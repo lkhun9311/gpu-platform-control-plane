@@ -65,6 +65,22 @@ def frozen_run(d, silent_from=99, last=30, silent=(0, 0)):
     write(d, "status-frozen.json", {"heldUntil": T0 + 20, "record": {"phase": "frozen", "verdicts": verdicts}})
 
 
+def unproven_run(d, silent=(0, 0), failing=True):
+    """A candidate that failed while the old revision was down: frozen at 3, held until 23, rolled back at 26 once it was back at 24."""
+    rows = [{"sent": T0 + 1 + i * 0.05, "ended": T0 + 1.01 + i * 0.05, "status": 503 if failing and i % 10 == 0 and i < 500 else 200, "said": "stable"}
+            for i in range(700)]
+    write(d, "rows.jsonl", [r for r in rows if not T0 + silent[0] <= r["sent"] < T0 + silent[1]])
+    write(d, "timeline.jsonl", [{"at": T0 + i, "weight": "10/d/unproven.1" if i < 26 else "0/d/unproven.2"} for i in range(36)])
+    write(d, "driver-events.jsonl", [{"action": "freeze", "reason": "rollback-target-unproven", "process": "p"}])
+    write(d, "loadgen.exit", 0)
+    write(d, "down.json", {"downAt": T0, "restoredAt": T0 + 24})
+    verdicts = [{"step": 0, "epoch": "unproven.1", "verdict": "fail"}]
+    write(d, "status-blocked.json", {"weight": 10, "at": T0 + 3.5, "heldUntil": T0 + 23, "record": {
+        "phase": "frozen", "reason": "rollback-target-unproven", "rollbackDue": True, "since": at(3), "verdicts": verdicts}})
+    write(d, "status-final.json", {"weight": 0, "affected": 50, "record": {
+        "plan": {"steps": [{"weight": 10, "observe": 1}]}, "phase": "rolled-back", "since": at(26), "verdicts": verdicts}})
+
+
 def good_run(d, silent=(0, 0)):
     """A release that passed 10, 50 and 100 in steps of 25 seconds, with the client silent between the two given seconds."""
     steps = [{"weight": w, "observe": 1} for w in (10, 50, 100)]
@@ -111,6 +127,16 @@ class CheckTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d:
                 frozen_run(d, silent_from)
                 self.assertEqual(len(self.failed(check.judge("evidence", d))), failed, silent_from)
+
+    # Mutation that turns this red: start covered at blocked["at"] in the unproven scenario, or drop the check of a failed request.
+    def test_an_owed_rollback_needs_the_failing_requests_before_the_freeze(self):
+        failed = "a client request failed after the old revision was stopped and before the release froze"
+        quiet = "the client was never silent for more than 2 seconds from its first request until the hold ended"
+        for kw, want in (({}, []), ({"silent": (0, 3.5)}, [failed, quiet]), ({"failing": False}, [failed]),
+                         ({"silent": (1.2, 3.4)}, [quiet]), ({"silent": (10, 13)}, [quiet])):
+            with self.subTest(**kw), tempfile.TemporaryDirectory() as d:
+                unproven_run(d, **kw)
+                self.assertEqual(self.failed(check.judge("unproven", d)), want)
 
     # Mutation that turns this red: drop stable_again from the evidence scenario.
     def test_a_frozen_release_without_traffic_after_its_rollback_fails(self):
