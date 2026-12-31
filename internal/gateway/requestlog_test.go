@@ -461,6 +461,7 @@ var _ = Describe("the numbers of the request lines", func() {
 		buf := &lineBuffer{}
 		s := &Server{}
 		end := s.LogRequests(buf)
+		Expect(s.requestLines.enter()).To(BeTrue())
 		rs := &requestSpan{ctx: context.Background(), span: trace.SpanFromContext(context.Background())}
 		l := s.startRequestLog(rs, nil, &codeWriter{ResponseWriter: httptest.NewRecorder(), code: http.StatusOK}, "req-1")
 		l.accepted(testTenant)
@@ -477,10 +478,28 @@ var _ = Describe("the numbers of the request lines", func() {
 		go func() { ended <- end(late) }()
 		Consistently(ended, "50ms").ShouldNot(Receive())
 		l.finish()
+		s.requestLines.leave()
 		Eventually(ended, "5s").Should(Receive(BeNil()))
 		lines := parse(buf)
 		Expect(lines[len(lines)-2]).To(HaveKeyWithValue("msg", LogFinished))
 		Expect(lines[len(lines)-1]).To(HaveKeyWithValue("msg", LogClosed))
+	})
+
+	// A drain that timed out can leave a handler that has only just begun.
+	//
+	// Mutations that turn this red: let a request in after the end; count a request only after its first steps.
+	It("lets no request begin after it said that it ended", func() {
+		buf := &lineBuffer{}
+		s := &Server{}
+		end := s.LogRequests(buf)
+		Expect(end(context.Background())).To(Succeed())
+		n := len(parse(buf))
+		// This server has nothing else to answer with, so any step after the refusal would panic.
+		w := httptest.NewRecorder()
+		s.chatCompletions(w, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
+		Expect(w.Code).To(Equal(http.StatusServiceUnavailable))
+		Expect(w.Header()).To(HaveKeyWithValue("Connection", []string{"close"}))
+		Expect(parse(buf)).To(HaveLen(n))
 	})
 })
 

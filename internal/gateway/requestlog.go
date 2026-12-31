@@ -113,10 +113,15 @@ func (l *numberedLines) say(msg string, every time.Duration) {
 }
 
 // enter counts a request that will write lines, until leave.
-func (l *numberedLines) enter() {
+// It refuses one after the last line, because what such a request wrote would come after the end that a reader trusts.
+func (l *numberedLines) enter() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.closed {
+		return false
+	}
 	l.open++
+	return true
 }
 
 func (l *numberedLines) leave() {
@@ -403,9 +408,6 @@ func (s *Server) LogRequests(w io.Writer) func(context.Context) error {
 // startRequestLog begins the request's lines and puts the identifiers on its context's logger.
 func (s *Server) startRequestLog(rs *requestSpan, ut *usageTrace, status *codeWriter, rid string) *requestLog {
 	l := &requestLog{out: s.requestLines, budget: s.lineBudget, rs: rs, began: time.Now(), status: status, requestID: StoredRequestID(rid)}
-	if l.out != nil {
-		l.out.enter()
-	}
 	// The ledger's own entry id when there is one, because a request id can name several handlings and only the entry
 	// id joins a line to a usage row and an invoice line.
 	if ut != nil {
@@ -468,7 +470,6 @@ func (l *requestLog) finish() {
 	if l.out == nil {
 		return
 	}
-	defer l.out.leave()
 	switch {
 	case l.tenant == "" && !l.budget.take(""):
 		l.budget.withhold("", 1)

@@ -70,10 +70,11 @@ class Cell:
         """Takes the lines of a time away, and lets the numbers, an alert and the report say so."""
         def gone(r):
             return when(s.seconds(r["_time"])) and tenant in (None, r["tenant"])
-        n = sum(map(gone, self.stored))
+        times = [s.seconds(r["_time"]) for r in self.stored if gone(r)]
+        n = len(times)
         self.stored = [r for r in self.stored if not gone(r)]
         self.missing += n
-        self.gaps = [f'{n} lines that gateway Pod "{POD}" wrote between a and b are not in the log store']
+        self.gaps = [f'{n} lines that gateway Pod "{POD}" wrote between {iso(min(times))} and {iso(max(times))} are not in the log store']
         self.alerts = sorted({*self.alerts, "GatewayLogLinesMissing"})
         return n
 
@@ -104,7 +105,7 @@ class Cell:
                     "checked": [{"metric": {}, "values": [[t, str(min(t - 5, self.checked))] for t, _ in scraped["missing"][0]["values"] if not self.unscraped("checked", t)]}]}
         prom = {"alerts": {"status": "success", "data": {"result": alerts}}, **{k: {"status": "success", "data": {"result": r}} for k, r in scraped.items()}}
         files = {
-            "meta.json": self.meta, "samples.json": prom, "report.json": {"id": "x", "exit": 0, "stderr": "", "report": {"leftOut": self.gaps}},
+            "meta.json": self.meta, "samples.json": prom, "report.json": {"id": self.asked(), "exit": 0, "stderr": "", "report": {"leftOut": self.gaps}},
             "load.jsonl": [r for v in self.load.values() for r in ({k: v[k] for k in ("id", "tenant", "sent")}, {k: x for k, x in v.items() if k != "sent"})],
             "ledger.jsonl": [*self.ledger.values(), *self.pulls], "stored.jsonl": self.stored, "watch.jsonl": self.watch(),
         }
@@ -117,6 +118,15 @@ class Cell:
                     f.writelines(json.dumps(r) + "\n" for r in value)
                 else:
                     json.dump(value, f)
+
+    def asked(self):
+        """The request with a stored line that ended last before the first loss, as the runner chooses."""
+        have = {}
+        for r in self.stored:
+            have.setdefault(r["request_id"], set()).add(r["_msg"])
+        ended = {i: r["ended"] for i, r in self.load.items() if r["done"]}
+        before = min((self.load[i]["sent"] for i in ended if len(have.get(i, ())) < 3), default=FAULT)
+        return max(((t, i) for i, t in ended.items() if i in have and t < before), default=(0, next(iter(self.load))))[1]
 
     def score(self):
         with tempfile.TemporaryDirectory() as d:
@@ -377,12 +387,12 @@ class Refuted(unittest.TestCase):
 class Pick(unittest.TestCase):
     """Which request the report is asked about."""
 
-    def pick(self, short=(), unseen=(), unproven=(), killed=0):
+    def pick(self, short=(), unseen=(), unproven=(), killed=0, gone=()):
         with tempfile.TemporaryDirectory() as d:
             with open(d + "/load", "w", encoding="utf-8") as f, open(d + "/stored", "w", encoding="utf-8") as g, open(d + "/ledger", "w", encoding="utf-8") as h:
                 for i in range(100):
                     f.write(json.dumps({"id": f"r{i}", "sent": T0 + i}) + "\n" + json.dumps({"id": f"r{i}", "ended": T0 + i + 0.5, "done": i not in unseen}) + "\n")
-                    for msg in s.WRITES[: 1 if i in short else 3]:
+                    for msg in s.WRITES[: 0 if i in gone else 1 if i in short else 3]:
                         g.write(json.dumps({"request_id": f"r{i}", "_msg": msg}) + "\n")
                     if i not in unproven:
                         h.write(json.dumps({"id": f"r{i}", "ended_at": iso(T0 + i + 0.4)}) + "\n")
@@ -414,7 +424,13 @@ class Pick(unittest.TestCase):
         everything = range(100)
         self.assertEqual(self.pick(unseen=everything), "r34")
         self.assertEqual(self.pick(unseen=everything, short=[0]), "r0")
-        self.assertEqual(self.pick(unseen=everything, unproven=everything), "r0")
+        self.assertEqual(self.pick(unseen=everything, unproven=everything), "r34")
+
+    # Mutations that turn this red: take the last one before the loss however old it is; ask about one without a stored line.
+    def test_the_request_is_near_the_loss_and_has_a_stored_line(self):
+        self.assertEqual(self.pick(short=[90], unseen=range(20, 90), unproven=range(20, 90)), "r90")
+        self.assertEqual(self.pick(gone=range(5)), "r5")
+        self.assertEqual(self.pick(gone=range(5, 9)), "r4")
 
 
 class Refuses(unittest.TestCase):
@@ -585,6 +601,30 @@ class Refuses(unittest.TestCase):
         got = c.score()
         self.assertGreater(got["unsettled_requests"], sum(r["sent"] > FAULT for r in c.load.values()) - 1)
 
+    # The scorer trusts the ledger up to this time, and a page that took long shows it as it was before.
+    def test_a_ledger_page_is_as_old_as_its_question(self):
+        asked = []
+
+        def slow(request, timeout):
+            asked.append(time.time())
+            time.sleep(0.05)
+            return io.BytesIO(json.dumps({"ledgerId": "", "records": [], "maxSeq": 0}).encode())
+        with tempfile.TemporaryDirectory() as d:
+            open(d + "/stop", "w").close()
+            with unittest.mock.patch.object(client, "open", lambda *a, **k: io.StringIO("token"), create=True), unittest.mock.patch.object(client.urllib.request, "urlopen", slow), \
+                    unittest.mock.patch.object(client, "Out", lambda path: self.Kept()):
+                client.ledger(types.SimpleNamespace(out="", stop=d + "/stop", namespace="n"))
+        self.assertLessEqual(self.Kept.rows[0]["pull"], asked[0])
+
+    class Kept:
+        rows = []
+
+        def write(self, rec):
+            self.rows.append(rec)
+
+        def close(self):
+            pass
+
     def test_a_failed_question_says_when_it_ended(self):
         with tempfile.TemporaryDirectory() as d:
             def refuse(query, timeout):
@@ -669,6 +709,8 @@ class Refuses(unittest.TestCase):
         self.no_result(c, "never caught up")
         # A record from before the watch counted old lines apart cannot say it.
         c = Cell("store")
+        c.edit["watch.jsonl"] = lambda w: [{k: v for k, v in x.items() if k != "old"} for x in w]
+        self.no_result(c, "did not count the old lines apart")
         c.edit["watch.jsonl"] = lambda w: [{k: v for k, v in x.items() if k not in ("cutoff", "old")} for x in w]
         self.no_result(c, "did not count the old lines apart")
         c = Cell("store")
@@ -686,6 +728,30 @@ class Refuses(unittest.TestCase):
         c = Cell("healthy")
         c.edit["samples.json"] = lambda p: {**p, "alerts": {"status": "error"}}
         self.no_result(c, "did not answer about alerts")
+
+    # Mutations that turn this red: take any gap of the Pod for the loss; judge a report whatever it was asked about.
+    def test_a_report_must_name_the_loss_itself(self):
+        def cell(gap="", asked=None):
+            c = Cell("rotate")
+            c.lose(lambda t: FAULT + 100 < t < FAULT + 101)
+            c.gaps = [gap] if gap else c.gaps
+            if asked:
+                c.edit["report.json"] = lambda r: {**r, "id": asked}
+            return c
+
+        def of(t, u):
+            return f'9 lines that gateway Pod "{POD}" wrote between {iso(t)} and {iso(u)} are not in the log store'
+        named = "the report did not name them"
+        self.assertNotIn(named, " ".join(cell().score()["refuted"]))
+        for gap in (of(FAULT + 90, FAULT + 98), of(FAULT + 103, FAULT + 110), f'gateway Pod "{POD}" has no stored line after {iso(FAULT + 110)}'):
+            self.assertIn(named, " ".join(cell(gap).score()["refuted"]))
+        # A gap that holds the loss names it, whatever the report was asked about.
+        c = cell()
+        early = next(i for i, r in c.load.items() if r["done"] and r["sent"] < FAULT + 30)
+        self.assertNotIn(named, " ".join(cell(asked=early).score()["refuted"]))
+        self.no_result(cell(of(FAULT, FAULT + 5), early), "which it does not cover")
+        gone = next(i for i, r in c.load.items() if FAULT + 100.2 < r["sent"] < FAULT + 100.8)
+        self.no_result(cell(of(FAULT, FAULT + 5), gone), "without a stored line")
 
     def test_a_report_that_failed(self):
         c = Cell("healthy")

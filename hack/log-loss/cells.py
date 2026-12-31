@@ -35,6 +35,10 @@ LITTLE_S = 5
 FRESH_S = 5
 # A request that ended this close before its gateway was killed may not have written its last line.
 EDGE_S = 1.0
+# A report covers this long before and after its request; around in internal/incident/investigate.go.
+COVERS_S = 60
+# The runner asks about a request this near to a loss, which leaves room for how long the two took.
+NEAR_S = 50
 TENANTS = ("team-a", "team-b")
 # The tenant that floods, and with it the other one, whose lines the question is about.
 FLOODER = "team-b"

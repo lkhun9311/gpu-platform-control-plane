@@ -741,6 +741,15 @@ func requestMetaStatus(err error) int {
 //
 // So rejections happen before that cost is paid.
 func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
+	// Before anything else, because the request log can end as long as nobody has said that this request may write to it.
+	if s.requestLines != nil {
+		if !s.requestLines.enter() {
+			w.Header().Set("Connection", "close")
+			http.Error(w, "the gateway is shutting down", http.StatusServiceUnavailable)
+			return
+		}
+		defer s.requestLines.leave()
+	}
 	// The latency series start here, at entry, and not where the proxy stage begins (issue #709).
 	// Starting later left authentication, the policy lookup, the rate-limit decision, the body read and routing out of a series whose panel said end-to-end.
 	entry := time.Now()

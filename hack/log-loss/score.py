@@ -17,7 +17,7 @@ import os
 import re
 import sys
 
-from cells import AFTER_S, BEFORE_S, CELLS, EDGE_S, FAULT_S, FLOODER, FRESH_S, LITTLE_S, TENANTS
+from cells import AFTER_S, BEFORE_S, CELLS, COVERS_S, EDGE_S, FAULT_S, FLOODER, FRESH_S, LITTLE_S, TENANTS
 
 REPS = 3
 WRITES = ("request accepted", "request handed to backend", "request finished")
@@ -221,7 +221,7 @@ def catch_up(meta, lines, watch):
         raise NoResult("the store was not asked often enough after the fault")
     caught = None
     for w in looks[first:]:
-        if w.get("cutoff", w["t"]) > w["t"] - FRESH_S + 0.001:
+        if "old" not in w or w.get("cutoff", w["t"]) > w["t"] - FRESH_S + 0.001:
             raise NoResult("the watch did not count the old lines apart")
         held, final = sum(w["old"].values()), sum(t < w["cutoff"] for t in times.values())
         if held > final:
@@ -286,6 +286,34 @@ def told(d, meta, cell):
     return alerts, int(float(missing)), [x for x in left if f'gateway Pod "{pod}"' in x], checked
 
 
+def names(gap, since, until):
+    """Whether the time a report gives for a gap touches the one from since to until; it prints whole seconds."""
+    at = {word: seconds(t) for word, t in re.findall(r"\b(after|before|between|and) (\d{4}-\S+Z)", gap)}
+    start = at.get("after", at.get("between", float("-inf")))
+    end = at.get("before", at.get("and", float("inf")))
+    return bool(at) and start <= until and since < end + 1
+
+
+def of_the_loss(d, sent, sure, have, named):
+    """The gaps in the report that hold the first loss, because another gap of the same Pod says nothing of it."""
+    lost = [i for i in sure if any((i, w) not in have for w in WRITES)]
+    if not lost:
+        return named
+    first = min(lost, key=lambda i: sent[i]["sent"])
+    since, until = sent[first]["sent"], sure[first]
+    held = [g for g in named if names(g, since, until)]
+    if held:
+        return held
+    # The report is at fault only if it was asked about a time that it then had to look at.
+    asked = whole(os.path.join(d, "report.json"))["id"]
+    if not any((asked, w) in have for w in WRITES):
+        raise NoResult("the report was asked about a request without a stored line, so it had no time to look at")
+    apart = max(sent[asked]["sent"], since) - min(sure.get(asked, sent[asked]["sent"]), until)
+    if apart > COVERS_S:
+        raise NoResult(f"the report was asked about a time {apart:.0f} s from the first loss, which it does not cover")
+    return []
+
+
 def judge(cell, tenants, alerts, missing, named, unsettled, length_s):
     """Why the prediction is refuted; an empty list says that it holds."""
     lost = sum(t["lost"] for t in tenants.values())
@@ -340,6 +368,7 @@ def score(d, name):
         lost = sum(x not in have for x in want)
         tenants[t] = {"sent": len(want), "stored": len(want) - lost, "lost": lost, "twice": records[t] - len(distinct[t])}
     alerts, missing, named, checked = told(d, meta, cell)
+    named = of_the_loss(d, sent, sure, have, named)
     catch = None if cell["fault"] in (None, "node") else catch_up(meta, lines, watch)
     if catch is not None and checked < meta["restored"] + catch + SETTLE_S:
         raise NoResult("the log check had no answer after the store caught up, so its numbers are old")

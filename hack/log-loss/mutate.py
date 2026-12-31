@@ -11,6 +11,12 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MUTANTS = (
+    ("a report may be asked about any request", "    named = of_the_loss(d, sent, sure, have, named)\n", ""),
+    ("a gap before the loss names it", "since < end + 1", "True"),
+    ("a gap after the loss names it", "start <= until", "True"),
+    ("a report may be asked about another time", "if apart > COVERS_S:", "if False:"),
+    ("a report may be asked without a time", "if not any((asked, w) in have for w in WRITES):", "if False:"),
+    ("an answer without its old lines stops the scorer", '"old" not in w or ', ""),
     ("a cut file is accepted", 'if not out or out[-1] != {"closed": len(out) - 1}:', "if not out:"),
     ("the last record of a cut file is dropped unseen", '{"closed": len(out) - 1}', 'out[-1]'),
     ("a request without an end is accepted", 'if any("sent" not in r or "ended" not in r for r in out.values()):', "if False:"),
@@ -104,8 +110,11 @@ CLIENT_MUTANTS = (
     ("a failed question has no end", 'out.write({"t": t, "until": time.time(), "error"', 'out.write({"t": t, "error"'),
     ("a request that ended with its node is a loss", " and not (a.killed and t > a.killed - EDGE_S)", ""),
     ("a loss is asked about at a time before it", "min(sent[i] for i in lost) if lost else a.at + 5", "a.at + 5"),
+    ("the request may be long before the loss", "(not lost or before - max(earlier)[0] <= NEAR_S)", "True"),
+    ("the request may have no stored line", "{i: t for i, t in ended.items() if i in have} or ended", "ended"),
+    ("a ledger page is as late as its end", 'out.write({"pull": pulled, "ok": True})', 'out.write({"pull": time.time(), "ok": True})'),
     ("a request that only the ledger proves is left out", "{i: seconds(t) for i, t in proven.items() if i in sent} | ended", "ended"),
-    ("a cell without a proven request stops the runner", "for i in ended or sent)", "for i in ended)"),
+    ("a cell without a proven request stops the runner", "} or ended or sent", "} or ended"),
 )
 
 
