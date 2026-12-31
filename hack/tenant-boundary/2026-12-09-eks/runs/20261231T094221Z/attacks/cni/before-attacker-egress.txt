@@ -1,0 +1,1622 @@
+taken 2026-12-31T10:17:49Z
+== map 134
+No Entries found, Empty map
+== map 135
+Key: 10.x.x.32/32
+-------------------
+Entry 0:
+Protocol  - ANY PROTOCOL
+StartPort - 0
+EndPort   - 0
+-------------------
+*******************************
+Key: 10.x.x.17/32
+-------------------
+Entry 0:
+Protocol  - ANY PROTOCOL
+StartPort - 0
+EndPort   - 0
+-------------------
+*******************************
+Key: 10.x.x.20/32
+-------------------
+Entry 0:
+Protocol  - UDP
+StartPort - 53
+EndPort   - 0
+-------------------
+-------------------
+Entry 1:
+Protocol  - TCP
+StartPort - 53
+EndPort   - 0
+-------------------
+*******************************
+Key: 10.x.x.19/32
+-------------------
+Entry 0:
+Protocol  - UDP
+StartPort - 53
+EndPort   - 0
+-------------------
+-------------------
+Entry 1:
+Protocol  - TCP
+StartPort - 53
+EndPort   - 0
+-------------------
+*******************************
+Key: 10.x.x.31/32
+-------------------
+Entry 0:
+Protocol  - ANY PROTOCOL
+StartPort - 0
+EndPort   - 0
+-------------------
+*******************************
+Key: 10.x.x.34/32
+-------------------
+Entry 0:
+Protocol  - UDP
+StartPort - 53
+EndPort   - 0
+-------------------
+-------------------
+Entry 1:
+Protocol  - TCP
+StartPort - 53
+EndPort   - 0
+-------------------
+*******************************
+Key: 10.x.x.36/32
+-------------------
+Entry 0:
+Protocol  - ANY PROTOCOL
+StartPort - 0
+EndPort   - 0
+-------------------
+*******************************
+Done reading all entries
+== map 14
+Failed to execute the cmd -  unsupported map type: 2 (expected LPM_TRIE, LRU_HASH, or HASH)
+== map 15
+No Entries found, Empty map
+== map 136
+Key :  0
+State -  0
+*******************************
+Key :  1
+State -  1
+*******************************
+Done reading all entries in BPF_MAP_TYPE_HASH
+== map 13
+Failed to execute the cmd -  unsupported map type: 27 (expected LPM_TRIE, LRU_HASH, or HASH)
+== map 16
+Failed to execute the cmd -  unsupported map type: 6 (expected LPM_TRIE, LRU_HASH, or HASH)
+== map 12
+Conntrack Key : Source IP - 10.x.x.37 Source port - 46880 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336659698019  (3m2.676s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 53882 Dest IP - 10.x.x.24 Dest port - 9809 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1366666856305  (2m32.669s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 57150 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1470440343156  (48.896s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 45436 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1516037357314  (3.299s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 40024 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1354705946387  (2m44.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.14 Source port - 38066 Dest IP - 10.x.x.33 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.14 Ifindex - 24
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1491389663690  (27.946s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 56714 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1474707007384  (44.629s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 38546 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1335673896795  (3m3.662s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 42074 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1475521471076  (43.814s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 50754 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1414726061081  (1m44.61s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 43704 Dest IP - 10.x.x.25 Dest port - 9443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1493958389694  (25.378s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 44248 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1406042826774  (1m53.293s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 47930 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1389831584072  (2m9.504s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 44212 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1380439546340  (2m18.896s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 39948 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1491353832842  (27.982s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 45432 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1515673731462  (3.662s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 60306 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1386267820212  (2m13.068s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 39472 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1455670125809  (1m3.666s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 37250 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1501353169839  (17.983s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 40032 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1356042552078  (2m43.293s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 59028 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336552594526  (3m2.783s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 44236 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1406037070606  (1m53.299s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 53740 Dest IP - 10.x.x.25 Dest port - 9443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1476489728037  (42.846s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 49720 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1503713582428  (15.622s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 55056 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1415521235153  (1m43.815s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 54740 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1374706373716  (2m24.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 37452 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1413713708491  (1m45.622s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 46266 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1324706078465  (3m14.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 59032 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336550815886  (3m2.785s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 41622 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1333713280690  (3m5.623s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 57370 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1360439010687  (2m38.897s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 47768 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1416262585016  (1m43.073s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 55580 Dest IP - 10.x.x.25 Dest port - 9443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1489509499814  (29.826s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 34756 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1496262866526  (23.073s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 44734 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1465676726900  (53.659s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 53028 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1476268315459  (43.068s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 59042 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336546068318  (3m2.79s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 38538 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1335667792478  (3m3.668s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 49206 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1484706312724  (34.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 33356 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1364537519841  (2m34.798s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 56526 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1415668061030  (1m43.668s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 55564 Dest IP - 10.x.x.25 Dest port - 9443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1505741277997  (13.595s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 58986 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336545789223  (3m2.79s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 45900 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1445521374633  (1m13.815s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.21 Source port - 44238 Dest IP - 10.x.x.39 Dest port - 443 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1518850064807  (486ms ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 53408 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1439705858292  (1m19.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 47940 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1389767966893  (2m9.568s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 54240 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1390439480266  (2m8.896s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 56918 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1436262975914  (1m23.073s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 59522 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1420439289995  (1m38.897s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 53612 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1323713507398  (3m15.622s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.12 Source port - 53536 Dest IP - 10.x.x.40 Dest port - 6379 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1517111725684  (2.224s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.12 Source port - 49496 Dest IP - 10.x.x.39 Dest port - 443 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1514156106666  (5.18s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 49194 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1481352511656  (37.983s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 55050 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1409767981327  (1m49.568s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.13 Source port - 38216 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1433480511099  (1m25.855s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 33360 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1366262312417  (2m33.074s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 59396 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1429768290434  (1m29.568s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 39830 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1426042003661  (1m33.294s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.14 Source port - 50134 Dest IP - 10.x.x.34 Dest port - 53 Protocol - 17 Owner IP - 10.x.x.14 Ifindex - 24
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1490892925485  (28.443s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 38552 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1445673815231  (1m13.662s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 33520 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1486041450537  (33.294s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 60496 Dest IP - 10.x.x.25 Dest port - 9443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1429238164663  (1m30.098s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 46256 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1319706392496  (3m19.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 54736 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1371352193635  (2m27.984s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 32776 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1375668502411  (2m23.667s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 53758 Dest IP - 10.x.x.25 Dest port - 9443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1476138791592  (43.197s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 56696 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1469706850743  (49.629s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 35470 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1365673259598  (2m33.663s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 35706 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1493713708118  (25.622s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 34566 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1484537420426  (34.799s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 51450 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1406262300237  (1m53.074s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 38570 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1446041955231  (1m13.294s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 44882 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1440439039770  (1m18.897s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 38964 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1345667529806  (2m53.668s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 33356 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1506042317947  (13.294s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 49072 Dest IP - 10.x.x.25 Dest port - 9443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1476490126835  (42.846s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 60388 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1450439045117  (1m8.897s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 46572 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1379706134361  (2m19.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 40182 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1385668320863  (2m13.668s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 50734 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1409705675541  (1m49.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 55678 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1429706077163  (1m29.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 37406 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1404711084861  (1m54.625s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 59004 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1504826364766  (14.51s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 46924 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336704221761  (3m2.632s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 40020 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1349705864375  (2m49.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.13 Source port - 39322 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1480263289471  (39.073s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 59400 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1435520812217  (1m23.815s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 48934 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1399768613793  (1m59.567s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 35866 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1475668163368  (43.668s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 59044 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336553168310  (3m2.783s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 33318 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1505667462832  (13.668s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 42488 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1370439739317  (2m28.896s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 34392 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1426262832845  (1m33.073s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.16 Source port - 47404 Dest IP - 10.x.x.26 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.16 Ifindex - 25
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1505190150636  (14.146s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 59054 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336545311031  (3m2.791s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 40604 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1325668377625  (3m13.668s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.25 Source port - 41282 Dest IP - 10.x.x.39 Dest port - 443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1518237558656  (1.098s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 40610 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1325674308373  (3m13.662s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 57380 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1363713750433  (2m35.622s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 51436 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1404538227626  (1m54.798s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 35472 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1366036619838  (2m33.299s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 54242 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1393713674509  (2m5.622s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 40620 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1326037049773  (3m13.299s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 34388 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1424537912127  (1m34.798s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 44218 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1383713576664  (2m15.622s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 49094 Dest IP - 10.x.x.25 Dest port - 9443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1472594637294  (46.741s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 35890 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1476045659689  (43.29s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 44234 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1405674585831  (1m53.661s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 53810 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1499767826639  (19.568s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 59526 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1423713332454  (1m35.623s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 37450 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1410439436529  (1m48.897s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.12 Source port - 49508 Dest IP - 10.x.x.39 Dest port - 443 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1517936035512  (1.4s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 53778 Dest IP - 10.x.x.25 Dest port - 9443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1493961760659  (25.374s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 60516 Dest IP - 10.x.x.25 Dest port - 9443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1448889925936  (1m10.446s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 35468 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1365667610497  (2m33.668s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 34226 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1511352434309  (7.984s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 45428 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1515667792143  (3.668s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 45538 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1515521403877  (3.815s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 47138 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1391352356380  (2m7.984s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 57958 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1339705381553  (2m59.631s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.14 Source port - 54374 Dest IP - 10.x.x.35 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.14 Ifindex - 24
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1490905707235  (28.43s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 37398 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1399705218580  (1m59.631s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 44894 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1443713772742  (1m15.622s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 37400 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1401352625270  (1m57.983s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 48948 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1405522038517  (1m53.814s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 44924 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1436036885366  (1m23.299s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 49968 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1396037146279  (2m3.299s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 57168 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1456267003595  (1m3.069s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 60290 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1384537499034  (2m14.798s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 51216 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1376262333884  (2m23.074s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 53276 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1433713848764  (1m25.622s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 53772 Dest IP - 10.x.x.25 Dest port - 9443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1476169128023  (43.167s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 33486 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1485668076679  (33.668s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.31 Source port - 40557 Dest IP - 10.x.x.34 Dest port - 53 Protocol - 17 Owner IP - 10.x.x.31 Ifindex - 23
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1495797190036  (23.539s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 41458 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1364705506310  (2m34.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 53416 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1441352814005  (1m17.983s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 39958 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1494707025672  (24.629s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 40022 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1351352315522  (2m47.984s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 49956 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1395674096353  (2m3.662s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 56528 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1415673820812  (1m43.662s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 46588 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1381352819648  (2m17.983s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 49132 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336263536922  (3m3.072s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 49578 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1403715436873  (1m55.621s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 38564 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1446036753226  (1m13.299s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 33422 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1343713501956  (2m55.622s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 48260 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1464706280599  (54.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 46596 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1384705627653  (2m14.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 38574 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1336042430946  (3m3.294s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 48246 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1459706748763  (59.629s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 49974 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1396042935578  (2m3.293s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.7 Source port - 55466 Dest IP - 10.x.x.39 Dest port - 443 Protocol - 6 Owner IP - 10.x.x.7 Ifindex - 8
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1512980072474  (6.356s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 60684 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1451353978243  (1m7.982s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 33492 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1485673870473  (33.662s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 42062 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1469768046283  (49.568s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 40632 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1326042618176  (3m13.293s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 38972 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1345673447759  (2m53.662s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.29 Source port - 33520 Dest IP - 10.x.x.28 Dest port - 8000 Protocol - 6 Owner IP - 10.x.x.29 Ifindex - 26
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1421590064217  (1m37.746s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 40018 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1355674663177  (2m43.661s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 37258 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1504705879313  (14.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.12 Source port - 43816 Dest IP - 10.x.x.41 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1506019990529  (13.316s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 53818 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1505521369033  (13.815s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 50250 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1495674083825  (23.662s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 45448 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1516042771565  (3.293s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 32792 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1375674530409  (2m23.661s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 32798 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1376036943201  (2m23.299s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 34568 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1486263013493  (33.073s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 46852 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336699511533  (3m2.636s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 45892 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1439768040096  (1m19.568s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 57532 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1516262453603  (3.073s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 49704 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1500439767127  (18.896s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 48676 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1334706120894  (3m4.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 58988 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336549774854  (3m2.786s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 56882 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1446263021108  (1m13.073s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 60396 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1453714452967  (1m5.621s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 40216 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1386044960377  (2m13.291s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 35874 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1476037047586  (43.299s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 50748 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1411352809271  (1m47.983s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 47132 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1389706427350  (2m9.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 49950 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1395668098319  (2m3.668s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 44220 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1405668670210  (1m53.667s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 53262 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1430439720705  (1m28.896s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 39828 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1426036639842  (1m33.299s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 49088 Dest IP - 10.x.x.25 Dest port - 9443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1472567728717  (46.768s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 48196 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1419706255003  (1m39.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.21 Source port - 44232 Dest IP - 10.x.x.39 Dest port - 443 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1517609134298  (1.727s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 42494 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1373713630051  (2m25.622s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 54720 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1369705684732  (2m29.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 57152 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1473714552375  (45.621s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 60700 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1454707330970  (1m4.629s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 55588 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1489767946155  (29.568s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 46930 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336723034535  (3m2.613s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 44746 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1466044986922  (53.291s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.31 Source port - 51491 Dest IP - 10.x.x.34 Dest port - 53 Protocol - 17 Owner IP - 10.x.x.31 Ifindex - 23
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1495795740913  (23.54s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 44730 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1465670112444  (53.666s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 46842 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1517788642429  (1.547s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.14 Source port - 45176 Dest IP - 10.x.x.26 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.14 Ifindex - 24
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1490443180113  (28.893s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 56712 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1471354325906  (47.982s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 42858 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1346262531348  (2m53.073s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 35976 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1356263136867  (2m43.073s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 39478 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1455676413732  (1m3.66s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 46868 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336700799934  (3m2.635s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 57268 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1513713861601  (5.622s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 41444 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1361352548856  (2m37.983s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 45042 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1353713639715  (2m45.622s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 43960 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1455521528235  (1m3.814s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.31 Source port - 56832 Dest IP - 10.x.x.32 Dest port - 8000 Protocol - 6 Owner IP - 10.x.x.31 Ifindex - 23
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1491859366382  (27.477s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 45522 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1509769126814  (9.567s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 49092 Dest IP - 10.x.x.25 Dest port - 9443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1472574843891  (46.761s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 60672 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1449705559944  (1m9.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 44742 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1466037830709  (53.298s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 55682 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1431352982116  (1m27.983s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 35702 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1490440096989  (28.896s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 58594 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1485521237596  (33.815s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 49178 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1479706125854  (39.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 33340 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1506036865696  (13.299s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 58804 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1466267876180  (53.068s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 34324 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1324537650740  (3m14.798s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.14 Source port - 57898 Dest IP - 10.x.x.34 Dest port - 53 Protocol - 17 Owner IP - 10.x.x.14 Ifindex - 24
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1490892188730  (28.444s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.31 Source port - 59480 Dest IP - 10.x.x.34 Dest port - 53 Protocol - 17 Owner IP - 10.x.x.31 Ifindex - 23
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1495795313157  (23.541s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 37242 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1499705748990  (19.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 38548 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1445668419112  (1m13.668s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 46890 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1505309326541  (14.027s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 33232 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1483713803746  (35.622s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 53754 Dest IP - 10.x.x.25 Dest port - 9443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1476486658219  (42.849s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 56552 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1460440615205  (58.895s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 51712 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1506263029060  (13.073s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 60500 Dest IP - 10.x.x.25 Dest port - 9443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1448885811084  (1m10.45s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 44902 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1435667794542  (1m23.668s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 33508 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1486036134566  (33.3s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 47946 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1395521726588  (2m3.814s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 55582 Dest IP - 10.x.x.25 Dest port - 9443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1489514519635  (29.821s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 39810 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1425668091580  (1m33.668s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 48210 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1421352714187  (1m37.983s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.29 Source port - 43698 Dest IP - 10.x.x.30 Dest port - 8000 Protocol - 6 Owner IP - 10.x.x.29 Ifindex - 26
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1418637222258  (1m40.699s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 40202 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1386037054577  (2m13.299s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 56532 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1416036746649  (1m43.299s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 34332 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1326258475783  (3m13.077s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 58800 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1464538649542  (54.797s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.13 Source port - 57626 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1465184012408  (54.152s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 46258 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1321352688552  (3m17.983s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 50248 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1495668421985  (23.668s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 40020 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1356037067954  (2m43.299s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 55562 Dest IP - 10.x.x.25 Dest port - 9443 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1505735061952  (13.601s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 39486 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1456040131796  (1m3.296s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 46904 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336705129487  (3m2.631s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 41434 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1359706186068  (2m39.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 44916 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1435673708929  (1m23.662s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 48670 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1329706039929  (3m9.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 46840 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336708070322  (3m2.628s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 58588 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1419768161606  (1m39.568s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 53608 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1320439311351  (3m18.897s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 55594 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1495521427403  (23.815s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 47514 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1459768803798  (59.567s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.21 Source port - 44218 Dest IP - 10.x.x.39 Dest port - 443 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1517113517788  (2.222s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 47144 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1394705598009  (2m4.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 48640 Dest IP - 10.x.x.24 Dest port - 9809 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1456669589407  (1m2.666s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 40014 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1355668277376  (2m43.668s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 33406 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1340439054468  (2m58.897s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 35872 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1475673914854  (43.662s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 46946 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336715679843  (3m2.62s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 34214 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1509706352718  (9.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 38986 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1346042582433  (2m53.293s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.21 Source port - 44222 Dest IP - 10.x.x.39 Dest port - 443 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1517609049328  (1.727s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 42844 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1344537832480  (2m54.798s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 57256 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1510439330057  (8.897s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 59014 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336545570148  (3m2.79s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 33328 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1505673101852  (13.663s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.37 Source port - 46916 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336658728225  (3m2.677s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 41612 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1330439277229  (3m8.897s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 50252 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1496036765146  (23.299s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 33058 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1396262743566  (2m3.073s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 49566 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1400439468462  (1m58.896s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 51696 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1504537660626  (14.798s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 50254 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1496042068825  (23.294s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 35476 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1366042121688  (2m33.294s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 56554 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1463721681553  (55.614s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 48226 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1424705276956  (1m34.631s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 56872 Dest IP - 10.x.x.25 Dest port - 8081 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1444537555584  (1m14.798s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.14 Source port - 45505 Dest IP - 10.x.x.34 Dest port - 53 Protocol - 17 Owner IP - 10.x.x.14 Ifindex - 24
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1490892576297  (28.443s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 59038 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1336545137108  (3m2.791s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 56544 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1416042346629  (1m43.294s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 58590 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1425521063267  (1m33.815s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 38976 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1346036749519  (2m53.299s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 47526 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1465521796068  (53.814s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.16 Source port - 37822 Dest IP - 10.x.x.33 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.16 Ifindex - 25
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1508630072720  (10.706s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.38 Source port - 59056 Dest IP - 10.x.x.25 Dest port - 8082 Protocol - 6 Owner IP - 10.x.x.25 Ifindex - 21
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1517601291484  (1.735s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 55696 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1434706075400  (1m24.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 57966 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1341353429239  (2m57.983s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 38562 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1336036781720  (3m3.299s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 39936 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1489705744779  (29.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 45034 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1350439388471  (2m48.897s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 57970 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1344706262326  (2m54.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 39492 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1456045097068  (1m3.291s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 48254 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1461354650349  (57.981s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 53422 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1444706267035  (1m14.63s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 33226 Dest IP - 10.x.x.21 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.21 Ifindex - 16
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1480439680496  (38.896s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 48674 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1331352880317  (3m7.983s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.12 Source port - 53538 Dest IP - 10.x.x.40 Dest port - 6379 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1385689975520  (2m13.646s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 58578 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1479772344869  (39.564s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 44936 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1436042430723  (1m23.294s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 40188 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1385677521701  (2m13.658s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 34230 Dest IP - 10.x.x.24 Dest port - 9808 Protocol - 6 Owner IP - 10.x.x.24 Ifindex - 5
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1514705365462  (4.631s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 43950 Dest IP - 10.x.x.27 Dest port - 8090 Protocol - 6 Owner IP - 10.x.x.27 Ifindex - 22
+Value : 
+Conntrack Val -  8
+Last Seen (ns) -  1449768740514  (1m9.567s ago)
+*******************************
+Conntrack Key : Source IP - 10.x.x.17 Source port - 32800 Dest IP - 10.x.x.12 Dest port - 8080 Protocol - 6 Owner IP - 10.x.x.12 Ifindex - 9
+Value : 
+Conntrack Val -  2
+Last Seen (ns) -  1376042513778  (2m23.293s ago)
+*******************************
+Done reading all entries

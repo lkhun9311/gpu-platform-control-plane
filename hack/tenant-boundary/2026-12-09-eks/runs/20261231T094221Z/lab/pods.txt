@@ -1,0 +1,24 @@
+NAMESPACE                           NAME                                                        READY   STATUS    RESTARTS   AGE   IP            NODE                                             NOMINATED NODE   READINESS GATES
+argocd                              argo-cd-argocd-application-controller-0                     1/1     Running   0          15m   10.x.x.6    node-1   <none>           <none>
+argocd                              argo-cd-argocd-applicationset-controller-6dc58c5644-lj7gt   1/1     Running   0          15m   10.x.x.7    node-2   <none>           <none>
+argocd                              argo-cd-argocd-dex-server-59ff845f96-rm956                  1/1     Running   0          15m   10.x.x.8    node-1   <none>           <none>
+argocd                              argo-cd-argocd-notifications-controller-557877dc4c-6bk69    1/1     Running   0          15m   10.x.x.9    node-1   <none>           <none>
+argocd                              argo-cd-argocd-redis-5f8648658c-28z62                       1/1     Running   0          15m   10.x.x.10   node-1   <none>           <none>
+argocd                              argo-cd-argocd-repo-server-9c65c9fbc-8h58p                  1/1     Running   0          15m   10.x.x.11    node-1   <none>           <none>
+argocd                              argo-cd-argocd-server-c6c4cd8bf-dbhxp                       1/1     Running   0          15m   10.x.x.12   node-2   <none>           <none>
+gpu-platform-control-plane-system   gateway                                                     1/1     Running   0          9s    10.x.x.43   node-1   <none>           <none>
+kube-system                         aws-node-nbrqh                                              2/2     Running   0          71s   10.x.x.17   node-2   <none>           <none>
+kube-system                         aws-node-q79dx                                              2/2     Running   0          67s   10.x.x.18   node-1   <none>           <none>
+kube-system                         coredns-6c5d75ccc-4jnl6                                     1/1     Running   0          56s   10.x.x.19    node-1   <none>           <none>
+kube-system                         coredns-6c5d75ccc-qttk4                                     1/1     Running   0          56s   10.x.x.20   node-1   <none>           <none>
+kube-system                         ebs-csi-controller-74f6f4659-bg6l2                          6/6     Running   0          55s   10.x.x.21     node-2   <none>           <none>
+kube-system                         ebs-csi-controller-74f6f4659-l565v                          6/6     Running   0          55s   10.x.x.22   node-1   <none>           <none>
+kube-system                         ebs-csi-node-5bwcz                                          3/3     Running   0          16m   10.x.x.23    node-1   <none>           <none>
+kube-system                         ebs-csi-node-h242l                                          3/3     Running   0          16m   10.x.x.24   node-2   <none>           <none>
+kube-system                         kube-proxy-hvdxf                                            1/1     Running   0          16m   10.x.x.18   node-1   <none>           <none>
+kube-system                         kube-proxy-pl8dp                                            1/1     Running   0          16m   10.x.x.17   node-2   <none>           <none>
+monitoring                          prometheus                                                  1/1     Running   0          8s    10.x.x.25   node-2   <none>           <none>
+serve-a                             engine-b                                                    1/1     Running   0          10s   10.x.x.28   node-1   <none>           <none>
+train-a                             engine-a                                                    1/1     Running   0          10s   10.x.x.14    node-2   <none>           <none>
+train-a                             rank-0                                                      1/1     Running   0          12s   10.x.x.44    node-2   <none>           <none>
+train-a                             rank-1                                                      1/1     Running   0          11s   10.x.x.45     node-1   <none>           <none>
