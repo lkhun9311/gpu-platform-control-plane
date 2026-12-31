@@ -1,0 +1,68 @@
+{
+  "coverage": [
+    {
+      "from": "2026-12-01T02:01:40Z",
+      "through": "2026-12-01T02:01:55Z"
+    }
+  ],
+  "from": "2026-12-01T00:00:00Z",
+  "intervals": [
+    {
+      "gpus": 4,
+      "lastSeenRunning": "2026-12-01T02:01:40Z",
+      "name": "gone",
+      "namespace": "ns-a",
+      "policyChanged": false,
+      "startIncomplete": true,
+      "startedAt": "2026-12-01T00:03:20Z",
+      "state": "unobserved_end",
+      "uid": "u-gone"
+    },
+    {
+      "gpus": 1,
+      "name": "noend",
+      "namespace": "ns-a",
+      "policyChanged": false,
+      "startIncomplete": false,
+      "startedAt": "2026-12-01T00:05:00Z",
+      "state": "end_unknown",
+      "uid": "u-noend"
+    },
+    {
+      "endedAt": "2026-12-01T02:00:00Z",
+      "gpus": 2,
+      "name": "observed",
+      "namespace": "ns-a",
+      "policyChanged": false,
+      "startIncomplete": false,
+      "startedAt": "2026-12-01T01:00:00.123456789Z",
+      "state": "observed",
+      "uid": "u-observed"
+    },
+    {
+      "gpus": 1,
+      "lastSeenRunning": "2026-12-01T02:01:55Z",
+      "name": "open",
+      "namespace": "ns-a",
+      "policyChanged": true,
+      "startIncomplete": false,
+      "startedAt": "2026-12-01T00:01:40Z",
+      "state": "open",
+      "uid": "u-open"
+    }
+  ],
+  "resource": "nvidia.com/gpu",
+  "tenant": "team-a",
+  "to": "2026-12-02T00:00:00Z",
+  "unplaced": [
+    {
+      "createdAt": "2026-12-01T00:00:50Z",
+      "firstSeenAt": "2026-12-01T02:01:40Z",
+      "gpus": 1,
+      "name": "lost",
+      "namespace": "ns-a",
+      "reason": "start_lost",
+      "uid": "u-lost"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+# The GPU meter and its export, for an overlay that installs the operator and bills GPU time.
+#
+# Without it the operator meters nothing: --gpu-meter-ledger-path is empty by default, and no other manifest sets it.
+# With it the operator records the GPU-seconds each tenant's pods hold and serves that ledger to the billing service,
+# which rates it into invoice lines and refuses a window the ledger did not cover from end to end.
+#
+# The overlay that takes this component must create the Secret gpu-meter-export-token (key token) in the operator's
+# namespace, and give the same token to billing; the operator does not start the export without it.
+# The overlay must also set the operator's namespace, because the Service below is added at the overlay's layer.
+# The export names every pod of the tenant asked for, so the Service is reachable only inside the cluster and the
+# token is the only thing that opens it.
+resources:
+  - gpu_meter_service.yaml
+
+patches:
+  - path: manager_gpu_meter_patch.yaml
+    target:
+      kind: Deployment

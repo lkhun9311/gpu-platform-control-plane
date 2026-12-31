@@ -148,6 +148,18 @@ func main() {
 	flag.StringVar(&gpuMeterResource, "gpu-meter-resource", string(gpumeter.DefaultResource),
 		"The extended resource the GPU meter counts. "+
 			"A ledger is bound to the resource it was created with and refuses to open with another.")
+	var gpuMeterMaxListGap time.Duration
+	var gpuMeterExportAddr, gpuMeterExportTokenFile string
+	flag.DurationVar(&gpuMeterMaxListGap, "gpu-meter-max-list-gap", 0,
+		"The longest pause between two complete lists that the GPU meter still records as unbroken listing. "+
+			"A longer pause is left out of the ledger's coverage, and a reader that rates GPU time refuses a window that holds one. "+
+			"Zero means four times --gpu-meter-interval.")
+	flag.StringVar(&gpuMeterExportAddr, "gpu-meter-export-bind-address", "",
+		"Serve the GPU meter's ledger at /gpu-meter/intervals on this address, for the service that rates GPU time. "+
+			"Empty turns the export off. It needs --gpu-meter-ledger-path and --gpu-meter-export-token-file.")
+	flag.StringVar(&gpuMeterExportTokenFile, "gpu-meter-export-token-file", "",
+		"The file holding the bearer token the GPU meter export demands. "+
+			"The export names every pod of the tenant asked for, so it is never served without one.")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -408,6 +420,35 @@ func main() {
 			setupLog.Error(err, "Failed to open the GPU meter ledger")
 			os.Exit(1)
 		}
+		if gpuMeterMaxListGap < 0 {
+			setupLog.Error(nil, "Refusing --gpu-meter-max-list-gap: it must not be negative", "gap", gpuMeterMaxListGap)
+			os.Exit(1)
+		}
+		if gpuMeterMaxListGap == 0 {
+			gpuMeterMaxListGap = 4 * gpuMeterInterval
+		}
+		// A gap shorter than the interval would break the coverage between every two lists of a healthy meter.
+		if gpuMeterMaxListGap < gpuMeterInterval {
+			setupLog.Error(nil, "Refusing --gpu-meter-max-list-gap: it is shorter than --gpu-meter-interval",
+				"gap", gpuMeterMaxListGap, "interval", gpuMeterInterval)
+			os.Exit(1)
+		}
+		if err := gpuMeterStore.SetMaxListGap(gpuMeterMaxListGap); err != nil {
+			setupLog.Error(err, "Refusing --gpu-meter-max-list-gap")
+			os.Exit(1)
+		}
+		if gpuMeterExportAddr != "" {
+			// Refused before the manager starts, so an export without a token never listens at all.
+			handler, err := gpumeter.RequireBearerTokenFile(gpuMeterExportTokenFile, gpumeter.ExportHandler(gpuMeterStore))
+			if err != nil {
+				setupLog.Error(err, "Refusing --gpu-meter-export-bind-address")
+				os.Exit(1)
+			}
+			if err := mgr.Add(&gpumeter.ExportServer{Addr: gpuMeterExportAddr, Handler: handler}); err != nil {
+				setupLog.Error(err, "Failed to add the GPU meter export")
+				os.Exit(1)
+			}
+		}
 		// The API reader, because the role lists pods but cannot watch them, and a cached read would start an informer.
 		if err := mgr.Add(&gpumeter.Meter{
 			Reader:   mgr.GetAPIReader(),
@@ -418,6 +459,10 @@ func main() {
 			setupLog.Error(err, "Failed to add the GPU meter")
 			os.Exit(1)
 		}
+	}
+	if gpuMeterLedgerPath == "" && gpuMeterExportAddr != "" {
+		setupLog.Error(nil, "Refusing --gpu-meter-export-bind-address: there is no ledger to serve without --gpu-meter-ledger-path")
+		os.Exit(1)
 	}
 	// +kubebuilder:scaffold:builder
 
