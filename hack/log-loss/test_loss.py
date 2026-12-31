@@ -167,6 +167,28 @@ class Holds(unittest.TestCase):
         c.edit["watch.jsonl"] = lambda watch: [{"t": w["t"], "error": "URLError"} if caught + 2 < w["t"] < caught + 8 else w for w in watch]
         self.assertAlmostEqual(RESTORED + c.score()["catch_up_s"], caught)
 
+    def test_answers_that_are_far_apart_do_not_watch(self):
+        """Each question is asked in time, and the answers leave longer than that open."""
+        def apart(since):
+            def edit(watch):
+                near = [w for w in watch if since - 1 <= w["t"] < since + 21]
+                first, second = near[0], near[5]
+                self.assertAlmostEqual(second["t"] - first["t"], 10)
+                return [{**w, "until": w["t"] + 9} if w is second else w for w in watch if w not in near[1:5]]
+            return edit
+        # The last one is asked in the last 15 s, and its answer says nothing of what came after the question.
+        for name, since, why in (("store", RESTORED + 30, "often enough after"), ("collector", FAULT + 40, "often enough during")):
+            with self.subTest(cell=name):
+                c = Cell(name)
+                c.edit["watch.jsonl"] = apart(since)
+                with self.assertRaisesRegex(s.NoResult, why):
+                    c.score()
+        # Questions ten seconds apart that are answered at once are often enough.
+        for since, end, longest in ((0, 30, 10), (0, 34, 14)):
+            self.assertEqual(s.unwatched(since, [{"t": 10, "until": 10}, {"t": 20, "until": 20}], end), longest)
+        self.assertEqual(s.unwatched(0, [{"t": 5, "until": 14}, {"t": 20, "until": 29}], 30), 24)
+        self.assertEqual(s.unwatched(0, [], 30), 30)
+
     def test_a_store_that_is_slow_to_start_is_asked_all_the_same(self):
         c = Cell("store")
         c.edit["watch.jsonl"] = lambda watch: [{"t": w["t"], "error": "URLError"} if RESTORED <= w["t"] < RESTORED + 20 else w for w in watch]

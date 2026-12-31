@@ -18,12 +18,14 @@ package incident
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,6 +50,39 @@ type fixture struct {
 	// spans and lives are the store's counts of gateway lines around the request and of each process as a whole; empty is
 	// one gateway that lost nothing, and none is a store that holds no numbered line.
 	spans, lives string
+	// near is more lines a gateway wrote of itself, which only a question about that one process counts apart.
+	near string
+}
+
+// nearest answers a question about one gateway process with the first and the last of its lines within the time asked about.
+// Both ends of every count are a line, and those of spans are none that a gateway writes of itself.
+func (f fixture) nearest(t *testing.T, q string) string {
+	of, _, _ := strings.Cut(q, " | stats")
+	m := regexp.MustCompile(`_time:([\[(])(\S+), (\S+)([\])]) pod:="([^"]+)"`).FindStringSubmatch(of)
+	if m == nil {
+		t.Errorf("no time or no Pod in %q", of)
+		return ""
+	}
+	rows := f.lives + f.near
+	if !strings.Contains(of, gateway.LogMark) {
+		rows += f.spans
+	}
+	var in []string
+	for line := range strings.Lines(rows) {
+		var r struct{ Pod, Since, Until string }
+		if err := json.Unmarshal([]byte(line), &r); err != nil || r.Pod != m[5] {
+			continue
+		}
+		for _, at := range []string{r.Since, r.Until} {
+			if (at > m[2] || at == m[2] && m[1] == "[") && (at < m[3] || at == m[3] && m[4] == "]") {
+				in = append(in, at)
+			}
+		}
+	}
+	if len(in) == 0 {
+		return ""
+	}
+	return counted(m[5], slices.Min(in), slices.Max(in), 1, 1, 1, 0)
 }
 
 const none = "none"
@@ -141,6 +176,9 @@ func (f fixture) serve(t *testing.T) Sources {
 			body := cmp.Or(f.spans, counted("gw-0", "2026-12-26T23:58:55Z", "00:01:08Z", 100, 120, 21, 0))
 			if strings.Contains(q, gateway.LogOpened) {
 				body = cmp.Or(f.lives, counted("gw-0", "2026-12-26T00:00:00Z", "00:59:25Z", 1, 900, 9, 0))
+			}
+			if strings.Contains(q, " pod:=") {
+				body = cmp.Or(f.nearest(t, q), none)
 			}
 			if body != none {
 				_, _ = io.WriteString(w, body)

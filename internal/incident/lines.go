@@ -223,7 +223,7 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 	} else {
 		about := func(g LineGap) bool { return !g.From.After(end) && !g.To.Before(start) }
 		// A process with no line in all that time shows only in what it wrote before and after.
-		lives, again, err := s.spans(ctx, fmt.Sprintf("_time:7d _msg:in(%q, %q, %q)", gateway.LogOpened, gateway.LogMark, gateway.LogClosed), 8*24*time.Hour, time.Time{})
+		lives, again, err := s.spans(ctx, "_time:7d "+lifecycle, wholeLife, time.Time{})
 		if err != nil {
 			unread(err)
 			return
@@ -248,21 +248,27 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 				gaps = append(gaps, g)
 			}
 		}
-		gaps = append(gaps, silentOver(lives, spans, gaps, start, judged)...)
-		for i, g := range gaps {
-			for _, l := range lives {
-				if l.pod != g.Pod || l.writer != g.Writer {
-					continue
-				}
-				// It is stored from before and after the time that was looked at, so it neither began nor ended there.
-				if g.From.IsZero() && l.since.Before(start) {
-					gaps[i].From = start
-				}
-				if g.To.IsZero() && l.until.After(judged) {
-					gaps[i].To = judged
-				}
+		silent := silentOver(lives, spans, gaps, start, judged)
+		// Only the first of them are written out, and each may cost questions of its own.
+		all := slices.Concat(lives, spans)
+		for i := range gaps[:min(len(gaps), mostNamed)] {
+			if err := s.reach(ctx, &gaps[i], all, gaps[i].From, gaps[i].To); err != nil {
+				unread(err)
+				return
 			}
 		}
+		for i := range silent[:min(len(silent), max(0, mostNamed-len(gaps)))] {
+			// One that is silent over all that time is stored on both sides of it, and the nearest lines there are its ends.
+			from, to := silent[i].From, silent[i].To
+			if !from.IsZero() && !to.IsZero() {
+				from, to = time.Time{}, time.Time{}
+			}
+			if err := s.reach(ctx, &silent[i], all, from, to); err != nil {
+				unread(err)
+				return
+			}
+		}
+		gaps = append(gaps, silent...)
 	}
 	// What a process wrote only before or after the time says nothing about whether lines from within it are kept.
 	kept := slices.ContainsFunc(spans, func(sp span) bool {
@@ -277,6 +283,85 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 	if n := len(gaps) - mostNamed; n > 0 {
 		r.LeftOut = append(r.LeftOut, fmt.Sprintf("%d more spans of lost gateway lines are not listed", n))
 	}
+}
+
+// lifecycle selects the lines a gateway writes of itself, of which one is due every gateway.LogMarkEvery.
+var lifecycle = fmt.Sprintf("_msg:in(%q, %q, %q)", gateway.LogOpened, gateway.LogMark, gateway.LogClosed)
+
+// wholeLife is a step that is longer than any time a question reaches over.
+const wholeLife = 8 * 24 * time.Hour
+
+// reach moves an end of the gap that is not known, which is zero in from or to, to the nearest line of its process that is stored beyond it.
+//
+// The time that was looked at bounds what was read and not what is missing, and a line outside it says more of the gap than its edge.
+// An end beyond which all has no line stays as it is, because there the process may have begun or stopped.
+func (s Sources) reach(ctx context.Context, g *LineGap, all []span, from, to time.Time) error {
+	known := *g
+	for _, l := range all {
+		if l.pod != known.Pod || l.writer != known.Writer {
+			continue
+		}
+		var err error
+		// A gap without a beginning is looked at from its end, and one that is silent over all the time from where that begins.
+		if before := cmp.Or(known.From, known.To); from.IsZero() && l.since.Before(before) {
+			if g.From, err = s.lastBefore(ctx, known, l.since, before); err != nil {
+				return err
+			}
+			from = g.From
+		}
+		if after := cmp.Or(known.To, known.From); to.IsZero() && l.until.After(after) {
+			if g.To, err = s.firstAfter(ctx, known, after, l.until); err != nil {
+				return err
+			}
+			to = g.To
+		}
+	}
+	return nil
+}
+
+// lastBefore is the time of the last line of the gap's process that is stored before the given time; one is known from oldest.
+//
+// The lines a gateway writes of itself are few, so the last of them is looked for first, and all lines only from there on.
+func (s Sources) lastBefore(ctx context.Context, g LineGap, oldest, before time.Time) (time.Time, error) {
+	near := oldest
+	for _, of := range []string{lifecycle, ""} {
+		got, err := s.extent(ctx, g, of, "[", near, before, ")")
+		if err != nil {
+			return time.Time{}, err
+		}
+		if got.until.After(near) {
+			near = got.until
+		}
+	}
+	return near, nil
+}
+
+// firstAfter is the time of the first line of the gap's process that is stored after the given time; one is known from newest.
+func (s Sources) firstAfter(ctx context.Context, g LineGap, after, newest time.Time) (time.Time, error) {
+	near := newest
+	for _, of := range []string{lifecycle, ""} {
+		got, err := s.extent(ctx, g, of, "(", after, near, "]")
+		if err != nil {
+			return time.Time{}, err
+		}
+		if !got.since.IsZero() && got.since.Before(near) {
+			near = got.since
+		}
+	}
+	return near, nil
+}
+
+// extent is the first and the last stored line of the gap's process between two times, and the zero span when there is none.
+// open and shut are the store's brackets, which say whether each of the times is part of it.
+func (s Sources) extent(ctx context.Context, g LineGap, of, open string, from, to time.Time, shut string) (span, error) {
+	filter := fmt.Sprintf("_time:%s%s, %s%s pod:=%q %s:=%q %s", open, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano), shut,
+		g.Pod, gateway.LogWriter, g.Writer, of)
+	// The steps are counted from 1970 and one can end inside the time, which leaves two spans.
+	got, _, err := s.spans(ctx, filter, wholeLife, time.Time{})
+	if err != nil || len(got) == 0 {
+		return span{}, err
+	}
+	return span{since: got[0].since, until: got[len(got)-1].until}, nil
 }
 
 // stepsAround divides the time around a request into at most 100 steps, none shorter than a mark is due.

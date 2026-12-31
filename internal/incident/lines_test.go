@@ -89,18 +89,18 @@ func TestInvestigateNamesLostLines(t *testing.T) {
 		{"it went quiet for good", counted("gw-0", before, "00:00:01Z", 100, 120, 21, 0), counted("gw-0", before, "00:00:01Z", 1, 120, 9, 0), Unknown,
 			`gateway Pod "gw-0" has no stored line after 2026-12-27T00:00:01Z and did not say that it ended`},
 		{"it went quiet and came back", counted("gw-0", before, "00:00:01Z", 100, 120, 21, 0), lived, Unknown,
-			`no line of gateway Pod "gw-0" is stored between 2026-12-27T00:00:01Z and 2026-12-27T00:01:02Z, although it ran then`},
+			`no line of gateway Pod "gw-0" is stored between 2026-12-27T00:00:01Z and 2026-12-27T00:59:25Z, although it ran then`},
 		{"another replica has no line from then", whole, lived + counted("gw-1", "2026-12-26T00:00:00Z", "00:59:25Z", 1, 900, 9, 0), Unknown,
-			`no line of gateway Pod "gw-1" is stored between 2026-12-26T23:59:00Z and 2026-12-27T00:01:02Z, although it ran then`},
+			`no line of gateway Pod "gw-1" is stored between 2026-12-26T00:00:00Z and 2026-12-27T00:59:25Z, although it ran then`},
 		{"another replica wrote nothing in all that time and its numbers go on", whole + counted("gw-1", "2026-12-26T23:58:40Z", "2026-12-26T23:58:50Z", 8, 9, 2, 0) +
 			counted("gw-1", "00:01:12Z", "00:01:12Z", 10, 10, 1, 1), lived + counted("gw-1", "2026-12-26T00:00:00Z", "00:01:12Z", 1, 10, 9, 1), Unknown,
-			`no line of gateway Pod "gw-1" is stored between 2026-12-26T23:59:00Z and 2026-12-27T00:01:02Z, although it ran then`},
+			`no line of gateway Pod "gw-1" is stored between 2026-12-26T23:58:50Z and 2026-12-27T00:01:12Z, although it ran then`},
 		{"another replica has only request lines, from before and after, and its numbers go on", whole + counted("gw-1", "2026-12-26T23:58:40Z", "2026-12-26T23:58:50Z", 8, 9, 2, 0) +
 			counted("gw-1", "00:01:12Z", "00:01:12Z", 10, 10, 1, 0), lived, Unknown,
-			`no line of gateway Pod "gw-1" is stored between 2026-12-26T23:59:00Z and 2026-12-27T00:01:02Z, although it ran then`},
+			`no line of gateway Pod "gw-1" is stored between 2026-12-26T23:58:50Z and 2026-12-27T00:01:12Z, although it ran then`},
 		{"another replica has its start from long ago too, and its numbers go on", whole + counted("gw-1", "2026-12-26T23:58:40Z", "2026-12-26T23:58:50Z", 8, 9, 2, 0) +
 			counted("gw-1", "00:01:12Z", "00:01:12Z", 10, 10, 1, 0), lived + counted("gw-1", "2026-12-26T00:00:00Z", "2026-12-26T00:00:00Z", 1, 1, 1, 0), Unknown,
-			`no line of gateway Pod "gw-1" is stored between 2026-12-26T23:59:00Z and 2026-12-27T00:01:02Z, although it ran then`},
+			`no line of gateway Pod "gw-1" is stored between 2026-12-26T23:58:50Z and 2026-12-27T00:01:12Z, although it ran then`},
 		{"another replica went silent shortly before", whole, lived + counted("gw-1", "2026-12-26T00:00:00Z", "2026-12-26T23:40:00Z", 1, 900, 9, 0), Unknown,
 			`gateway Pod "gw-1" has no stored line after 2026-12-26T23:40:00Z`},
 		{"another replica died long before", whole, lived + counted("gw-1", "2026-12-26T00:00:00Z", "2026-12-26T20:00:00Z", 1, 900, 9, 0), NotCharged, ""},
@@ -113,7 +113,7 @@ func TestInvestigateNamesLostLines(t *testing.T) {
 			counted("gw-0", before, before, 100, 100, 1, 0) + counted("gw-0", "2026-12-26T23:59:10Z", after, 104, 120, 17, 0), lived, Unknown,
 			`3 lines that gateway Pod "gw-0" wrote between 2026-12-26T23:58:55Z and 2026-12-26T23:59:10Z are not in the log store`},
 		{"it lived long before, and nothing is stored from around the beginning", counted("gw-0", "2026-12-26T23:59:10Z", after, 104, 120, 17, 0), lived, Unknown,
-			`no line of gateway Pod "gw-0" is stored between 2026-12-26T23:59:00Z and 2026-12-26T23:59:10Z, although it ran then`},
+			`no line of gateway Pod "gw-0" is stored between 2026-12-26T00:00:00Z and 2026-12-26T23:59:10Z, although it ran then`},
 		{"lines are lost before the time by a replica that ended before it", whole +
 			counted("gw-1", "2026-12-26T23:58:35Z", "2026-12-26T23:58:45Z", 80, 90, 6, 1), lived + counted("gw-1", "2026-12-26T00:00:00Z", "2026-12-26T23:58:45Z", 1, 90, 9, 1), NotCharged, ""},
 		{"lines are lost after the time", whole + counted("gw-0", "00:01:20Z", "00:01:30Z", 121, 140, 10, 0), lived, NotCharged, ""},
@@ -134,6 +134,23 @@ func TestInvestigateNamesLostLines(t *testing.T) {
 		r := ask(f.serve(t), Ask{})
 		if left := strings.Join(r.LeftOut, "\n"); r.Verdict != c.want || !strings.Contains(left, c.says) || (c.says == "") != (left == "") || !strings.Contains(r.Why, c.says) {
 			t.Errorf("%s: %q because %q, left out %q", c.name, r.Verdict, r.Why, left)
+		}
+	}
+	// A gap ends at the nearest lines that are stored, also where those are outside the time that was read.
+	// The nearest one can be a request's, which is looked for only from the nearest line that the gateway writes of itself.
+	mark := func(at string) string { return counted("gw-0", at, at, 1, 1, 1, 0) }
+	for _, c := range []struct{ name, spans, near, says string }{
+		{"the first line in reach comes after the time", counted("gw-0", "00:01:12Z", "00:01:30Z", 104, 120, 17, 0),
+			mark("2026-12-26T23:57:00Z") + mark("2026-12-26T23:58:20Z") + mark("00:01:20Z"), "between 2026-12-26T23:58:20Z and 2026-12-27T00:01:12Z"},
+		{"the end is silent", counted("gw-0", before, "00:00:01Z", 100, 120, 21, 0), mark("00:03:10Z") + mark("00:02:20Z") + mark("2026-12-26T23:59:55Z"),
+			"between 2026-12-27T00:00:01Z and 2026-12-27T00:02:20Z"},
+		{"nothing is in reach", counted("gw-9", before, after, 1, 9, 9, 0), mark("2026-12-26T23:50:00Z") + mark("00:09:00Z"),
+			"between 2026-12-26T23:50:00Z and 2026-12-27T00:09:00Z"},
+	} {
+		f := oneCut()
+		f.spans, f.lives, f.near = c.spans, lived, c.near
+		if r := ask(f.serve(t), Ask{}); !strings.Contains(strings.Join(r.LeftOut, "\n"), `no line of gateway Pod "gw-0" is stored `+c.says+", although it ran then") {
+			t.Errorf("%s: left out %q, want %q", c.name, r.LeftOut, c.says)
 		}
 	}
 	// The last lines of a gateway can be missed only once a later one was due.

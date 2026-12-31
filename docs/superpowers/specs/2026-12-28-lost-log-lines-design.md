@@ -43,6 +43,7 @@ A line is missed only once it is 30 s old, because batches arrive late and out o
 A process lived at the beginning or the end of a time when something of it is stored from beyond that edge.
 A living gateway writes a mark every ten seconds, so the report reads 30 s further on both sides than the minute around the request.
 A hole at an edge then lies between two stored numbers like any other, and no loss is let pass because it is near an edge.
+Where no line is stored in those 30 s either, the report looks further for the nearest line on that side and names it as the end of the gap.
 A report on a request that ended under a minute ago says that the last lines cannot be judged yet, so "not charged" becomes unknown there too.
 The check looks ten minutes back, so its alert ends ten minutes after the loss, and the report goes on naming the gap for as long as the store keeps the lines beside it.
 

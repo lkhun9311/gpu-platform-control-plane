@@ -141,6 +141,17 @@ def stored(d, sent):
     return out
 
 
+def unwatched(since, looks, until):
+    """The longest time between since and until of which no look says anything.
+
+    An answer shows the store at some moment between its question and its end, and nobody knows at which.
+    So what it leaves open runs from its question to the end of the next one, and to the end of the time after the last.
+    """
+    starts = [since, *(w["t"] for w in looks)]
+    ends = [*(w.get("until", w["t"]) for w in looks), until]
+    return max(b - a for a, b in zip(starts, ends))
+
+
 def happened(d, meta, cell, lines, watch):
     """That the fault was there, and that the store was asked often enough to say when it caught up."""
     fault, restored = meta["fault"], meta["restored"]
@@ -151,8 +162,7 @@ def happened(d, meta, cell, lines, watch):
         if restored - fault < FAULT_S:
             raise NoResult(f"the fault lasted {restored - fault:.0f} s and not {FAULT_S}")
         # The store says nothing while it is down, so there a failed question is the observation, and elsewhere an answer is.
-        seen = [fault + 10, *(w["t"] for w in inside if kind == "store" or "held" in w), restored]
-        if any(b - a > WATCH_GAP_S for a, b in zip(seen, seen[1:])):
+        if unwatched(fault + 10, [w for w in inside if kind == "store" or "held" in w], restored) > WATCH_GAP_S:
             raise NoResult("the store was not asked often enough during the fault")
     if kind == "store" and any("held" in w for w in inside):
         raise NoResult("the store answered while it was meant to be down")
@@ -191,16 +201,16 @@ def catch_up(meta, lines, watch):
     # Kubernetes gives the start in whole seconds, so it can have been up to one second later than it says.
     if any("held" in w and w["t"] < meta["store_started"] + 1 for w in asked):
         raise NoResult("the store started again after it had answered")
-    last, caught, answered = meta["restored"], None, False
-    for w in asked:
-        if w["t"] - last > WATCH_GAP_S:
-            raise NoResult("the store was not asked often enough after the fault")
-        # A store that is starting fails the questions, and its first answer ends that; from then on only an answer shows what it holds.
-        if "held" in w or not answered:
-            last = w["t"]
-        if "held" not in w:
-            continue
-        answered = True
+    # A store that is starting fails the questions, and its first answer ends that; from then on only an answer shows what it holds.
+    first = next((i for i, w in enumerate(asked) if "held" in w), len(asked))
+    looks = [w for i, w in enumerate(asked) if i < first or "held" in w]
+    # Lines can still be on their way after the last question, so it has to be from the end of the cell.
+    if meta["end"] - max([meta["restored"], *(w["t"] for w in looks)]) > WATCH_GAP_S:
+        raise NoResult("the store was not asked until the end of the cell")
+    if unwatched(meta["restored"], looks, meta["end"]) > WATCH_GAP_S:
+        raise NoResult("the store was not asked often enough after the fault")
+    caught = None
+    for w in looks[first:]:
         if w.get("cutoff", w["t"]) > w["t"] - FRESH_S + 0.001:
             raise NoResult("the watch did not count the old lines apart")
         held, final = sum(w["old"].values()), sum(t < w["cutoff"] for t in times.values())
@@ -212,9 +222,6 @@ def catch_up(meta, lines, watch):
             caught = None
         elif caught is None:
             caught = w["until"] - meta["restored"]
-    # Lines can still be on their way after the last question, so it has to be from the end of the cell.
-    if meta["end"] - last > WATCH_GAP_S:
-        raise NoResult("the store was not asked until the end of the cell")
     if caught is None:
         raise NoResult("the store never caught up with what it held in the end")
     return caught
