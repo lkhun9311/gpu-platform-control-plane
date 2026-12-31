@@ -22,7 +22,8 @@
 #                                      Secret control-api-config (application.yaml, jwks.json),
 #                                      Secret control-api-grpc-tls (tls.crt, tls.key)
 #   billing                            Secret billing-db (password), ConfigMap control-api-ca (ca.crt)
-# hack/platform-metered/create-secrets.sh makes all of them on a cluster that lives for one run.
+# billing also mounts the Secret gpu-meter-export-token when it exists, and needs it only once BILLING_GPU_METER_URL is set.
+# hack/platform-metered/create-secrets.sh makes all of the listed ones on a cluster that lives for one run.
 #
 # The control API's and billing's images are placeholders on a name that never resolves, as the operator's and the
 # gateway's are on main and dev.
@@ -129,7 +130,7 @@ patches:
         argocd.argoproj.io/sync-wave: "-1"
 - target:
     kind: Deployment|Service|ServiceAccount|Role|RoleBinding
-    name: control-api|control-api-key-writer
+    name: control-api|control-api-metrics|control-api-key-writer
   patch: |-
     apiVersion: v1
     kind: any

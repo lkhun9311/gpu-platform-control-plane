@@ -98,13 +98,13 @@ def exact_usd(reqs):
 
 def wget():
     u = url()
-    if not u.endswith("/actuator/health/readiness"):
+    if not u.endswith(":8080/readyz"):
         # The credential comes on stdin, and is the one that path takes.
         want = "Basic cm9vdDpmYWtlLWFkbWluLXB3" if "/api/v1/" in u else "Bearer fake-usage-token" if ":8081/" in u else "Bearer sk-fake-key"
         if sys.stdin.readline() != "Authorization: %s\n" % want:
             sys.exit(1)
     post = "--post-data" in args
-    if u.endswith("/actuator/health/readiness"):
+    if u.endswith(":8080/readyz"):
         out("")
     if u.endswith("/api/v1/tenants/load") and not post:
         sys.exit(0 if state("tenant.json") else 1)
