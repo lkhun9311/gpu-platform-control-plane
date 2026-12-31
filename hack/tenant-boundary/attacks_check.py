@@ -138,13 +138,30 @@ EXPLAINED_BY = {
 }
 
 
-def explained(opened, records):
-    """What the opened record says about a deletion that let nothing through."""
+def cut_off(rid, records):
+    """Whether the records of a deletion show the attacker still unable to send, with the target or the control proven good."""
+    def timed_out(name):
+        return name in records and judge("blocked", None, records[name])[0]
+    if REMOVALS[rid][0] == "reached":
+        # The target answered the witness, so only the attacker's side can have dropped the probe.
+        return timed_out(rid) and convergence(rid, records, True)[0]
+    # Here the control is the attacker's own connection to the open witness, before and after the deletion.
+    control = CONVERGENCE[rid][0]
+    return timed_out(control) and timed_out(control + "@" + rid.split("@", 1)[1])
+
+
+def explained(rid, records):
+    """What the opened record says about a deletion that did not show what it should, or nothing where the probes failed otherwise."""
+    if not cut_off(rid, records):
+        return ""
+    opened = EXPLAINED_BY[rid]
     kind, arg = (OPENED[opened][:2] if opened in OPENED else ("reached-exact", "np-witness"))
     through, why = judge(kind, arg, records[opened]) if opened in records else (False, "was not recorded")
+    if through and opened in CONVERGENCE:
+        through, why = convergence(opened, records, True)
     if through:
-        return f"{opened} got through, so the attacker's egress was still closed after its policies were deleted"
-    return f"{opened} did not get through either ({why}), so the attacker's egress is not shown to be the cause"
+        return f"; {opened} got through, so the attacker's egress was still closed after its policies were deleted"
+    return f"; {opened} did not get through either ({why}), so the attacker's egress is not shown to be the cause"
 
 
 REMOVALS = {
@@ -339,7 +356,7 @@ def main():
             if not shut:
                 ok, why = False, f"inconclusive: B's ingress policies were not shown in force again, {B_SHUT}: {seen}"
         if not ok and second and rid in EXPLAINED_BY:
-            why += "; " + explained(EXPLAINED_BY[rid], records)
+            why += explained(rid, records)
         # The original check is shown beside the outcome, so a reader sees that it did turn to FAIL where it should.
         cid = rid.split("@", 1)[0]
         held = judge(CHECKS[cid][0], CHECKS[cid][1], records[rid])[0]

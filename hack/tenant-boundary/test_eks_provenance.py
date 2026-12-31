@@ -462,6 +462,32 @@ class AttacksOnEks(unittest.TestCase):
         self.assertFalse(row["pass"])
         self.assertIn("the attacker's egress is not shown to be the cause", row["observed"])
 
+    def test_egress_is_blamed_only_where_the_probes_show_it(self):
+        second_protocol(self.fx)
+        both, alone = "n-attacker-to-b-engine-pod@without-both", "n-attacker-to-b-engine-pod@without-a-egress"
+        lookup = {"exit": 1, "stdout": "", "stderr": "wget: bad address 'engine-b'"}
+        cut = {"exit": 1, "stdout": "", "stderr": TIMEOUT}
+        whole = [dict(x) for x in self.fx.records]
+        for rid, changes, blamed in (
+            (both, {both: cut}, True),
+            (both, {both: lookup}, False),
+            # The probe got through and only its control failed.
+            (both, {"converge-witness-to-b-engine-pod@without-both": cut}, False),
+            (both, {both: cut, "converge-witness-to-b-engine-pod@without-both": cut}, False),
+            (both, {both: cut, "converge-attacker-to-witness@opened-both": lookup}, False),
+            (alone, {"converge-attacker-to-witness@without-a-egress": cut}, True),
+            (alone, {"converge-attacker-to-witness@without-a-egress": lookup}, False),
+            (alone, {"converge-attacker-to-witness": {"exit": 0, "stdout": "np-witness\n", "stderr": ""},
+                     "converge-attacker-to-witness@without-a-egress": cut}, False),
+        ):
+            with self.subTest(rid=rid, changes=list(changes)):
+                self.fx.records = [dict(x) for x in whole]
+                for name, change in changes.items():
+                    self.fx.record(name).update(change)
+                row = self.removal(rid)
+                self.assertFalse(row["pass"])
+                self.assertEqual("the attacker's egress was still closed" in row["observed"], blamed, row["observed"])
+
     def test_a_double_removal_needs_the_target_shown_open(self):
         second_protocol(self.fx)
         self.fx.record("converge-witness-to-a-engine-pod@without-both").update(exit=1, stdout="", stderr=TIMEOUT)
