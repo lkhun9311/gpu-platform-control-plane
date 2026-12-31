@@ -177,9 +177,14 @@ run k -n "$NS" rollout status "$OPDEP" --timeout=180s || die "operator rollout"
 apply_kustomization config/gateway || die "gateway"
 k -n "$NS" create secret generic gateway-api-keys --from-literal=$KEY=$TENANT >>"$LOG" 2>&1 || die "api keys"
 # Two replicas, so that a cohort's counts are in more than one process and one of them can be replaced.
+# They stop as the replicas of config/gateway-ha do: the base is for a single replica and closes its port at the signal.
+# New connections went to such a Pod for a second after that, and ten requests of one run had no answer.
 # A patch names no version, so the status that the deployment controller writes meanwhile is no conflict.
 run k -n "$NS" patch deploy gateway --type=json \
-  -p '[{"op":"replace","path":"/spec/template/spec/containers/0/image","value":"gateway:'"$TAG"'"},{"op":"replace","path":"/spec/replicas","value":2}]' \
+  -p '[{"op":"replace","path":"/spec/template/spec/containers/0/image","value":"gateway:'"$TAG"'"},{"op":"replace","path":"/spec/replicas","value":2},
+    {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--shutdown-linger=5s"},
+    {"op":"add","path":"/spec/template/spec/containers/0/lifecycle","value":{"preStop":{"sleep":{"seconds":5}}}},
+    {"op":"replace","path":"/spec/template/spec/terminationGracePeriodSeconds","value":45}]' \
   || die "gateway image and replicas"
 run k -n "$NS" rollout status deploy/gateway --timeout=180s || die "gateway rollout"
 # The admission policy that holds the weight and the record for the release identity.
