@@ -79,7 +79,7 @@ MUTANTS = (
     ("a question that failed after the first answer watched", 'if i < first or "held" in w]', 'if i < first or "held" in w or w["t"] < asked[first]["t"] + 60]'),
     ("a store that is starting must answer", 'if i < first or "held" in w]', 'if "held" in w]\n    first = 0'),
     ("an answer that came after the restoration counts as one during the fault", ' and w["until"] <= restored]', ' and w["t"] <= restored]'),
-    ("the cutoff may be now", 'if w.get("cutoff", w["t"]) > w["t"] - FRESH_S + 0.001:', "if False:"),
+    ("the cutoff may be now", 'w.get("cutoff", w["t"]) > w["t"] - FRESH_S + 0.001', "False"),
     ("Prometheus need not answer", 'if answer.get("status") != "success":', 'if False:'),
     ("another gateway's alert counts", '(s["metric"].get("pod") == pod or s["metric"]["alertname"] == "GatewayLogNotChecked")', "True"),
     ("another gateway's gap counts", "if f'gateway Pod \"{pod}\"' in x]", "]"),
