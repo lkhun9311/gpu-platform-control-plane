@@ -8,6 +8,7 @@ import argparse
 import json
 import math
 import sys
+from collections import Counter
 from datetime import datetime
 
 
@@ -114,6 +115,13 @@ def judge(scenario, d):
     gap = silence(rows, begin, end)
     c.add("the client was never silent for more than %d seconds from the start of the release to the last look at its weight" % MAX_SILENCE_S,
           begin < end and gap <= MAX_SILENCE_S, gap)
+
+    # A timeout or a lost connection has status 0 and is no server's answer, so no figure below would count it as a failure.
+    # An answer of another status, or one that names neither deployment, says nothing of the release either.
+    strange = Counter("%s %s" % (r["status"], r["said"]) for r in rows
+                      if not (r["status"] >= 500 or (r["status"] == 200 and r["said"] in ("stable", "candidate"))))
+    figures["unexpectedAnswers"] = dict(strange)
+    c.add("every request was answered, by one of the two deployments or by a server error", not strange, dict(strange))
 
     def answers_after():
         """The answers from three seconds after the last transition."""

@@ -27,6 +27,7 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -558,6 +559,55 @@ func TestStartAbortAndCloseOnAnAPIServer(t *testing.T) {
 	ev.takes = func() { now = now.Add(plan.ProofMaxAge + time.Second) }
 	refused("proofs that aged while the gateways were read", begin("g-2", "g-1", "r1"), "no proof")
 	ev.takes = nil
+
+	// HoldCap admission on either of the two sets the weights aside, so no release begins and a running one stays at its weight.
+	holdCap := &platformv1.InferenceAdmission{Mode: platformv1.AdmissionModeHoldCap, MaxHold: &metav1.Duration{Duration: 5 * time.Second}}
+	admit := func(name string, a *platformv1.InferenceAdmission) {
+		t.Helper()
+		d, _ := state(name)
+		d.Spec.Admission = a
+		if err := cl.Update(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The API server takes HoldCap only on one replica of the engine it was measured on.
+	measured := func(d *platformv1.InferenceDeployment) {
+		d.Spec.Replicas, d.Spec.Model.StorageURI = 1, "hf://Qwen/Qwen2.5-1.5B-Instruct"
+		d.Spec.Image = platformv1.VLLMV0271Image
+		d.Spec.Engine = &platformv1.InferenceEngine{VLLM: &platformv1.VLLMEngine{Profile: platformv1.VLLMProfileV0271A10G, ModelRevision: strings.Repeat("a", 40)}}
+	}
+	create("h", "h-1", measured)
+	time.Sleep(1100 * time.Millisecond)
+	held := create("h", "h-2", measured)
+	for _, name := range []string{"h-1", "h-2"} {
+		admit(name, holdCap)
+		refused("HoldCap on "+name, begin("h-2", "h-1", "r1"), "asks for HoldCap admission")
+		admit(name, nil)
+	}
+	if err := begin("h-2", "h-1", "r1"); err != nil {
+		t.Fatal(err)
+	}
+	look := func(want Action, reason string) {
+		t.Helper()
+		now = now.Add(time.Minute)
+		_, s := state("h-2")
+		ev.rows = nil
+		for _, seq := range []int{s.Seq - 1, s.Seq} {
+			ev.rows = append(ev.rows, Evidence{Epoch: s.Epoch(seq), Backend: string(held.UID), Started: 100, OK: 100, Left: true, CoveredSince: t0.Add(-time.Hour)})
+		}
+		if d, err := dr.Step(ctx, key("h-2")); err != nil || d.Action != want || d.Reason != reason {
+			t.Fatalf("Step = %s (%q), %v; want %s (%q)", d.Action, d.Reason, err, want, reason)
+		}
+	}
+	look(ActionCloseEpoch, ReasonSettling)
+	admit("h-1", holdCap)
+	look(ActionHold, ReasonWeightsSetAside)
+	admit("h-1", nil)
+	admit("h-2", holdCap)
+	look(ActionWait, ReasonWeightsSetAside)
+	admit("h-2", nil)
+	look(ActionAdvance, "")
+	ev.rows = nil
 
 	// A release that completed is closed only when its candidate is the model's one deployment.
 	create("d", "d-1", nil)

@@ -223,9 +223,9 @@ func oracle(s State, in Inputs) Action {
 		return ActionWait
 	}
 	read := allAnswered(in) && nothingLost(s, in)
-	next, mayGoOn := ActionAdvance, in.Budget == BudgetOK && in.OtherBackends == 0 && read && witnessCandidate(s, in)
+	next, mayGoOn := ActionAdvance, in.Budget == BudgetOK && in.OtherBackends == 0 && !in.WeightsSetAside && read && witnessCandidate(s, in)
 	if s.Step == len(s.Plan.Steps)-1 {
-		next, mayGoOn = ActionComplete, in.Budget == BudgetOK && in.OtherBackends == 0 && read
+		next, mayGoOn = ActionComplete, in.Budget == BudgetOK && in.OtherBackends == 0 && !in.WeightsSetAside && read
 	}
 	// A look that would write nothing else writes the failures it read for the first time.
 	quiet := ActionWait
@@ -501,6 +501,7 @@ func TestModelCheckAgainstTheOracle(t *testing.T) {
 			if m == chaotic && r.IntN(30) == 0 {
 				in.OtherBackends = 1
 			}
+			in.WeightsSetAside = m == chaotic && r.IntN(30) == 0
 			// The candidate is asked most of the time, and its answer falls short in one part now and then.
 			if r.IntN(6) > 0 {
 				in.CandidateProof = &Proof{Target: s.Candidate, Artifact: s.CandidateArtifact, Answering: 1 + r.IntN(2), Covered: true,

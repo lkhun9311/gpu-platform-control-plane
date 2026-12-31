@@ -547,6 +547,37 @@ func TestAThirdDeploymentHoldsAStepThatPassedUntilItIsGone(t *testing.T) {
 	}
 }
 
+// Mutation that turns this red: leave the set-aside weights out of what holds a step that passed.
+func TestWeightsThatAreSetAsideHoldAStepThatPassed(t *testing.T) {
+	last := with(settling(), func(s *State) { s.Step, s.Judged, s.Seq = 2, 5, 6 })
+	for name, c := range map[string]struct {
+		from  State
+		epoch string
+		then  Action
+	}{"in the middle": {settling(), "r1.1", ActionAdvance}, "at the end": {last, "r1.5", ActionComplete}} {
+		now := c.from.Since.Add(10 * time.Second)
+		in := Inputs{Now: now, Candidate: cand, Budget: BudgetOK, CandidateProof: candProven(now), StableProof: proven(now), WeightsSetAside: true,
+			Evidence: []Evidence{counts(c.epoch, 100, 100, 0, 0), stillOpen("r1.2", 0, 0, 0, 0), stillOpen("r1.6", 0, 0, 0, 0)}}
+		d := Decide(c.from, in)
+		if d.Action != ActionHold || d.Reason != ReasonWeightsSetAside || d.Next.Weight() != c.from.Weight() {
+			t.Errorf("%s: with the weights set aside the step did %s for %q", name, d.Action, d.Reason)
+			continue
+		}
+		if again := Decide(d.Next, read(in)); again.Action == c.then {
+			t.Errorf("%s: the hold ended while the weights were still set aside", name)
+		}
+		// The way down stays open, because the gateways send the requests to the old revision meanwhile.
+		in.Abort = true
+		if down := Decide(d.Next, read(in)); down.Action != ActionRollBack {
+			t.Errorf("%s: an abort did %s for %q, want %s", name, down.Action, down.Reason, ActionRollBack)
+		}
+		in.Abort, in.WeightsSetAside = false, false
+		if d = Decide(d.Next, read(in)); d.Action != c.then {
+			t.Errorf("%s: once the weights applied again the step did %s for %q, want %s", name, d.Action, d.Reason, c.then)
+		}
+	}
+}
+
 // read is the inputs with every gateway process read.
 func read(in Inputs) Inputs {
 	in.Gateways = both

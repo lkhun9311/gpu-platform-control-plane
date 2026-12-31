@@ -175,7 +175,7 @@ A test on a real API server takes each of these rights away in turn and sees the
 
 | Call | Does | Refused when |
 |---|---|---|
-| start | writes the first weight and the record in one update | either object lacks the label, carries a record or a weight, the candidate is not the younger, the model has a third deployment, either proof does not hold, or a gateway replica could not be read |
+| start | writes the first weight and the record in one update | either object lacks the label, carries a record or a weight, the candidate is not the younger, the model has a third deployment, either object asks for `HoldCap` admission, either proof does not hold, or a gateway replica could not be read |
 | run, after a restart | goes on from the record; holds nothing else | either object no longer carries the label: nothing is written until it does |
 | abort | rolls back once the old revision is proven, and until then freezes with the rollback owed | the release is over, or owes a rollback already |
 | close | removes the weight and the record of a completed release | the release did not complete, or the model has another deployment |
@@ -212,6 +212,7 @@ The candidate must be the younger deployment because the gateway orders a model'
 | Old revision broken too | frozen with `rollback-target-unproven`, no switching back and forth |
 | Candidate's spec changed after it was evaluated | the gateway gives it nothing at once, and the controller records a failure |
 | Budget calculator down | `unknown`: held |
+| Either deployment asks for `HoldCap` admission during a release | the gateway applies no weight: a step that passed is held with `weights-set-aside` until neither asks for it, and an abort still rolls back |
 
 The changed candidate is the one case where traffic returns to the old revision without a proof.
 The other choice is to serve an artifact nobody evaluated, and #1016 asks that it gets no traffic.
@@ -311,6 +312,7 @@ The design and the diff were each read by a second engine that was asked to refu
 - The guard is one object's version, so a third deployment made while a start or a rollback is decided is seen at the next look and not by the write itself.
 - A gateway remembers the 512 epochs a model last left.
 - While a model has a weighted backend its routing policy is not applied, and with a `HoldCap` backend the weights are not applied.
+- `HoldCap` admission is looked for on the two objects at each look; one that was turned on and off again between two looks is not seen, and the step then rests on the requests its cohort did get.
 - The controller's and the gateway's clocks are compared for coverage; skew is not measured.
 - Looking often for a failure raises the chance of a false one; that errs towards the old revision.
 - A freeze for want of evidence is left by an abort only; there is no call that takes it forward.

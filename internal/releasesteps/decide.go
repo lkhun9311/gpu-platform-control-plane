@@ -118,6 +118,9 @@ const (
 	ReasonBudgetUnknown    = "budget-unknown"
 	// ReasonOtherBackend holds a release while the model has a deployment that is neither its candidate nor its old revision.
 	ReasonOtherBackend = "other-backend"
+	// ReasonWeightsSetAside holds a release while the candidate or the old revision asks for HoldCap admission.
+	// A gateway then keeps the old order of the backends and applies no weight, so the next weight would be a number on the object only.
+	ReasonWeightsSetAside = "weights-set-aside"
 	// ReasonEvidenceUnread keeps a held release where it is while a gateway replica cannot be read.
 	ReasonEvidenceUnread = "evidence-unread"
 	// ReasonCandidateUnproven holds a passed step whose candidate was not shown to answer with its artifact still.
@@ -279,6 +282,8 @@ type Inputs struct {
 	CandidateProof *Proof
 	// OtherBackends counts the model's backends that are neither the candidate nor the old revision as it was when the release began.
 	OtherBackends int
+	// WeightsSetAside says the candidate or the old revision asks for what makes a gateway apply no weight.
+	WeightsSetAside bool
 	// Gateways names every gateway process the evidence was read from.
 	Gateways []string
 	// Abort says a person asked for the candidate's traffic to be taken away.
@@ -572,6 +577,9 @@ func (s State) goOn(in Inputs, v Verdict, whole bool) Decision {
 	// The requests that the candidate does not get may go to a deployment nobody judged, and a completed release would say that the model is served by what passed.
 	case in.OtherBackends != 0:
 		reason = ReasonOtherBackend
+	// The cohort may hold enough requests from before the weights were set aside, and still the candidate gets none now.
+	case in.WeightsSetAside:
+		reason = ReasonWeightsSetAside
 	case in.Budget == BudgetSpent:
 		reason = ReasonBudgetSpent
 	case in.Budget != BudgetOK:

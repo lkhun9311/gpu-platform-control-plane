@@ -126,6 +126,12 @@ func (dr *Driver) write(ctx context.Context, cand *platformv1.InferenceDeploymen
 	return dr.Client.Update(ctx, out)
 }
 
+// setsWeightsAside reports whether the deployment asks for HoldCap admission, with which a gateway applies no weight to its model.
+// The spec alone is read: a gateway follows it once the engine is capped, so this holds a release a little before the weights stop and never after.
+func setsWeightsAside(d *platformv1.InferenceDeployment) bool {
+	return d.Spec.Admission != nil && d.Spec.Admission.Mode == platformv1.AdmissionModeHoldCap
+}
+
 // others counts the model's backends in the namespace that are neither of the two.
 // An object made again under the old revision's name is another backend, and so is the old revision once its image or model was changed in place.
 // Nobody asked either what it serves, and it takes the requests that the candidate does not get.
@@ -168,6 +174,9 @@ func (dr *Driver) Begin(ctx context.Context, candidate types.NamespacedName, sta
 		}
 		if d.Labels[OwnerLabel] != OwnerValue {
 			return State{}, fmt.Errorf("%s does not carry the label %s=%s, so its weight would not be held for the release identity", d.Name, OwnerLabel, OwnerValue)
+		}
+		if setsWeightsAside(d) {
+			return State{}, fmt.Errorf("%s asks for HoldCap admission, and the gateways apply no weight to a model with such a deployment", d.Name)
 		}
 	}
 	// The candidate is the younger of the two.
@@ -305,7 +314,8 @@ func (dr *Driver) step(ctx context.Context, candidate types.NamespacedName, abor
 			return Decision{Action: ActionWait, Next: s}, fmt.Errorf("%w: %s does not carry the label %s=%s", ErrNotOwned, d.Name, OwnerLabel, OwnerValue)
 		}
 	}
-	in := Inputs{Candidate: IdentityOf(&cand), Budget: BudgetUnknown, Abort: abort}
+	in := Inputs{Candidate: IdentityOf(&cand), Budget: BudgetUnknown, Abort: abort,
+		WeightsSetAside: setsWeightsAside(&cand) || setsWeightsAside(&stable)}
 	if in.OtherBackends, err = dr.others(ctx, &cand, s.Stable); err != nil {
 		return Decision{Action: ActionWait, Next: s}, err
 	}

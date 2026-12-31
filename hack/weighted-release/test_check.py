@@ -163,6 +163,19 @@ class CheckTest(unittest.TestCase):
             unproven_run(d, failing=False)
             self.assertEqual(self.failed(check.judge("unproven", d)), ["a client request failed after the old revision was stopped and before the release froze"])
 
+    # Mutation that turns this red: take a status of 0 or a word nobody was given for an answer.
+    def test_a_request_without_an_answer_fails_every_scenario(self):
+        name = "every request was answered, by one of the two deployments or by a server error"
+        for run, scenario in ((good_run, "good"), (resume_run, "resume"), (failing_run, "failing"), (frozen_run, "evidence"), (unproven_run, "unproven")):
+            for change in ({"status": 0, "said": "TimeoutError"}, {"status": 429, "said": ""}, {"status": 200, "said": ""}):
+                with self.subTest(scenario=scenario, **change), tempfile.TemporaryDirectory() as d:
+                    run(d)
+                    rows = check.lines(d + "/rows.jsonl")
+                    # A good answer of the first two seconds, which no check of a single window speaks about.
+                    next(r for r in rows[5:] if r["status"] == 200).update(change)
+                    write(d, "rows.jsonl", rows)
+                    self.assertIn(name, self.failed(check.judge(scenario, d)))
+
     # Mutation that turns this red: drop stable_again from the evidence scenario.
     def test_a_frozen_release_without_traffic_after_its_rollback_fails(self):
         with tempfile.TemporaryDirectory() as d:
