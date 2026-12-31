@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# The operator as config/operator installs it, with the GPU meter and its export on.
+# hack/gpu-invoice-kind.sh applies it on a kind cluster with simulated GPUs, after creating the token Secret.
+# The namespace is repeated here because the component's Service is added at this layer, after the base set its own.
+namespace: gpu-platform-control-plane-system
+resources:
+  - ../operator
+components:
+  - ../gpu-meter

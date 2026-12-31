@@ -8,6 +8,8 @@ import java.time.Instant
 import java.time.format.DateTimeParseException
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.Authentication
+import org.springframework.transaction.annotation.Isolation
+import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestParam
@@ -33,7 +35,27 @@ data class InvoiceView(
     val byModel: List<ModelView>,
     val byAccuracy: List<AccuracyView>,
     val settlements: List<Decision>,
+    val gpu: GpuView?,
 )
+
+/**
+ * The invoice's GPU time, a part of its own beside the token lines; null when GPU time was not rated for it.
+ * Null is not zero: a window that was rated and held no GPU has a view with zero seconds.
+ * Its amount is part of amountUsdExact, which is the sum of byModel, of this and of the settlements.
+ * gpuSeconds is exact, GPU-nanoseconds written as a decimal.
+ */
+data class GpuView(
+    val gpuClass: String,
+    /** The version the GPU figures were rated at; another one than the invoice's means they are to be rated again. */
+    val priceVersion: Long,
+    val lines: Long,
+    val gpuSeconds: String,
+    val amountUsdExact: String,
+    val byEvidence: List<GpuEvidenceView>,
+)
+
+/** The GPU lines of one kind of evidence for when the pod stopped holding its GPUs. */
+data class GpuEvidenceView(val evidence: String, val lines: Long, val gpuSeconds: String, val amountUsdExact: String)
 
 /** A decision in what the reader may see of it, so a field added to one kind reaches no reader of the other. */
 sealed interface Decision
@@ -86,13 +108,20 @@ data class WindowView(
 /** How many windows one answer lists; a setting, not a measurement. */
 const val MAX_WINDOWS = 200
 
+/** Decimal places from nanoseconds to seconds. */
+private const val NANOS_SCALE = 9
+
 /** Read-only: invoices are written by rateUsageJob alone. */
 @RestController
 class InvoiceController(private val store: InvoiceStore, private val fx: FxRates, private val access: Access) {
 
     /**
+     * The answer is put together from several queries, and a rating run can commit between any two of them.
+     * They therefore read one snapshot, which Postgres gives at REPEATABLE READ and not at its default isolation.
+     *
      * @param window the ISO-8601 interval `<from>/<to>`, both instants, as the job was run with
      */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     @GetMapping("/invoices/{tenant}")
     fun invoice(@PathVariable tenant: String, @RequestParam window: String, auth: Authentication?): InvoiceView {
         if (!access.canRead(auth, tenant)) {
@@ -129,6 +158,16 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
                 } else {
                     TenantSettlementView(it.uncountedRequests, usd, it.settledAt.toString())
                 }
+            },
+            gpu = store.gpuRating(key)?.let { rated ->
+                GpuView(
+                    rated.gpuClass,
+                    rated.priceVersion,
+                    rated.lines,
+                    seconds(java.math.BigInteger.valueOf(rated.gpuNanos)),
+                    rated.usdExact.toPlainString(),
+                    store.gpuEvidenceSubtotals(key).map { GpuEvidenceView(it.evidence, it.lines, seconds(it.gpuNanos), it.usd.toPlainString()) },
+                )
             },
         )
     }
@@ -183,6 +222,10 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
             line = line?.let { LineView(it.outcome, it.accuracy, it.inputTokens, it.outputTokens, it.usd.toPlainString()) },
         )
     }
+
+    /** GPU-nanoseconds as GPU-seconds, exact: the point is moved and nothing is rounded. */
+    private fun seconds(gpuNanos: java.math.BigInteger): String =
+        java.math.BigDecimal(gpuNanos, NANOS_SCALE).stripTrailingZeros().toPlainString()
 
     private fun parse(tenant: String, window: String): InvoiceKey {
         val parts = window.split('/')

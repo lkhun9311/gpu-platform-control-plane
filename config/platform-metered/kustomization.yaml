@@ -1,0 +1,149 @@
+# The metered platform in one place: the replicated gateway with a ledger on every replica, the store the replicas
+# share, the control API, billing, and the database of each.
+#
+# Nothing here is a second copy.
+# The gateway is config/gateway-ha-metered, and the control API and billing are the manifests their rehearsals apply
+# (services/control-api/deploy), with the three placeholders those scripts fill with sed replaced here.
+# config/argocd-metered deploys this directory as one Application, and config/platform-metered-kind names locally
+# built images for a kind cluster.
+#
+# Order: every object carries a sync wave, and Argo CD waits for one wave to be healthy before it applies the next.
+#   -2  the namespaces
+#   -1  both databases and the shared store
+#    0  the control API, which migrates its schema while it starts and is ready only afterwards
+#    1  the gateway replicas and billing's CronJob
+# So a database is up before what reads it, and the control API's schema is whole before a replica can be read.
+# Billing migrates its own schema at the start of every run, before it rates anything.
+# hack/test/check-platform-metered.sh holds the order, and fails on an object that has no wave.
+#
+# What has to exist before this is applied, because none of it may be in Git:
+#   gpu-platform-control-plane-system  Secret gateway-api-keys, Secret gateway-usage-token (token)
+#   control-api                        Secret control-api-db (password), Secret usage-token (token),
+#                                      Secret control-api-config (application.yaml, jwks.json),
+#                                      Secret control-api-grpc-tls (tls.crt, tls.key)
+#   billing                            Secret billing-db (password), ConfigMap control-api-ca (ca.crt)
+# hack/platform-metered/create-secrets.sh makes all of them on a cluster that lives for one run.
+#
+# The control API's and billing's images are placeholders on a name that never resolves, as the operator's and the
+# gateway's are on main and dev.
+# No workflow publishes those two images yet, so on a cluster that pulls from a registry they have to be set by hand.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../gateway-ha-metered
+- ../../services/control-api/deploy
+- redis.yaml
+images:
+- name: control-api
+  newName: pinned-on-deploy-branch.invalid/gpu-platform-control-api
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+- name: billing
+  newName: pinned-on-deploy-branch.invalid/gpu-platform-billing
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+# The digest postgres:16-alpine had when this was written, because the tag moves and a database must not change by itself.
+- name: postgres
+  digest: sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+patches:
+# --- the three placeholders the rehearsal scripts fill with sed.
+- target:
+    kind: Role|RoleBinding
+    name: control-api-key-writer
+  patch: |-
+    - op: replace
+      path: /metadata/namespace
+      value: gpu-platform-control-plane-system
+- target:
+    kind: Deployment
+    name: control-api
+    namespace: control-api
+  patch: |-
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: control-api
+      namespace: control-api
+    spec:
+      template:
+        spec:
+          containers:
+          - name: control-api
+            # Never is for an image loaded into a kind node by hand; a cluster with a registry has to pull.
+            imagePullPolicy: IfNotPresent
+            env:
+            - name: CONTROL_API_KEY_SNAPSHOT_NAMESPACE
+              value: gpu-platform-control-plane-system
+- target:
+    kind: CronJob
+    name: billing-rate
+  patch: |-
+    - op: replace
+      path: /spec/jobTemplate/spec/template/spec/containers/0/imagePullPolicy
+      value: IfNotPresent
+# The rehearsal reaches the control API through a node port; here nothing outside the cluster does.
+- target:
+    kind: Service
+    name: control-api
+  patch: |-
+    - op: replace
+      path: /spec/type
+      value: ClusterIP
+    - op: remove
+      path: /spec/ports/0/nodePort
+# --- the storage.
+# The EKS cluster marks no StorageClass as default, so a claim that names none waits there for ever.
+# config/storage declares this one, and the root's gpu-platform-storage deploys it before the platform.
+# Its reclaim policy is Delete, so whoever deletes a claim deletes the ledger or the database on it.
+- target:
+    kind: PersistentVolumeClaim
+    name: postgres|billing-postgres
+  patch: |-
+    - op: add
+      path: /spec/storageClassName
+      value: queuelab-gp3
+- target:
+    kind: StatefulSet
+    name: gateway
+  patch: |-
+    - op: add
+      path: /spec/volumeClaimTemplates/0/spec/storageClassName
+      value: queuelab-gp3
+# --- the order.
+- target:
+    kind: Namespace
+  patch: |-
+    apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: any
+      annotations:
+        argocd.argoproj.io/sync-wave: "-2"
+- target:
+    kind: Deployment|Service|PersistentVolumeClaim|NetworkPolicy
+    name: postgres|billing-postgres|gateway-redis
+  patch: |-
+    apiVersion: v1
+    kind: any
+    metadata:
+      name: any
+      annotations:
+        argocd.argoproj.io/sync-wave: "-1"
+- target:
+    kind: Deployment|Service|ServiceAccount|Role|RoleBinding
+    name: control-api|control-api-key-writer
+  patch: |-
+    apiVersion: v1
+    kind: any
+    metadata:
+      name: any
+      annotations:
+        argocd.argoproj.io/sync-wave: "0"
+- target:
+    kind: StatefulSet|Service|ServiceAccount|Role|RoleBinding|ClusterRole|ClusterRoleBinding|PodDisruptionBudget|CronJob
+    name: gateway|gateway-replicas|gateway-role|gateway-rolebinding|gateway-secret-reader|gateway-secret-reader-binding|billing|billing-rate
+  patch: |-
+    apiVersion: v1
+    kind: any
+    metadata:
+      name: any
+      annotations:
+        argocd.argoproj.io/sync-wave: "1"

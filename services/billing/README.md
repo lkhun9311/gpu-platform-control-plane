@@ -93,8 +93,73 @@ An invoice with no line yet follows the price version of the run, so a window th
 is rated once a version that lists the model is configured.
 An invoice that holds lines is retried at the version of those lines, and lines rated at one version are refused once
 the invoice names another.
-`--from=<instant> --to=<instant>` rate another window, for a day the schedule missed, and `--tenant=<name>` narrows the
-run; the manifest's comment has the kubectl command.
+`--from=<instant> --to=<instant>` rate another window and nothing else, and `--tenant=<name>` narrows the run; the
+manifest's comment has the kubectl command.
+
+### A night that never ran
+
+Each tenant has a stored billing start day (`tenant_billing_starts`), the first UTC day it is billed for.
+A scheduled run writes it from `BILLING_RUN_START_DAY` for a tenant that has none, and refuses a tenant that has neither.
+After its own day the run rates every closed UTC day since the start day that no invoice meets, oldest first, and then
+the invoices that are not final.
+So a day whose night never ran gets its invoice from the next night that does, and a second run finds nothing to do.
+
+| Rule | Where it is enforced |
+|---|---|
+| No invoice begins before the tenant's start day | trigger `invoices_not_before_billing_start` |
+| The start day moves only earlier and is never deleted | triggers on `tenant_billing_starts` |
+| An invoice never changes its tenant or window | trigger `invoices_key_is_fixed` |
+| Two runs cannot make two invoices for one day | the primary key, the exclusion constraint and the JobRepository |
+
+A day that an invoice covers only in part is not rated: the run names it and exits non-zero until the rest is rated
+with `--from` and `--to`.
+A not-final invoice is retried while its window, or the day it was made, is inside `BILLING_RUN_RETRY_OPEN_FOR`.
+To bill earlier days, move the day back: `UPDATE tenant_billing_starts SET start_day = '2026-11-01' WHERE tenant_id = 'load'`.
+The catch-up has no limit on how far back it reaches, and a backlog longer than the Pod's deadline continues the next night.
+
+### GPU time
+
+With `BILLING_GPU_METER_URL` set, a run reads the operator's GPU meter export for the tenant and window before it rates
+any token row, and writes one line per pod that held GPUs in the window (`invoice_gpu_lines`).
+A line is the pod's GPUs times the nanoseconds it held them inside the window times the price of its GPU class in USD
+per GPU-second (`gpu_prices`, at most nine decimal places), which is exact at eighteen places.
+The invoice's exact amount is the sum of its token lines, its GPU lines and its settlements, and it is rounded once.
+`GET /invoices/{tenant}` answers the GPU part under `gpu`, with subtotals by the evidence for each pod's end.
+
+The window is not rated, and the invoice stays open with every reason recorded by name, when:
+
+- the meter's coverage does not hold the window from end to end, so a stretch it did not record is never read as zero;
+- the meter saw a pod it could not time, or a row has no end and nothing vouches for it at the window's end;
+- the GPU class has no price in the invoice's price version.
+
+A retry reads the ledger again, so the invoice finalizes once the ledger covers the window.
+A stretch the ledger never recorded stays a refusal: there is no decision yet by which an administrator closes such a
+window, as there is for token rows that were lost.
+The GPU class is the resource name the meter counts (`nvidia.com/gpu`), which is all the ledger supplies today.
+Without the URL no GPU time is rated: the invoice's GPU figures are NULL and `gpu` is null, which is not zero.
+An invoice that was final before the URL was set stays as it is.
+An open invoice that holds GPU lines of an earlier attempt is not made final by a run without the URL.
+GPU lines do not hold an invoice at its price version: a run at another version, with the meter configured, removes them
+and rates them again.
+A price version that invoices already use can still gain the price of a GPU class it lacks; no price is ever rewritten.
+
+| Rule | Where it is enforced |
+|---|---|
+| A line's amount is its GPU-nanoseconds times its price | CHECKs on `invoice_gpu_lines` |
+| A rating's coverage holds its window | CHECK on `invoice_gpu_ratings` |
+| A final invoice's GPU figures are the sums of its lines | trigger `invoices_gpu_figures_match_lines` |
+| The GPU rows of a final invoice do not change | triggers on `invoice_gpu_lines` and `invoice_gpu_ratings` |
+| A GPU price is not changed once written | trigger on `gpu_prices` |
+
+`hack/gpu-invoice-kind.sh` rehearses a held GPU and a dropped stretch on kind with simulated GPUs.
+
+## Metrics
+
+Billing exports none, and Prometheus has no monitor for it.
+It is deployed as a CronJob that opens no HTTP port and exits when the day is rated, so a scrape would have nothing to reach.
+A run's result is its exit code, the Job's status and the reconciliation row in billing's database.
+The invoice API answers only where the image is started as a web service, which no shipped manifest does; a deployment that
+does so needs a metrics port of its own first, as the control API has.
 
 ## What CI runs
 
@@ -118,7 +183,7 @@ Each command below is the one a workflow job runs, from the directory shown.
 
 ## Tests
 
-81 tests: `SettledWindowTest` (7, a window closed by an administrator's decision), `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (17), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
-`InvoiceApiTest` (9), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
+119 tests: `GpuInvoiceTest` (12, GPU lines, refusals and frozen rows against Postgres), `GpuRatingTest` (8, the rating rules), `GpuMeterContractTest` (4, the operator's golden page and the HTTP source), `MissedDayCatchUpTest` (13, a night that never ran and the billing start day), `SettledWindowTest` (7, a window closed by an administrator's decision), `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (17), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
+`InvoiceApiTest` (9), `InvoiceSnapshotTest` (1, one answer from one database snapshot), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
 `StaleAfterDeadlineTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.

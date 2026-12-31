@@ -40,6 +40,8 @@ crd:WorkloadRun#status.recoveredAtSeconds	a part of the drawn verdict
 crd:WorkloadRun#status.relapsedAtSeconds	a part of the drawn verdict
 crd:WorkloadRun#status.startedAt	bookkeeping of one observation
 crd:WorkloadRun#status.targetUID	bookkeeping of one observation
+k8s:config/argocd-metered/platform.yaml#Application/gpu-platform-metered	the metered install, which takes the place of the drawn gateway Application
+k8s:config/argocd-metered/root.yaml#Application/gpu-platform-metered-root	the root of the metered install, in place of the drawn root
 k8s:config/argocd/device-plugin.yaml#Application/gpu-platform-device-plugin	the simulated GPU, off while a real GPU node is up
 k8s:config/argocd/samples.yaml#Application/gpu-platform-samples	example objects, synced by hand
 k8s:config/argocd/storage.yaml#Application/gpu-platform-storage	one StorageClass for the EBS volumes
@@ -101,6 +103,7 @@ go:internal/incident	a command line reader of the logs, the usage ledger and the
 go:internal/ledger	the operations ledger, projected once by hand
 go:internal/queuelab	scores the queue studies
 go:internal/sloledger	the arithmetic of that scorer; nothing drawn reads its budget state yet
+k8s:config/platform-metered/redis.yaml#Deployment/gateway-redis	the store the replicated gateway of the metered install shares
 k8s:config/webhook-component/manager_webhook_volume_patch.yaml#Deployment/controller-manager	a patch of the drawn operator
 tf:bootstrap/aws_ecr_lifecycle_policy	identity and data protection, drawn on its own later
 tf:bootstrap/aws_iam_role_policy_attachment	identity and data protection, drawn on its own later

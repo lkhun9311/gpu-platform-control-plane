@@ -216,7 +216,7 @@ spec:
             - {name: CONTROL_API_KEY_SNAPSHOT_ENABLED, value: "false"}
             - {name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "file:/etc/control-api/"}
           ports: [{name: http, containerPort: 8080}, {name: grpc, containerPort: 9090}]
-          readinessProbe: {httpGet: {path: /actuator/health/readiness, port: http}, periodSeconds: 2}
+          readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 2}
           volumeMounts:
             - {name: config, mountPath: /etc/control-api, readOnly: true}
             - {name: grpc-tls, mountPath: /etc/control-api-tls, readOnly: true}

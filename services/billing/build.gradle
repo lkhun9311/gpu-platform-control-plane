@@ -97,7 +97,7 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-// Two tests read files from outside this project, the session script and the CronJob manifest.
+// Three tests read files from outside this project: the session script, the CronJob manifest and the page the operator's Go tests pin.
 // Gradle would keep an old pass when one of them changes, so it is told to run the tests each time.
 tasks.named('test') {
     doNotTrackState('tests read files outside the project')

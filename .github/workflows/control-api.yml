@@ -3,7 +3,7 @@ name: Control API
 # internal/usage writes the export this service reads, and GatewayExportContractTest reads its golden, so a change
 # there runs this suite too.
 # The tests also read the controller's Go files and goldens, the engine's flags, two served revision designs and the
-# incident collector's configuration.
+# incident collector's configuration, and the ServiceMonitor that scrapes the service.
 # The path filter spares a pull request that touches nothing here; a push to dev or main runs everything.
 # So a file this filter forgets is caught at the merge and not never.
 on:
@@ -22,6 +22,8 @@ on:
       - docs/superpowers/specs/2026-12-26-served-revision-check-design.md
       - docs/superpowers/specs/2026-12-28-triton-served-revision-design.md
       - config/incident-logs/collector-config.yaml
+      - config/prometheus/control_api_monitor.yaml
+      - config/prometheus/kustomization.yaml
 
 permissions: {}
 

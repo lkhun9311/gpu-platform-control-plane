@@ -49,9 +49,6 @@ public class UsageSettlementService implements SettleUsageUseCase {
         Decision d = checked(decision);
         // Both bounds are the caller's own, because a defaulted one would settle a window no invoice has.
         UsageWindow window = UsageWindow.of(d.from(), d.to());
-        if (!window.isKeptExactly()) {
-            throw new InvalidRequestException("from and to have at most 6 decimal places in their seconds");
-        }
         tenants.require(tenant);
         if (d.gapKey() != null) {
             requireSettleable(d, window);

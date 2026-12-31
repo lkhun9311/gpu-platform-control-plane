@@ -84,6 +84,45 @@ func TestAContainerThatNeverStartedDoesNotVoidThePoll(t *testing.T) {
 	}
 }
 
+// A pod that only failed to start used no GPU, so it must leave no record that refuses its windows once it is gone.
+// An attempt the status does not account for may have held devices, whatever the other containers show.
+// Mutations that turn this red: record any pod with a run and no start again, or count a running container at the epoch as shown.
+func TestAPodIsUnplacedOnlyForAnAttemptItsStatusDoesNotAccountFor(t *testing.T) {
+	waiting := corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}
+	failed := corev1.ContainerState{Terminated: startError()}
+	noStart := corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{FinishedAt: mt(5)}}
+	once := corev1.ContainerStatus{Name: "main", State: waiting, LastTerminationState: failed}
+	for name, tc := range map[string]struct {
+		init, main []corev1.ContainerStatus
+		want       Skip
+	}{
+		"one failed start, waiting":             {nil, []corev1.ContainerStatus{once}, SkipNotStarted},
+		"two failed starts, both shown":         {nil, []corev1.ContainerStatus{{Name: "main", RestartCount: 1, State: failed, LastTerminationState: failed}}, SkipNotStarted},
+		"failed init container, main untouched": {[]corev1.ContainerStatus{once}, []corev1.ContainerStatus{{Name: "main"}}, SkipNotStarted},
+		"an earlier attempt not shown":          {nil, []corev1.ContainerStatus{{Name: "main", RestartCount: 1, State: waiting, LastTerminationState: failed}}, SkipStartLost},
+		"a finish without a start":              {nil, []corev1.ContainerStatus{{Name: "main", State: waiting, LastTerminationState: noStart}}, SkipStartLost},
+		"a second container lost its start":     {nil, []corev1.ContainerStatus{once, {Name: "side", State: noStart}}, SkipStartLost},
+		"running since the epoch": {nil, []corev1.ContainerStatus{{Name: "main",
+			State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: epochStart}}}}, SkipStartLost},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := gpuPod("ns-a", "p", "uid-1", 1, 0)
+			p.Status.Phase = corev1.PodPending
+			p.CreationTimestamp = mt(1)
+			p.Status.InitContainerStatuses, p.Status.ContainerStatuses = tc.init, tc.main
+			r := newRig(t, policy("a", "team-a", "ns-a"), p)
+			res := r.pollAt(10)
+			want := 0
+			if tc.want == SkipStartLost {
+				want = 1
+			}
+			if res.Skipped[tc.want] != 1 || res.Unplaced != want {
+				t.Fatalf("skipped %v unplaced %d, want %s and %d", res.Skipped, res.Unplaced, tc.want, want)
+			}
+		})
+	}
+}
+
 // A row the ledger's own constraints refuse is left out and named, and the rest of the list is recorded.
 // Mutation that must turn this red: return the constraint error from Apply as before.
 func TestApplyRecordsTheRestOfAListWhenTheLedgerRefusesOneRow(t *testing.T) {

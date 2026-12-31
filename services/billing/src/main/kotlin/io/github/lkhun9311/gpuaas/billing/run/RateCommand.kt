@@ -6,6 +6,7 @@ import io.github.lkhun9311.gpuaas.billing.config.BillingProperties
 import io.github.lkhun9311.gpuaas.billing.persistence.InvoiceStore
 import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -23,11 +24,12 @@ import org.springframework.stereotype.Component
  * The CronJob's entry: rate one window for each tenant, then exit.
  *
  * With no arguments the window is the previous whole UTC day and the tenants are billing.run.tenants.
- * Such a run then rates again every window of those tenants from the last billing.run.retry-open-for whose invoice an
- * earlier run left not final, because the schedule gives a day only its own night and a failed night was otherwise
- * never rated; a day with no invoice at all, which no run attempted, is still rated by hand.
- * `--from=<instant> --to=<instant>` rate another window, so a day the schedule missed can be rated by hand, and
- * `--tenant=<name>` (repeatable) narrows the run to those tenants.
+ * Such a run then rates every closed UTC day since the tenant's stored start day that no invoice meets, which is how a
+ * night that never ran is made up by a later one.
+ * Last it rates again every window of those tenants from the last billing.run.retry-open-for whose invoice an earlier
+ * run left not final, because the schedule gives a day only its own night and a failed night was otherwise never rated.
+ * `--from=<instant> --to=<instant>` rate another window and nothing else, and `--tenant=<name>` (repeatable) narrows
+ * the run to those tenants.
  * A tenant whose window is already rated counts as done, so a repeated or overlapping trigger is harmless.
  * A tenant whose last attempt failed is restarted by the same launch, because the parameters name the same JobInstance.
  * A tenant whose last attempt died while STARTED is released first by [RateLauncher], under the condition it states.
@@ -45,11 +47,40 @@ class RateCommand(
     private val log = LoggerFactory.getLogger(javaClass)
     private var failed = 0
 
+    /** The tenants a scheduled run did not rate because no start day is known for them. */
+    val refused = mutableListOf<String>()
+
+    /** The days a scheduled run could not rate whole because an invoice covers a part of them. */
+    val partlyCovered = mutableListOf<Pair<String, LocalDate>>()
+
     override fun run(args: ApplicationArguments) {
-        val planned = plan(args, props, clock)
+        val scheduled = !args.containsOption("from")
+        var planned = plan(args, props, clock)
+        val starts = if (scheduled) billingStarts(planned.map { it.key.tenant }) else emptyMap()
+        // Only a tenant known to have no start day is left out.
+        // One whose start day could not be read goes by the configured day, and is left out when there is none.
+        // A day before the start is not owed, and the database would refuse it and fail every night until the first billed day.
+        // The database knows no start day when it was the write of the first one that failed, so the configured start
+        // stands in for it here; the next run that stores the day rates what was skipped.
+        planned = planned.filter {
+            val start = (starts[it.key.tenant] ?: props.run.startDay)?.atStartOfDay()?.toInstant(ZoneOffset.UTC)
+            it.key.tenant !in refused && !(scheduled && start != null && it.key.from.isBefore(start))
+        }
         // The run's own day goes first, so a backlog of earlier windows cannot use up the Pod's deadline before it, and a
         // failure to read that backlog cannot keep the day from being rated.
-        launch(planned)
+        launch(if (scheduled) planned.filterNot(::heldByOthers) else planned)
+        if (planned.isEmpty()) {
+            return
+        }
+        // Days no run ever attempted come before the retries, oldest first: a retry has had its night, and these have not.
+        val missed = try {
+            missed(planned, starts)
+        } catch (e: Exception) {
+            log.error("the days that have no invoice could not be read", e)
+            failed++
+            emptyList()
+        }
+        launch(missed)
         val earlier = try {
             owed(args, planned)
         } catch (e: Exception) {
@@ -58,6 +89,83 @@ class RateCommand(
             emptyList()
         }
         launch(earlier)
+    }
+
+    /**
+     * The stored start day of each tenant, written from billing.run.start-day for a tenant that has none.
+     * A tenant with neither is refused by name and left out.
+     * Taking the first night that happens to run as its start would hide every night before it that did not, which is
+     * the hole the start day exists to close.
+     */
+    private fun billingStarts(tenants: List<String>): Map<String, LocalDate> {
+        val starts = mutableMapOf<String, LocalDate>()
+        for (tenant in tenants) {
+            try {
+                val start = store.billingStart(tenant) ?: props.run.startDay?.let { store.ensureBillingStart(tenant, it) }
+                if (start == null) {
+                    log.error("tenant {} has no billing start day; set billing.run.start-day, nothing of it is rated", tenant)
+                    refused += tenant
+                    failed++
+                } else {
+                    starts[tenant] = start
+                }
+            } catch (e: Exception) {
+                log.error("the billing start day of tenant {} could not be read", tenant, e)
+                failed++
+                // With no configured day either, nothing says that the day is owed, and an invoice for it would become the tenant's first day.
+                if (props.run.startDay == null) {
+                    refused += tenant
+                }
+            }
+        }
+        return starts
+    }
+
+    /**
+     * Whether invoices of other windows already hold all or a part of the run's own day, which then cannot be rated whole.
+     * A day they hold in full needs nothing, and a day they hold in part is named and fails the run.
+     * When the invoices cannot be read the day is tried, because the database refuses it if it overlaps.
+     */
+    private fun heldByOthers(params: RateParams): Boolean {
+        val key = params.key
+        val windows = try {
+            store.windowsMeeting(key.tenant, key.from, key.to)
+        } catch (e: Exception) {
+            log.error("the invoices that meet the day of {} could not be read", key.tenant, e)
+            return false
+        }
+        // An invoice of the day itself is the one this run opens or finishes.
+        val held = windows.isNotEmpty() && (key.from to key.to) !in windows
+        if (held) {
+            owedDays(key.from, key.to, windows).partlyCovered.forEach { namePartlyCovered(key.tenant, it) }
+        }
+        return held
+    }
+
+    private fun namePartlyCovered(tenant: String, day: LocalDate) {
+        log.error("day {} of tenant {} is covered by an invoice only in part; rate the rest of it with --from and --to", day, tenant)
+        partlyCovered += tenant to day
+        failed++
+    }
+
+    /**
+     * The closed UTC days from each tenant's start day up to the run's own day that no invoice meets, oldest first.
+     * A day that invoices cover only in part is named and fails the run, and is not rated.
+     */
+    private fun missed(planned: List<RateParams>, starts: Map<String, LocalDate>): List<RateParams> {
+        val until = planned.first().key.from
+        // A tenant whose start day could not be read was already counted as a failure.
+        val spans = planned.map { it.key.tenant }
+            .mapNotNull { tenant -> starts[tenant]?.let { tenant to it.atStartOfDay().toInstant(ZoneOffset.UTC) } }
+            .filter { (_, from) -> from.isBefore(until) }
+        return spans.flatMap { (tenant, from) ->
+            val owed = owedDays(from, until, store.windowsMeeting(tenant, from, until))
+            owed.partlyCovered.forEach { namePartlyCovered(tenant, it) }
+            owed.missing.map { day ->
+                val start = day.atStartOfDay().toInstant(ZoneOffset.UTC)
+                RateParams(InvoiceKey(tenant, start, start.plus(DAY)), props.run.priceVersion)
+            }
+        }.sortedBy { it.key.from }
     }
 
     private fun launch(jobs: List<RateParams>) {
@@ -94,7 +202,44 @@ class RateCommand(
             .map { (key, ratedAt) -> RateParams(key, ratedAt ?: props.run.priceVersion) }
     }
 
+    /** The whole UTC days of a span, sorted by what the invoices that meet the span leave of them. */
+    data class OwedDays(val missing: List<LocalDate>, val partlyCovered: List<LocalDate>)
+
     companion object {
+        private val DAY: Duration = Duration.ofDays(1)
+
+        /**
+         * Sorts the UTC days of [from, until) by the invoice [windows] that meet them.
+         * A day no window meets is missing, and a day the windows meet without holding all of it is partly covered.
+         * Rating a partly covered day whole is impossible, because two invoices of one tenant never overlap, and leaving
+         * it unnamed would lose the part no invoice holds.
+         * [from] and [until] are UTC midnights.
+         */
+        fun owedDays(from: Instant, until: Instant, windows: List<Pair<Instant, Instant>>): OwedDays {
+            val missing = mutableListOf<LocalDate>()
+            val partly = mutableListOf<LocalDate>()
+            val sorted = windows.sortedBy { it.first }
+            var day = from
+            while (day.isBefore(until)) {
+                val end = day.plus(DAY)
+                val meeting = sorted.filter { it.first.isBefore(end) && it.second.isAfter(day) }
+                // The windows of one tenant never overlap, so walking them in order finds the first instant none holds.
+                var held = day
+                for (w in meeting) {
+                    if (w.first.isAfter(held)) {
+                        break
+                    }
+                    held = maxOf(held, w.second)
+                }
+                when {
+                    meeting.isEmpty() -> missing += LocalDate.ofInstant(day, ZoneOffset.UTC)
+                    held.isBefore(end) -> partly += LocalDate.ofInstant(day, ZoneOffset.UTC)
+                }
+                day = end
+            }
+            return OwedDays(missing, partly)
+        }
+
         /**
          * The jobs a run launches.
          * A half-given window is refused rather than completed from the clock, because a guessed bound rates a window

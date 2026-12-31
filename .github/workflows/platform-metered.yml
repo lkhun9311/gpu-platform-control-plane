@@ -1,0 +1,121 @@
+name: Metered platform
+
+# The metered platform is one overlay, config/platform-metered, that a second Argo CD root deploys (#1146).
+# The first job holds its render to its rules and runs the install and the request check against stand-ins.
+# The second job installs it on an empty kind cluster and follows requests from an API key to a final invoice.
+# A run that cannot find the invoice fails, and so does a run that leaves no verdict.
+
+on:
+  pull_request:
+    paths:
+      - config/platform-metered/**
+      - config/platform-metered-kind/**
+      - config/argocd-metered/**
+      - config/argocd/**
+      - config/gateway/**
+      - config/gateway-ha/**
+      - config/gateway-ha-metered/**
+      - services/control-api/deploy/**
+      - hack/platform-metered/**
+      - hack/platform-metered-kind.sh
+      - hack/test/check-platform-metered.sh
+      - hack/test/check-platform-metered-kind.sh
+      - hack/test/platform-metered/**
+      - hack/billing-e2e-kind/score.py
+      - hack/billing-e2e-kind/load.sh
+      - hack/lib/kind-owned.sh
+      - .github/workflows/platform-metered.yml
+  workflow_dispatch:
+
+permissions: {}
+
+# A run a person started is never cancelled by a later one, because its record is what was asked for.
+concurrency:
+  group: platform-metered-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  KIND_VERSION: v0.33.0
+
+jobs:
+  render:
+    name: The render keeps its rules and the scripts keep their guards
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install kustomize
+        run: make kustomize
+      # The render rules read YAML, and a missing library fails the step, never skips it.
+      - name: The YAML library is there
+        run: python3 -c 'import yaml'
+      - name: The render against its rules, and each rule broken once
+        run: KUSTOMIZE="$PWD/bin/kustomize" bash hack/test/check-platform-metered.sh
+      - name: The install and the request check against stand-ins, and each guard removed once
+        run: KUSTOMIZE="$PWD/bin/kustomize" bash hack/test/check-platform-metered-kind.sh
+
+  kind:
+    name: One request from a key to its invoice on kind
+    needs: render
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install kind
+        run: |
+          curl -fsSLo ./kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
+          chmod +x ./kind
+          sudo mv ./kind /usr/local/bin/kind
+      - name: Install the platform and follow the requests
+        env:
+          OUT: ${{ runner.temp }}/platform-metered
+          # A hosted runner has less memory than the default of 8 asks for.
+          MIN_AVAIL_GIB: "6"
+          # Under the job's 60 minutes, so the script ends itself and still removes its cluster and keeps its record.
+          MAX_SECONDS: "3000"
+        run: |
+          set +e
+          bash hack/platform-metered-kind.sh
+          status=$?
+          set -e
+          if [ "$status" != 0 ]; then
+            echo "the install or the check ended with $status (1 is a wrong chain, 2 is no result)" >&2
+            exit "$status"
+          fi
+          # The job's own reading of the record, so it cannot go green without a final invoice that was found.
+          verdict=$(jq -er .verdict "$OUT/request/verdict.json") || { echo "no verdict in the record" >&2; exit 1; }
+          [ "$verdict" = PASS ] || { echo "the verdict is $verdict" >&2; exit 1; }
+          jq -e '.final == true and .status == "RECONCILED"' "$OUT/request/invoice.json" >/dev/null ||
+            { echo "the record's invoice is not final" >&2; exit 1; }
+          jq . "$OUT/request/verdict.json" >>"$GITHUB_STEP_SUMMARY"
+      - name: Upload the record
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: platform-metered-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/platform-metered
+          if-no-files-found: error
+          retention-days: 14
