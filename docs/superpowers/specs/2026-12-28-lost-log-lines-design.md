@@ -236,6 +236,9 @@ Lines lost in each repetition:
 ## Limits
 
 - The third run is three repetitions on one machine.
+- The scorer refuses a record that is missing, cut or of another shape.
+  It does not detect a record that somebody forged.
+- A cell with several losses is judged by the first one: the report has to name that one.
 - **A reader's question can still kill the store**, because the store has no bound on the memory of one question, and then the lines of the last second or more are lost.
   The alert and the report name them.
 - After the store was away, old lines went on arriving for up to 53 s.

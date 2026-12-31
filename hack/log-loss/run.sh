@@ -262,7 +262,7 @@ kind: Pod
 metadata: {name: prometheus, namespace: $CNS}
 spec:
   nodeName: $CP
-  # Its samples are in the container, so a second start would lose them with the failures they count, and score.py takes them for one process.
+  # Its samples are in the container, so a second start would lose them, and score.py then has no result.
   restartPolicy: Never
   serviceAccountName: prometheus
   containers:
@@ -328,13 +328,16 @@ store_size() {
   sleep 3
   out=$(curl -sS "http://127.0.0.1:$port/metrics" 2>>"$LOG" | python3 -c '
 import json, sys
-size = rows = 0
+size, rows, seen = 0, 0, set()
 for line in sys.stdin:
     if line.startswith(("vl_compressed_data_size_bytes{type=\"storage", "vl_data_size_bytes{type=\"indexdb")):
         size += float(line.split()[-1])
+        seen.add("bytes")
     if line.startswith("vl_storage_rows{"):
         rows += float(line.split()[-1])
-print(json.dumps({"bytes": size, "rows": rows}))')
+        seen.add("rows")
+# A page that did not come has no counter, which is not a store that holds nothing.
+print(json.dumps({"bytes": size, "rows": rows} if len(seen) == 2 else None))')
   kill "$pid" 2>/dev/null
   echo "$out"
 }
@@ -428,10 +431,10 @@ one_cell() {
   in_client touch "$w/stop-ledger" "$w/stop-watch" || return 1
   wait_for "the records to close" 60 in_client sh -c "tail -qn1 $w/ledger.jsonl $w/watch.jsonl | grep -c closed | grep -qx 2" || return 1
   in_client python3 /script/client.py dump --out "$w/stored.jsonl" --cell "$prefix" >>"$LOG" 2>&1 || return 1
-  # The last start of the store: score.py must know that it did not start again while it caught up or before its lines were read.
-  store_started=$(k -n "$LOGS" get pod log-store-0 -o json | jq -e '[.status.containerStatuses[].state.running.startedAt | fromdate] | max') || return 1
   id=$(in_client python3 /script/client.py pick --load "$w/load.jsonl" --ledger "$w/ledger.jsonl" --stored "$w/stored.jsonl" --at "$at" --killed "$([ "$fault" = node ] && echo "$at" || echo 0)") || return 1
   in_client python3 /script/client.py report --out "$w/report.json" --id "$id" --namespace "$SYS" >>"$LOG" 2>&1 || return 1
+  # The last start of the store, taken after its last reader: score.py must know that it kept what it held through all of them.
+  store_started=$(k -n "$LOGS" get pod log-store-0 -o json | jq -e '[.status.containerStatuses[].state.running.startedAt | fromdate] | max') || return 1
   k -n "$CNS" exec client -- tar -C "$w" -cf - . | tar -C "$d" -xf - || return 1
   gzip -9 <"$d/stored.jsonl" >"$d/stored.jsonl.gz"
   prom_ip=$(k -n "$CNS" get pod prometheus -o jsonpath='{.status.podIP}')
@@ -476,7 +479,7 @@ for rep in $(seq "$REPS"); do
 done
 # The store writes what it holds in memory within seconds.
 sleep 10
-jq -n --argjson before "${BEFORE:-null}" --argjson after "$(store_size)" '{before: $before, after: $after}' >"$OUT/cost.json"
+jq -n --argjson before "${BEFORE:-null}" --argjson after "$(store_size || echo null)" '{before: $before, after: $after}' >"$OUT/cost.json"
 
 log "== verdict"
 python3 -B hack/log-loss/score.py "$OUT" --reps "$REPS" | tee "$OUT/score.txt"

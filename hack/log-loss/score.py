@@ -6,10 +6,13 @@
 Exit 0 every prediction holds, 1 one is refuted, 2 no result.
 Missing evidence is no result, never a zero: a cell whose fault did not happen, whose records were cut or whose alerts
 nobody evaluated says nothing about lost lines.
+A record is read by what it must say and not by what it must not: a state, a sentence or a shape this does not know is no result.
+It guards against evidence that is missing, not against a record that somebody made up.
 Fewer than REPS repetitions are a rehearsal and are printed as one.
 """
 
 import argparse
+import dataclasses
 import datetime
 import glob
 import json
@@ -102,6 +105,9 @@ def written(d, meta, cell, sent):
     done = {i for i, r in sent.items() if r["done"]}
     # A client that gave up says nothing of when the gateway finished, which can be earlier or later, and the ledger does.
     unseen = held - done
+    # The client can lose the answer to a refused request, and the ledger then has the row of one that owes no three lines.
+    if refused := [r for r in ledger if r.get("id") in unseen and r["status"] != 200]:
+        raise NoResult(f"{len(refused)} requests were refused by the ledger, the first with {refused[0]['status']}, and refused ones do not always have lines")
     finished = {r["id"]: seconds(r.get("ended_at", "")) for r in ledger if r.get("id") in unseen}
     finished |= {i: sent[i]["ended"] for i in done}
     dies = cell["fault"] == "node"
@@ -131,14 +137,29 @@ def written(d, meta, cell, sent):
     return sure, unsettled
 
 
-def stored(d, sent):
+def stored(d, meta, sent):
     out = rows(os.path.join(d, "stored.jsonl"))
     for r in out:
         if r["request_id"] not in sent:
             raise NoResult(f"the store holds a line of {r['request_id']!r}, which the client did not send")
         if r["service"] != "gateway" or not r["log_writer"] or not r["line_no"]:
             raise NoResult("a stored line has no number or is not the gateway's")
+        if r["pod"] != meta["pod"]:
+            raise NoResult(f"the store holds a line of gateway Pod {r['pod']!r}, and the alerts and the report are read of {meta['pod']!r}")
+    if len({r["log_writer"] for r in out}) > 1:
+        raise NoResult("the gateway started again during the cell")
     return out
+
+
+def complete(meta, cell, lines, watch):
+    """That the lines read at the end are all that the store held, by its own count shortly before."""
+    held = [w for w in watch if "held" in w]
+    if not held or held[-1]["t"] < meta["end"] - WATCH_GAP_S:
+        raise NoResult("the store was not asked for its count until the end of the cell")
+    # A flood's lines are counted as often as they are stored; watch in client.py.
+    have = len(lines) if cell.get("flood") else len({(r["log_writer"], r["line_no"]) for r in lines})
+    if have < count(held[-1]["held"]):
+        raise NoResult(f"{have} lines were read from the store, which had counted {count(held[-1]['held'])}")
 
 
 def count(value):
@@ -173,6 +194,9 @@ def happened(d, meta, cell, lines, watch):
     """That the fault was there, and that the store was asked often enough to say when it caught up."""
     fault, restored = meta["fault"], meta["restored"]
     kind = cell["fault"]
+    # Kubernetes gives the start in whole seconds, so it can have been up to one second later than it says.
+    if kind != "store" and meta["store_started"] + 1 > meta["begin"]:
+        raise NoResult("the store started again during the cell, and what it held then can be gone")
     # An answer that came after the restoration can hold what the store or the collector did then, so it says nothing of the fault.
     inside = [w for w in watch if fault <= w["t"] and w["until"] <= restored]
     if kind in ("store", "collector"):
@@ -221,9 +245,7 @@ def catch_up(meta, lines, watch):
     # A store that is starting fails the questions, and its first answer ends that; from then on only an answer shows what it holds.
     first = next((i for i, w in enumerate(asked) if "held" in w), len(asked))
     looks = [w for i, w in enumerate(asked) if i < first or "held" in w]
-    # Lines can still be on their way after the last question, so it has to be from the end of the cell.
-    if meta["end"] - max([meta["restored"], *(w["t"] for w in looks)]) > WATCH_GAP_S:
-        raise NoResult("the store was not asked until the end of the cell")
+    # Lines can still be on their way after the last question; that one came near the end of the cell, which complete saw to.
     if unwatched(meta["restored"], looks, meta["end"]) > WATCH_GAP_S:
         raise NoResult("the store was not asked often enough after the fault")
     caught = None
@@ -245,7 +267,7 @@ def catch_up(meta, lines, watch):
 
 
 def told(d, meta, cell):
-    """What an operator was told of this gateway: the alerts, the lines missing by number, and the report's words."""
+    """What an operator was told of this gateway: the alerts, the lines missing by number and the time of that check."""
     pod = meta["pod"]
     prom = whole(os.path.join(d, "samples.json"))
     series = {}
@@ -274,65 +296,116 @@ def told(d, meta, cell):
     if any(b - a > EVAL_GAP_S for a, b in zip(seen, seen[1:])):
         raise NoResult("Prometheus did not evaluate the log alerts for the whole cell, so their silence says nothing")
     # The counter only grows while its process lives, so a zero that was read after the end covers every evaluation before it.
-    # It was one process: its samples are in its container and go with it, and those from the start of the cell are there, as was seen above.
+    # Its samples are in its container and go with it, so a process that has them from the first minute on ran all the time.
     failed = [v for s in series["failed"] for v in s["values"]]
-    if any(float(v) > 0 for _, v in failed) or not any(t >= meta["end"] for t, _ in failed):
+    if any(float(v) != 0 for _, v in failed) or not any(t >= meta["end"] for t, _ in failed):
         raise NoResult("an evaluation of the log alerts failed or was not recorded")
+    if min(t for t, _ in failed) > meta["begin"] + FOUND_S:
+        raise NoResult("the count of failed evaluations does not go back to the start of the cell, so Prometheus may have started again")
     # The number that is judged, and the time of the check it is from, which one scrape shows together.
     # While the store does not answer, the check goes on showing the numbers it had.
     read, missing = max((v for s in mine["missing"] for v in s["values"]), key=lambda v: v[0])
     checked = max((float(v[1]) for s in series["checked"] for v in s["values"] if v[0] == read), default=0)
     if checked < meta["end"] - CHECKED_S:
         raise NoResult("the log check had no answer near the end, so its numbers are old")
-    alerts = sorted({s["metric"]["alertname"] for s in series["alerts"]
-                     if s["metric"]["alertname"].startswith("GatewayLog") and (s["metric"].get("pod") == pod or s["metric"]["alertname"] == "GatewayLogNotChecked")})
+    fired = {}
+    for s in series["alerts"]:
+        name = s["metric"]["alertname"]
+        if name.startswith("GatewayLog") and (s["metric"].get("pod") == pod or name == "GatewayLogNotChecked"):
+            fired.setdefault(name, []).extend(v[0] for v in s["values"] if meta["begin"] <= v[0] <= meta["end"])
+    alerts = sorted(name for name, at in fired.items() if at)
+    # One alert belongs to no Pod, so it can still be firing for the cell before and say nothing of this one's fault.
+    if cell["fault"] and (early := [name for name in alerts if min(fired[name]) < meta["fault"]]):
+        raise NoResult(f"{', '.join(early)} fired before the fault, so it is no word about it")
+    return alerts, int(float(missing)), checked
+
+
+@dataclasses.dataclass(frozen=True)
+class Gap:
+    """What a report says is missing of one gateway Pod; an end it does not know is infinite."""
+
+    text: str
+    pod: str
+    since: float
+    until: float
+    lines: int
+    exact: bool
+
+
+@dataclasses.dataclass(frozen=True)
+class Report:
+    """What platformctl said, with the time it says it looked at, which is None where no line of the request was stored."""
+
+    since: float | None
+    until: float | None
+    gaps: tuple[Gap, ...]
+
+
+# The four sentences of LineGap.String in internal/incident/lines.go.
+TIME = r"(\d{4}-\S+Z)"
+GAPS = tuple(re.compile(x) for x in (
+    rf'gateway Pod "(?P<pod>[^"]+)" has no stored line after (?P<since>{TIME}) and did not say that it ended, so anything it wrote since is missing',
+    rf'the lines that gateway Pod "(?P<pod>[^"]+)" wrote before (?P<until>{TIME}) are not in the log store',
+    rf'no line of gateway Pod "(?P<pod>[^"]+)" is stored between (?P<since>{TIME}) and (?P<until>{TIME}), although it ran then',
+    rf'(?P<lines>\d+) lines that gateway Pod "(?P<pod>[^"]+)" wrote between (?P<since>{TIME}) and (?P<until>{TIME}) are not in the log store',
+))
+
+
+def gap(text):
+    """The gap a sentence of a report names.
+
+    Any other sentence says that the report could not look at something, and which gap it then lacks nobody knows.
+    """
+    m = next((m for g in GAPS if (m := g.fullmatch(text))), None)
+    if not m:
+        raise NoResult(f"the report left out something that is no gap: {text}")
+    at = m.groupdict()
+    times = [t for t in (at.get("since"), at.get("until")) if t]
+    exact = all("." in t for t in times)
+    # A report cuts its times to the millisecond, and one of the runs before 2026-12-31 to the second, so a gap can end that much later than it says.
+    until = seconds(at["until"]) + (0.001 if exact else 1) if at.get("until") else float("inf")
+    return Gap(text, at["pod"], seconds(at["since"]) if at.get("since") else float("-inf"), until, int(at.get("lines") or 0), exact)
+
+
+def reported(d, sent):
+    """The report, once it says that it asked the log store about the request it was asked about."""
     r = whole(os.path.join(d, "report.json"))
     if r["exit"] != 0:
         raise NoResult(f"the report failed: {r['stderr']}")
-    left = r["report"]["leftOut"] or []
-    if any("could not be read" in x for x in left):
-        raise NoResult("the report could not read the store")
-    return alerts, int(float(missing)), [x for x in left if f'gateway Pod "{pod}"' in x], checked
+    said = r["report"]
+    if said["requestId"] != r["id"] or r["id"] not in sent:
+        raise NoResult(f"the report is about {said['requestId']!r} and was asked about {r['id']!r}")
+    state = said["sources"]["logs"]["state"]
+    # Without the store's answer the report looks for no gap, and says so only here.
+    if state not in ("answered", "empty"):
+        raise NoResult(f"the report could not read the store: {said['sources']['logs'].get('reason')}")
+    at = [seconds(e["at"]) for e in said["timeline"] or [] if e["source"] == 'log "gateway"']
+    if (state == "answered") != bool(at):
+        raise NoResult("the report does not show the lines it says it found")
+    return Report(min(at, default=None), max(at, default=None), tuple(gap(x) for x in said["leftOut"] or []))
 
 
-def exact(gap):
-    """Whether a report gives the times of a gap with their milliseconds."""
-    return all("." in t for t in re.findall(r" (\d{4}-\S+Z)", gap))
-
-
-def names(gap, since, until):
-    """Whether the time a report gives for a gap touches the one from since to until.
-
-    A report cuts its times to the millisecond, and one of the runs before 2026-12-31 to the second, so a gap can end that much later than it says.
-    """
-    at = {word: seconds(t) for word, t in re.findall(r"\b(after|before|between|and) (\d{4}-\S+Z)", gap)}
-    cut = 0.001 if exact(gap) else 1
-    start = at.get("after", at.get("between", float("-inf")))
-    end = at.get("before", at.get("and", float("inf")))
-    return bool(at) and start <= until and since < end + cut
-
-
-def of_the_loss(d, sent, sure, lines, named, missing):
+def of_the_loss(report, pod, sent, sure, lines, missing):
     """The gaps in the report that hold the first loss, because another gap of the same Pod says nothing of it."""
+    named = [g for g in report.gaps if g.pod == pod]
     have = {(r["request_id"], r["_msg"]) for r in lines}
     lost = [i for i in sure if any((i, w) not in have for w in WRITES)]
     if not lost:
         return named
     first = min(lost, key=lambda i: sent[i]["sent"])
     since, until = sent[first]["sent"], sure[first]
-    held = [g for g in named if names(g, since, until)]
+    # A report without a time looks through a week, and a gap it names there at the time of the loss is named all the same.
+    held = [g for g in named if g.since <= until and since < g.until]
     # Within one second a gap can begin after the loss, and only one that counts every missing line then holds it for certain.
-    if held and not any(exact(g) or int((re.match(r"\d+(?= lines )", g) or [0])[0]) >= max(missing, 1) for g in held):
+    if held and not any(g.exact or g.lines >= max(missing, 1) for g in held):
         raise NoResult("the report gives its times in whole seconds, which do not tell the gap of the loss from another one")
     if held:
         return held
-    asked = whole(os.path.join(d, "report.json"))["id"]
-    at = [seconds(r["_time"]) for r in lines if r["request_id"] == asked]
-    if not at:
+    if report.since is None:
         raise NoResult("the report was asked about a request without a stored line, so it had no time to look at")
     # The report is at fault only if it had to look at the whole time in which the lost line can have been written.
-    # It looks around the stored lines of its request, and the client can have seen that request end much later than they say.
-    apart = max(until - max(at), min(at) - since)
+    # It looks around the lines it found of its request, and the client can have seen that request end much later than they say.
+    apart = max(until - report.until, report.since - since)
     if apart > COVERS_S:
         raise NoResult(f"the report was asked about a time {apart:.0f} s from the first loss, which it does not cover")
     return []
@@ -376,7 +449,7 @@ def score(d, name):
         raise NoResult(f"the record is of {meta['cell']}")
     sent = requests(d, meta, cell)
     sure, unsettled = written(d, meta, cell, sent)
-    lines = stored(d, sent)
+    lines = stored(d, meta, sent)
     watch = ended(rows(os.path.join(d, "watch.jsonl")))
     happened(d, meta, cell, lines, watch)
     have, records = set(), {t: 0 for t in TENANTS}
@@ -391,8 +464,10 @@ def score(d, name):
         want = [(i, w) for i in sure if sent[i]["tenant"] == t for w in WRITES]
         lost = sum(x not in have for x in want)
         tenants[t] = {"sent": len(want), "stored": len(want) - lost, "lost": lost, "twice": records[t] - len(distinct[t])}
-    alerts, missing, named, checked = told(d, meta, cell)
-    named = of_the_loss(d, sent, sure, lines, named, missing)
+    complete(meta, cell, lines, watch)
+    alerts, missing, checked = told(d, meta, cell)
+    report = reported(d, sent)
+    named = [g.text for g in of_the_loss(report, meta["pod"], sent, sure, lines, missing)]
     catch = None if cell["fault"] in (None, "node") else catch_up(meta, lines, watch)
     if catch is not None and checked < meta["restored"] + catch + SETTLE_S:
         raise NoResult("the log check had no answer after the store caught up, so its numbers are old")
@@ -401,7 +476,7 @@ def score(d, name):
         raise NoResult("the log check had no answer after the last lines had settled, so its numbers are old")
     refuted = judge(cell, tenants, alerts, missing, named, len(unsettled), meta["end"] - meta["begin"])
     return {"tenants": tenants, "unsettled_requests": len(unsettled), "catch_up_s": None if catch is None else round(catch, 1), "alerts": alerts,
-            "missing_by_number": missing, "report": named, "rotations": len(rotations(meta, cell)), "refuted": refuted}
+            "missing_by_number": missing, "report": named, "report_had_a_time": report.since is not None, "rotations": len(rotations(meta, cell)), "refuted": refuted}
 
 
 def cost(path):
@@ -414,6 +489,14 @@ def cost(path):
     return {"bytes_per_line": round(size / lines, 1), "gib_per_million_requests": round(size / lines * len(WRITES) * 1e6 / 2**30, 3)}
 
 
+def known(read, *args):
+    """What read makes of a record, where one that lacks a field or has another shape is no result and no verdict of its own."""
+    try:
+        return read(*args)
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError) as e:
+        raise NoResult(f"the record has another shape than this study's: {type(e).__name__}: {e}") from e
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("dir")
@@ -424,13 +507,13 @@ def main():
         for name in CELLS:
             key = f"{rep}-{name}"
             try:
-                out[key] = score(os.path.join(a.dir, key), name)
+                out[key] = known(score, os.path.join(a.dir, key), name)
                 refuted += [f"{key}: {why}" for why in out[key]["refuted"]]
             except NoResult as e:
                 out[key] = {"no_result": str(e)}
                 open_.append(f"{key}: {e}")
     try:
-        out["cost"] = cost(os.path.join(a.dir, "cost.json"))
+        out["cost"] = known(cost, os.path.join(a.dir, "cost.json"))
     except NoResult as e:
         out["cost"] = {"no_result": str(e)}
         open_.append(f"cost: {e}")

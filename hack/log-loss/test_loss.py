@@ -62,7 +62,7 @@ class Cell:
         self.missing, self.alerts, self.gaps = 0, [c["alert"]] if c["alert"] else [], []
         if name == "rotate-stopped":
             self.lose(lambda t: FAULT - 2 < t < FAULT + 20)
-        self.edit = {}
+        self.edit, self.ask = {}, None
         self.unscraped = lambda series, t: False
         self.failures, self.last, self.checked = "0", END + 5, END - 5
 
@@ -101,11 +101,11 @@ class Cell:
         scraped = {k: [{"metric": {"pod": POD}, "values": [[t, str(self.missing)] for t in range(int(T0) + 15, int(to) + 1, 15) if not self.unscraped(k, t)]}]
                    for k, to in (("written", gone), ("newest", END), ("missing", END), ("silent", END))}
         ran = [[t, str(t - 2)] for t in range(int(T0) - 5, int(END) + 1, 15) if not self.unscraped("evaluated", t)]
-        scraped |= {"evaluated": [{"metric": {}, "values": ran}], "failed": [{"metric": {}, "values": [[self.last, self.failures]]}],
+        scraped |= {"evaluated": [{"metric": {}, "values": ran}], "failed": [{"metric": {}, "values": [[T0 + 15, self.failures], [self.last, self.failures]]}],
                     "checked": [{"metric": {}, "values": [[t, str(min(t - 5, self.checked))] for t, _ in scraped["missing"][0]["values"] if not self.unscraped("checked", t)]}]}
         prom = {"alerts": {"status": "success", "data": {"result": alerts}}, **{k: {"status": "success", "data": {"result": r}} for k, r in scraped.items()}}
         files = {
-            "meta.json": self.meta, "samples.json": prom, "report.json": {"id": self.asked(), "exit": 0, "stderr": "", "report": {"leftOut": self.gaps}},
+            "meta.json": self.meta, "samples.json": prom, "report.json": self.report(self.ask or self.asked()),
             "load.jsonl": [r for v in self.load.values() for r in ({k: v[k] for k in ("id", "tenant", "sent")}, {k: x for k, x in v.items() if k != "sent"})],
             "ledger.jsonl": [*self.ledger.values(), *self.pulls], "stored.jsonl": self.stored, "watch.jsonl": self.watch(),
         }
@@ -127,6 +127,13 @@ class Cell:
         ended = {i: r["ended"] for i, r in self.load.items() if r["done"]}
         before = min((self.load[i]["sent"] for i in ended if len(have.get(i, ())) < 3), default=FAULT)
         return max(((t, i) for i, t in ended.items() if i in have and t < before), default=(0, next(iter(self.load))))[1]
+
+    def report(self, asked):
+        """What platformctl says of the request: it shows the lines it found, or says that it found none."""
+        at = [r["_time"] for r in self.stored if r["request_id"] == asked]
+        return {"id": asked, "exit": 0, "stderr": "", "report": {
+            "requestId": asked, "sources": {"logs": {"state": "answered" if at else "empty"}}, "leftOut": self.gaps,
+            "timeline": [{"at": t, "source": 'log "gateway"'} for t in at] or None}}
 
     def score(self):
         with tempfile.TemporaryDirectory() as d:
@@ -248,9 +255,9 @@ class Holds(unittest.TestCase):
                     c.score()
 
     def test_a_store_that_started_in_the_second_of_an_answer_may_have_started_after_it(self):
-        c = Cell("collector")
+        c = Cell("store")
         c.meta["store_started"] = next(w["t"] for w in c.watch() if w["t"] >= RESTORED and "held" in w)
-        with self.assertRaisesRegex(s.NoResult, "started again"):
+        with self.assertRaisesRegex(s.NoResult, "started again after it had answered"):
             c.score()
 
     def test_an_answer_that_was_long_on_its_way_counts_from_its_end(self):
@@ -365,7 +372,7 @@ class Refuted(unittest.TestCase):
             c.alerts = ["GatewayLogSilent"]
             self.assertEqual(len(self.refuted(c, "GatewayLogSilent fired")), 1)
             c = Cell(name)
-            c.gaps = [f'gateway Pod "{POD}" has no stored line']
+            c.gaps = [f'gateway Pod "{POD}" has no stored line after {iso(FAULT)} and did not say that it ended, so anything it wrote since is missing']
             self.assertEqual(len(self.refuted(c, "names a gap")), 1)
 
     def test_the_numbers_must_fit_the_loss(self):
@@ -548,7 +555,7 @@ class Refuses(unittest.TestCase):
             c.load[i] |= {"done": False, "status": None, "error": "timeout", "ended": FAULT + 5}
             c.ledger[i]["ended_at"] = ended_at
             c.stored = [r for r in c.stored if r["request_id"] != i]
-            c.gaps = c.gaps or [f'gateway Pod "{POD}" wrote nothing after a']
+            c.gaps = c.gaps or [f'gateway Pod "{POD}" has no stored line after {iso(FAULT)} and did not say that it ended, so anything it wrote since is missing']
             return sum(t["lost"] for t in c.score()["tenants"].values())
         self.assertEqual(with_loss(iso(FAULT - 5)) - with_loss(iso(FAULT - 0.5)), 3)
         c = Cell("node")
@@ -740,15 +747,14 @@ class Refuses(unittest.TestCase):
             c = Cell("rotate")
             c.lose(lambda t: FAULT + 100 < t < FAULT + 101)
             c.gaps = [gap] if gap else c.gaps
-            if asked:
-                c.edit["report.json"] = lambda r: {**r, "id": asked}
+            c.ask = asked
             return c
 
         def of(t, u):
             return f'9 lines that gateway Pod "{POD}" wrote between {iso(t)} and {iso(u)} are not in the log store'
         named = "the report did not name them"
         self.assertNotIn(named, " ".join(cell().score()["refuted"]))
-        for gap in (of(FAULT + 90, FAULT + 98), of(FAULT + 103, FAULT + 110), f'gateway Pod "{POD}" has no stored line after {iso(FAULT + 110)}'):
+        for gap in (of(FAULT + 90, FAULT + 98), of(FAULT + 103, FAULT + 110), f'gateway Pod "{POD}" has no stored line after {iso(FAULT + 110)} and did not say that it ended, so anything it wrote since is missing'):
             self.assertIn(named, " ".join(cell(gap).score()["refuted"]))
         # A gap that holds the loss names it, whatever the report was asked about.
         c = cell()
@@ -766,14 +772,17 @@ class Refuses(unittest.TestCase):
             return f'2 lines that gateway Pod "{POD}" wrote between {cut(a)} and {cut(b)} are not in the log store'
         def second(x):
             return iso(x)[:19] + "Z"
+        def names(text, since, until):
+            g = s.gap(text)
+            return g.since <= until and since < g.until
         # The lost request ended before this gap began.
         later = (t + 0.2, t + 0.4)
-        self.assertFalse(s.names(gap(*later, iso), t, t + 0.02))
+        self.assertFalse(names(gap(*later, iso), t, t + 0.02))
         # Nor does one that had ended before the request began.
-        self.assertFalse(s.names(gap(t - 0.2, t - 0.1, iso), t, t + 0.02))
-        self.assertTrue(s.names(gap(t - 0.01, t + 0.05, iso), t, t + 0.02))
+        self.assertFalse(names(gap(t - 0.2, t - 0.1, iso), t, t + 0.02))
+        self.assertTrue(names(gap(t - 0.01, t + 0.05, iso), t, t + 0.02))
         # A record from before the milliseconds ends somewhere in the second that it names.
-        self.assertTrue(s.names(gap(t - 5, t, second), t + 0.1, t + 0.12))
+        self.assertTrue(names(gap(t - 5, t, second), t + 0.1, t + 0.12))
         # So it is the gap of the loss for certain only if it counts every line that is missing.
         for more, sure in ((0, True), (1, False)):
             c = Cell("rotate")
@@ -793,7 +802,7 @@ class Refuses(unittest.TestCase):
         early = next(i for i, r in c.load.items() if r["done"] and r["sent"] >= FAULT + 30)
         # Its lines are from its beginning, 70 s before the loss, and its client had the answer 20 s before it.
         c.load[early]["ended"] = FAULT + 80
-        c.edit["report.json"] = lambda r: {**r, "id": early}
+        c.ask = early
         self.no_result(c, "which it does not cover")
 
     # Mutations that turn this red: take a count that is not there, or that is no number, as it is.
@@ -815,7 +824,102 @@ class Refuses(unittest.TestCase):
         self.no_result(c, "the report failed")
         c = Cell("healthy")
         c.gaps = ["whether lines of a gateway were lost could not be read: x"]
-        self.no_result(c, "could not read the store")
+        self.no_result(c, "something that is no gap")
+
+    # Mutations that turn this red: accept a report by what it does not say.
+    def test_a_report_must_say_that_it_looked(self):
+        def said(**change):
+            return lambda r: {**r, "report": {**r["report"], **change}}
+        for change, word in (
+            (said(sources={"logs": {"state": "missing", "reason": "timeout"}}), "could not read the store: timeout"),
+            (said(sources={"logs": {"state": "empty"}}), "does not show the lines"),
+            (said(timeline=None), "does not show the lines"),
+            (said(requestId="p-team-a-0"), "was asked about"),
+            (lambda r: {**r, "id": "p-x", "report": {**r["report"], "requestId": "p-x"}}, "was asked about"),
+        ):
+            with self.subTest(word):
+                c = Cell("healthy")
+                c.edit["report.json"] = change
+                self.no_result(c, word)
+
+    # A sentence that is not one of the four gaps says that the report could not look, however it is worded.
+    def test_a_report_that_left_something_out(self):
+        for text in ("whether the last lines a gateway wrote after 2026-12-30T12:00:05Z were lost cannot be said yet",
+                     "the log store sent its limit of 1000 lines, so it can hold more", "7 more spans of lost gateway lines are not listed",
+                     "the log store holds no numbered line of a gateway from that time, so lost lines would not show",
+                     f'gateway Pod "{POD}" has no stored line after {iso(FAULT)}',
+                     f'the lines that gateway Pod "{POD}" wrote before {iso(FAULT)} are not in the log store, or the store did not say'):
+            with self.subTest(text):
+                c = Cell("healthy")
+                c.gaps = [text]
+                self.no_result(c, "something that is no gap")
+
+    # The lines of the last look and the report's own can differ, and the report answers for what it saw itself.
+    def test_the_time_a_report_looked_at_is_its_own(self):
+        c = Cell("rotate")
+        c.lose(lambda t: FAULT + 100 < t < FAULT + 101)
+        c.gaps = []
+        self.assertIn("lines were lost and the report did not name them", c.score()["refuted"])
+        c.edit["report.json"] = lambda r: {**r, "report": {**r["report"], "timeline": [{"at": iso(FAULT + 30), "source": 'log "gateway"'}]}}
+        self.no_result(c, "which it does not cover")
+
+    def test_a_report_without_a_time_is_shown_as_one(self):
+        c = Cell("rotate")
+        c.lose(lambda t: FAULT + 100 < t < FAULT + 101)
+        self.assertTrue(c.score()["report_had_a_time"])
+        c.ask = next(i for i, r in c.load.items() if FAULT + 100.2 < r["sent"] < FAULT + 100.8)
+        self.assertFalse(c.score()["report_had_a_time"])
+
+    def test_an_alert_from_before_the_fault_is_no_word_about_it(self):
+        for name in ("store", "collector"):
+            c = Cell(name)
+            c.edit["samples.json"] = lambda p: (p["alerts"]["data"]["result"][0].update(values=[[FAULT - 5, "1"], [FAULT + 90, "1"]]), p)[1]
+            self.no_result(c, "fired before the fault")
+        c = Cell("store")
+        c.edit["samples.json"] = lambda p: (p["alerts"]["data"]["result"][0].update(values=[]), p)[1]
+        self.assertEqual(c.score()["refuted"], ["GatewayLogNotChecked did not fire"])
+
+    def test_the_lines_that_were_read_are_all_that_the_store_counted(self):
+        for name in ("healthy", "flood", "node"):
+            c = Cell(name)
+            c.edit["stored.jsonl"] = lambda lines: lines[:-60]
+            self.no_result(c, "which had counted")
+            c = Cell(name)
+            c.edit["watch.jsonl"] = lambda watch: [w for w in watch if w["t"] < END - s.WATCH_GAP_S - 2]
+            self.no_result(c, "for its count until the end of the cell")
+
+    def test_a_flood_is_counted_with_the_lines_that_are_stored_twice(self):
+        c = Cell("flood")
+        twice = [r for r in c.stored if r["tenant"] == "team-a"][:30]
+        c.edit["watch.jsonl"] = lambda watch: [{**w, "held": {"team-a": w["held"]["team-a"] + 30}} for w in watch]
+        self.no_result(c, "which had counted")
+        c.stored += twice
+        self.assertEqual(c.score()["refuted"], [])
+
+    def test_one_store_one_gateway_and_one_prometheus(self):
+        for name in ("healthy", "node", "collector"):
+            c = Cell(name)
+            c.meta["store_started"] = T0
+            self.no_result(c, "the store started again during the cell")
+        c = Cell("healthy")
+        c.stored[5]["pod"] = "gateway-2"
+        self.no_result(c, "gateway Pod 'gateway-2'")
+        c = Cell("healthy")
+        c.stored[5]["log_writer"] = "w2"
+        self.no_result(c, "the gateway started again")
+        c = Cell("healthy")
+        c.edit["samples.json"] = lambda p: (p["failed"]["data"]["result"][0].update(values=[[END + 5, "0"]]), p)[1]
+        self.no_result(c, "does not go back to the start")
+        c = Cell("healthy")
+        c.failures = "NaN"
+        self.no_result(c, "failed or was not recorded")
+
+    def test_a_refused_request_that_only_the_ledger_has(self):
+        c = Cell("healthy")
+        i = next(iter(c.load))
+        c.load[i].update(done=False, status=None)
+        c.ledger[i]["status"] = 429
+        self.no_result(c, "refused by the ledger")
 
 
 class Study(unittest.TestCase):
@@ -849,6 +953,16 @@ class Study(unittest.TestCase):
         code, out = self.run_main(1, change)
         self.assertEqual(code, 1)
         self.assertIn("NO RESULT 1-node", out)
+
+    def test_a_record_of_another_shape_is_no_result(self):
+        def change(rep, name, c):
+            if name == "node":
+                del c.meta["end"]
+            if name == "healthy":
+                c.alerts = ["GatewayLogSilent"]
+        code, out = self.run_main(1, change)
+        self.assertEqual(code, 1)
+        self.assertIn("NO RESULT 1-node: the record has another shape", out)
 
     def test_every_cell_is_needed(self):
         code, out = self.run_main(1, lambda rep, name, c: c.meta.update(cell="x") if name == "node" else None)
