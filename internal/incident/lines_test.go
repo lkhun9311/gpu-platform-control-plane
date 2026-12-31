@@ -143,6 +143,25 @@ func TestInvestigateNamesLostLines(t *testing.T) {
 	if r := ask(f.serve(t), Ask{}); r.Verdict != Unknown || len(r.LeftOut) != 1 || !strings.Contains(r.LeftOut[0], "after 2026-12-26T23:59:40Z were lost cannot be said yet") {
 		t.Errorf("asked too early: %q, left out %q", r.Verdict, r.LeftOut)
 	}
+	// The later question does not make up for what the first one could not see yet.
+	at := func(body string, clock time.Time) string {
+		return strings.ReplaceAll(body, askedAt, fmt.Sprint(clock.UnixNano()))
+	}
+	early := time.Date(2026, 12, 27, 0, 0, 57, 0, time.UTC)
+	f.spans, f.lives = at(counted("gw-0", before, "00:00:50Z", 100, 119, 20, 0), early), at(lived, early.Add(time.Hour))
+	if r := ask(f.serve(t), Ask{}); r.Verdict != Unknown || len(r.LeftOut) != 1 || !strings.Contains(r.LeftOut[0], "after 2026-12-26T23:59:57Z were lost cannot be said yet") {
+		t.Errorf("the first question came too early: %q, left out %q", r.Verdict, r.LeftOut)
+	}
+	// Without a line around the request the first answer has no time, and the later one's is close to it.
+	f.spans, f.lives = none, at(lived, early)
+	if r := ask(f.serve(t), Ask{}); r.Verdict != Unknown || !strings.Contains(strings.Join(r.LeftOut, "\n"), "cannot be said yet") {
+		t.Errorf("the first question found no line: %q, left out %q", r.Verdict, r.LeftOut)
+	}
+	// A store without any line gives no time, and none is made up for it.
+	f.spans, f.lives = none, none
+	if r := ask(f.serve(t), Ask{}); len(r.LeftOut) != 1 || !strings.Contains(r.LeftOut[0], "holds no numbered line") {
+		t.Errorf("nothing is stored: left out %q", r.LeftOut)
+	}
 	// A request that is nowhere may be among the lost lines, so then every gap in the store is named.
 	f = fixture{usage: ledger("", ""), spans: counted("gw-0", "2026-12-24T00:00:00Z", "00:59:25Z", 1, 900, 880, 0)}
 	if r := ask(f.serve(t), Ask{}); len(r.LeftOut) != 1 || !strings.Contains(r.LeftOut[0], "20 lines that gateway Pod") {

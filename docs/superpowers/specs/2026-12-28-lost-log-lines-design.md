@@ -21,6 +21,7 @@ So `platformctl incident` could say "no handling is stored" when the truth was "
    A number that is missing between two stored ones is a lost line, whatever lost it.
 2. **The gateway says that it lives and that it ends.**
    It writes a mark every ten seconds and one line when it stops in good order.
+   That line waits for every request to finish, and is left out when the drain runs out of time first, because a cut request may still owe its last line.
    A number cannot show what is missing after the last stored line, and this can: a process that went quiet without its last line has lines that may be missing.
 3. **The store counts.**
    One query asks for the lowest number, the highest and how many different ones there are, for each process and each ten seconds.

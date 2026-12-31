@@ -379,8 +379,11 @@ var _ = Describe("the numbers of the request lines", func() {
 			})
 		}
 		all.Wait()
-		end()
-		end()
+		// No request is open, so there is nothing to wait for.
+		over, cancel := context.WithCancel(context.Background())
+		cancel()
+		Expect(end(over)).To(Succeed())
+		Expect(end(over)).To(Succeed())
 		lines := parse(buf)
 		for i, l := range lines {
 			Expect(l).To(HaveKeyWithValue(LogLineNo, float64(i+1)))
@@ -406,12 +409,41 @@ var _ = Describe("the numbers of the request lines", func() {
 		s.requestLines.mark.Stop()
 		s.requestLines.say(LogMark, 5*time.Millisecond)
 		Eventually(func() int { return len(parse(buf)) }).Should(BeNumerically(">=", 5))
-		s.requestLines.close()
+		Expect(s.requestLines.close(context.Background())).To(Succeed())
 		n := len(parse(buf))
 		// A mark that was due just then and waited for the lock.
 		s.requestLines.say(LogMark, time.Hour)
 		Consistently(func() int { return len(parse(buf)) }, "50ms").Should(Equal(n))
 		Expect(parse(buf)[n-1]).To(HaveKeyWithValue("msg", LogClosed))
+	})
+
+	// A drain that timed out leaves handlers behind, and an end written before their last lines would hide the loss of these.
+	//
+	// Mutations that turn this red: write the end whatever is open; do not count a request; never count one as over.
+	It("says that it ended only when no request can still write", func() {
+		buf := &lineBuffer{}
+		s := &Server{}
+		end := s.LogRequests(buf)
+		rs := &requestSpan{ctx: context.Background(), span: trace.SpanFromContext(context.Background())}
+		l := s.startRequestLog(rs, nil, &codeWriter{ResponseWriter: httptest.NewRecorder(), code: http.StatusOK}, "req-1")
+		l.accepted(testTenant)
+		l.forwarded("m", "b")
+
+		cut, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+		Expect(end(cut)).To(MatchError(ContainSubstring("1 requests may still write a line")))
+		Expect(parse(buf)).NotTo(ContainElement(HaveKeyWithValue("msg", LogClosed)))
+
+		ended := make(chan error, 1)
+		late, stop := context.WithTimeout(context.Background(), time.Second)
+		defer stop()
+		go func() { ended <- end(late) }()
+		Consistently(ended, "50ms").ShouldNot(Receive())
+		l.finish()
+		Eventually(ended, "5s").Should(Receive(BeNil()))
+		lines := parse(buf)
+		Expect(lines[len(lines)-2]).To(HaveKeyWithValue("msg", LogFinished))
+		Expect(lines[len(lines)-1]).To(HaveKeyWithValue("msg", LogClosed))
 	})
 })
 

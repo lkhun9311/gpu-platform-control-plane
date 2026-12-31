@@ -520,6 +520,7 @@ The alert ends when the hole leaves the ten minutes that are looked at, and `pla
 
 A gateway's lines stopped in the store and the process never said that it ended.
 Check in this order: its node is Ready, the collector Pod on that node runs, and the gateway's container was not killed.
+A gateway whose drain ran out of time does not say it either, and its log then has `end the request log` with the number of requests it left.
 While the gateway still runs its lines wait in the node's log file, so bring the collector back before the kubelet rotates that file twice.
 
 #### GatewayLogNotChecked

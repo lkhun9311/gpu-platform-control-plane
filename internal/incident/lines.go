@@ -211,6 +211,7 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 		filter = window(from.Add(-quiet), to.Add(quiet))
 		step, start, end = stepsAround(from, to)
 	}
+	began := time.Now()
 	spans, asked, err := s.spans(ctx, filter, step, start)
 	if err != nil {
 		unread(err)
@@ -227,15 +228,17 @@ func (s Sources) lost(ctx context.Context, from, to time.Time, r *Report) {
 			unread(err)
 			return
 		}
-		// A store that holds none of these lines gives no time with them, and the first answer's stands.
-		if again.After(asked) {
-			asked = again
+		// The first answer lacks what was written after its own time, so the time of the later one would call a loss what was only not asked for, and let pass what was not seen.
+		// An answer without a line gives no time, and then it was asked no earlier than the later one less all that passed since.
+		if asked.IsZero() && !again.IsZero() {
+			asked = again.Add(-time.Since(began))
 		}
 		judged := end
 		if latest := asked.Add(-settle - quiet); latest.Before(judged) {
 			judged = latest
 		}
-		if judged.Before(to) {
+		// Without a line there is no time, and the report says below that nothing is stored.
+		if judged.Before(to) && !asked.IsZero() {
 			r.LeftOut = append(r.LeftOut, fmt.Sprintf("whether the last lines a gateway wrote after %s were lost cannot be said yet", judged.UTC().Format(time.RFC3339)))
 		}
 		// The spans reach beyond the time that was asked about, and a hole that is whole on either side of it is no loss from then.
