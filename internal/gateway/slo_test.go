@@ -185,10 +185,8 @@ var _ = Describe("what became of a streaming request", func() {
 	)
 
 	It("counts an engine nobody can reach as failed", func() {
-		gone := httptest.NewServer(http.NotFoundHandler())
-		gone.Close()
 		before := streamOutcomeCounts(testModel)
-		resp, err := send(context.Background(), start(newAdmissionServer(gone.URL, tierStandard, AdmissionOff, nil)), streaming)
+		resp, err := send(context.Background(), start(newAdmissionServer(refusingURL, tierStandard, AdmissionOff, nil)), streaming)
 		Expect(err).NotTo(HaveOccurred())
 		_ = resp.Body.Close()
 		expectOne(testModel, before, "failed")

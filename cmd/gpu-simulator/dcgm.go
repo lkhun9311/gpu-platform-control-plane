@@ -164,6 +164,15 @@ func (d *fakeDCGM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return strconv.ParseInt(raw, 10, 64)
 	}
+	// A GPU and a field index an int, which holds 32 bits on some platforms, and a larger number cut to that size would name another one.
+	idArg := func(name string) (int, error) {
+		raw := q.Get(name)
+		if raw == "" {
+			return 0, fmt.Errorf("%s is required", name)
+		}
+		n, err := strconv.ParseInt(raw, 10, 32)
+		return int(n), err
+	}
 	switch r.URL.Path {
 	case "/metrics":
 		if d.isDown() {
@@ -188,8 +197,8 @@ func (d *fakeDCGM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "inject writes the cache; POST it", http.StatusMethodNotAllowed)
 			return
 		}
-		gpu, err1 := intArg("gpu", 0, true)
-		field, err2 := intArg("field", 0, true)
+		gpu, err1 := idArg("gpu")
+		field, err2 := idArg("field")
 		value, err3 := intArg("value", 0, true)
 		// dcgmi's own default offset is 1 s.
 		offset, err4 := intArg("offset", 1, false)
@@ -197,19 +206,19 @@ func (d *fakeDCGM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if err := d.inject(int(gpu), int(field), value, time.Duration(offset)*time.Second); err != nil {
+		if err := d.inject(gpu, field, value, time.Duration(offset)*time.Second); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
 		_, _ = fmt.Fprintf(w, "injected gpu=%d field=%d value=%d offset=%d\n", gpu, field, value, offset)
 	case "/introspect":
-		gpu, err1 := intArg("gpu", 0, true)
-		field, err2 := intArg("field", 0, true)
+		gpu, err1 := idArg("gpu")
+		field, err2 := idArg("field")
 		if err := errors.Join(err1, err2); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		v, ok := d.introspect(int(gpu), int(field))
+		v, ok := d.introspect(gpu, field)
 		if !ok {
 			http.Error(w, "no such gpu or field", http.StatusNotFound)
 			return

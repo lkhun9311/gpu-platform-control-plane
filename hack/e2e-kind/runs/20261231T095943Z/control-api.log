@@ -1,0 +1,50 @@
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::               (v3.5.16)
+
+2026-12-31T10:06:10.182Z  INFO 1 --- [control-api] [           main] i.g.l.g.c.ControlApiApplication          : Starting ControlApiApplication v0.1.0 using Java 10.x.x.46 with PID 1 (/app/control-api.jar started by control-api in /)
+2026-12-31T10:06:10.187Z  INFO 1 --- [control-api] [           main] i.g.l.g.c.ControlApiApplication          : No active profile set, falling back to 1 default profile: "default"
+2026-12-31T10:06:16.451Z  INFO 1 --- [control-api] [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat initialized with port 8080 (http)
+2026-12-31T10:06:16.498Z  INFO 1 --- [control-api] [           main] o.apache.catalina.core.StandardService   : Starting service [Tomcat]
+2026-12-31T10:06:16.498Z  INFO 1 --- [control-api] [           main] o.apache.catalina.core.StandardEngine    : Starting Servlet engine: [Apache Tomcat/10.1.62]
+2026-12-31T10:06:16.572Z  INFO 1 --- [control-api] [           main] o.a.c.c.C.[Tomcat].[localhost].[/]       : Initializing Spring embedded WebApplicationContext
+2026-12-31T10:06:16.575Z  INFO 1 --- [control-api] [           main] w.s.c.ServletWebServerApplicationContext : Root WebApplicationContext: initialization completed in 6167 ms
+2026-12-31T10:06:17.506Z  INFO 1 --- [control-api] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Starting...
+2026-12-31T10:06:17.527Z  INFO 1 --- [control-api] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Start completed.
+2026-12-31T10:06:18.813Z  INFO 1 --- [control-api] [           main] org.flywaydb.core.FlywayExecutor         : Database: jdbc:postgresql://postgres:5432/control_api (PostgreSQL 16.16)
+2026-12-31T10:06:18.974Z  INFO 1 --- [control-api] [           main] o.f.c.i.s.JdbcTableSchemaHistory         : Schema history table "public"."flyway_schema_history" does not exist yet
+2026-12-31T10:06:18.984Z  INFO 1 --- [control-api] [           main] o.f.core.internal.command.DbValidate     : Successfully validated 9 migrations (execution time 00:00.055s)
+2026-12-31T10:06:19.047Z  INFO 1 --- [control-api] [           main] o.f.c.i.s.JdbcTableSchemaHistory         : Creating Schema History table "public"."flyway_schema_history" ...
+2026-12-31T10:06:19.219Z  INFO 1 --- [control-api] [           main] o.f.core.internal.command.DbMigrate      : Current version of schema "public": << Empty Schema >>
+2026-12-31T10:06:19.261Z  INFO 1 --- [control-api] [           main] o.f.core.internal.command.DbMigrate      : Migrating schema "public" to version "1 - control api"
+2026-12-31T10:06:19.478Z  INFO 1 --- [control-api] [           main] o.f.core.internal.command.DbMigrate      : Migrating schema "public" to version "2 - ingest caught up"
+2026-12-31T10:06:19.534Z  INFO 1 --- [control-api] [           main] o.f.core.internal.command.DbMigrate      : Migrating schema "public" to version "3 - release audit"
+2026-12-31T10:06:19.597Z  INFO 1 --- [control-api] [           main] o.f.core.internal.command.DbMigrate      : Migrating schema "public" to version "4 - usage trace id"
+2026-12-31T10:06:19.646Z  INFO 1 --- [control-api] [           main] o.f.core.internal.command.DbMigrate      : Migrating schema "public" to version "5 - ingest gaps"
+2026-12-31T10:06:19.713Z  INFO 1 --- [control-api] [           main] o.f.core.internal.command.DbMigrate      : Migrating schema "public" to version "6 - reset puller clock marks"
+2026-12-31T10:06:19.763Z  INFO 1 --- [control-api] [           main] o.f.core.internal.command.DbMigrate      : Migrating schema "public" to version "7 - usage by request"
+2026-12-31T10:06:19.808Z  INFO 1 --- [control-api] [           main] o.f.core.internal.command.DbMigrate      : Migrating schema "public" to version "8 - usage settlements"
+2026-12-31T10:06:19.891Z  INFO 1 --- [control-api] [           main] o.f.core.internal.command.DbMigrate      : Migrating schema "public" to version "9 - usage sources"
+2026-12-31T10:06:19.957Z  INFO 1 --- [control-api] [           main] o.f.core.internal.command.DbMigrate      : Successfully applied 9 migrations to schema "public", now at version v9 (execution time 00:00.377s)
+2026-12-31T10:06:22.410Z  WARN 1 --- [control-api] [           main] i.g.l.g.c.grpc.CallAuthInterceptor       : no token issuer is configured (control-api.tokens.issuers), so every gRPC call is refused
+2026-12-31T10:06:22.644Z  INFO 1 --- [control-api] [           main] r$InitializeUserDetailsManagerConfigurer : Global AuthenticationManager configured with UserDetailsService bean with name users
+2026-12-31T10:06:24.675Z  INFO 1 --- [control-api] [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat started on port 8080 (http) with context path '/'
+2026-12-31T10:06:24.935Z  INFO 1 --- [control-api] [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat initialized with port 8081 (http)
+2026-12-31T10:06:24.937Z  INFO 1 --- [control-api] [           main] o.apache.catalina.core.StandardService   : Starting service [Tomcat]
+2026-12-31T10:06:24.937Z  INFO 1 --- [control-api] [           main] o.apache.catalina.core.StandardEngine    : Starting Servlet engine: [Apache Tomcat/10.1.62]
+2026-12-31T10:06:24.942Z  INFO 1 --- [control-api] [           main] o.a.c.c.C.[Tomcat-1].[localhost].[/]     : Initializing Spring embedded WebApplicationContext
+2026-12-31T10:06:24.943Z  INFO 1 --- [control-api] [           main] w.s.c.ServletWebServerApplicationContext : Root WebApplicationContext: initialization completed in 259 ms
+2026-12-31T10:06:24.980Z  INFO 1 --- [control-api] [           main] o.s.b.a.e.web.EndpointLinksResolver      : Exposing 2 endpoints beneath base path '/actuator'
+2026-12-31T10:06:25.139Z  INFO 1 --- [control-api] [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat started on port 8081 (http) with context path '/'
+2026-12-31T10:06:25.358Z  INFO 1 --- [control-api] [           main] i.g.l.g.c.grpc.ServingCertificate        : serving gRPC with certificate 6bcd20d5f25ba54bc12153604fe27d6c valid until Fri Jan 01 10:05:35 UTC 2027
+2026-12-31T10:06:26.029Z  INFO 1 --- [control-api] [           main] i.g.l.g.c.grpc.GrpcServerLifecycle       : gRPC listening on port 9090 with TLS
+2026-12-31T10:06:26.071Z  INFO 1 --- [control-api] [           main] i.g.l.g.c.ControlApiApplication          : Started ControlApiApplication in 17.461 seconds (process running for 18.714)
+2026-12-31T10:06:26.536Z  INFO 1 --- [control-api] [nio-8080-exec-1] o.a.c.c.C.[Tomcat].[localhost].[/]       : Initializing Spring DispatcherServlet 'dispatcherServlet'
+2026-12-31T10:06:26.540Z  INFO 1 --- [control-api] [nio-8080-exec-1] o.s.web.servlet.DispatcherServlet        : Initializing Servlet 'dispatcherServlet'
+2026-12-31T10:06:26.544Z  INFO 1 --- [control-api] [nio-8080-exec-1] o.s.web.servlet.DispatcherServlet        : Completed initialization in 4 ms

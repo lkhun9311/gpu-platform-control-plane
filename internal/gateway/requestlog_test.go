@@ -223,7 +223,7 @@ var _ = Describe("the lines of one request", func() {
 	It("names the backend that answered when the first could not be reached", func() {
 		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("{}")) }))
 		DeferCleanup(up.Close)
-		send(serve("http://127.0.0.1:1", up.URL), testKey, testModel)
+		send(serve(refusingURL, up.URL), testKey, testModel)
 		_, lines := finished()
 		Expect(lines[1]).To(HaveKeyWithValue("backend", "127.0.0.1:1"))
 		last := lines[len(lines)-1]
@@ -231,7 +231,7 @@ var _ = Describe("the lines of one request", func() {
 	})
 
 	It("records a refused credential without the credential or a tenant", func() {
-		send(serve("http://127.0.0.1:1"), "PLANTED-KEY-55d0", testModel)
+		send(serve(refusingURL), "PLANTED-KEY-55d0", testModel)
 		raw, lines := finished()
 		clean(raw, lines, "PLANTED-KEY-55d0")
 		Expect(lines).To(HaveLen(1))

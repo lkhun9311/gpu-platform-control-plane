@@ -11,7 +11,8 @@ Every rule has a name, and a failure starts with it, so a test can tell which ru
 
   secret-object   a Secret is in the render, so its value would be in Git
   secret-value    an environment variable, an argument or any text carries what looks like a credential
-  secret-list     the Secrets and ConfigMaps the render refers to and does not hold are not the ones secrets.tsv lists
+  secret-list     the Secrets and ConfigMaps the render refers to and does not hold are not the ones secrets.tsv lists;
+                  one the manifest marks optional may be left out of the list, because a Pod starts without it
   wave            an object has no sync wave, or one that is not a whole number
   order           a namespace is not before what it holds, a store is not before what names it, or the gateway is not
                   after the control API
@@ -132,9 +133,14 @@ def check_secrets(docs):
 
 
 def references(docs):
-    """What the Pods refer to by name and the render does not hold: a set of (namespace, kind, name)."""
+    """What the Pods refer to by name and the render does not hold: {(namespace, kind, name): whether a Pod needs it to start}."""
     held = {(d["metadata"].get("namespace"), d["kind"], d["metadata"]["name"]) for d in docs}
-    refs = set()
+    refs = {}
+
+    def refer(ns, kind, source, name):
+        # One reference that is not optional is enough to need the object.
+        refs[(ns, kind, name)] = refs.get((ns, kind, name), False) or source.get("optional") is not True
+
     for d in docs:
         pod = pod_spec(d)
         if pod is None:
@@ -144,25 +150,25 @@ def references(docs):
             sources = [v] + list((v.get("projected") or {}).get("sources") or [])
             for s in sources:
                 if "secret" in s:
-                    refs.add((ns, "Secret", s["secret"].get("secretName") or s["secret"].get("name")))
+                    refer(ns, "Secret", s["secret"], s["secret"].get("secretName") or s["secret"].get("name"))
                 if "configMap" in s:
-                    refs.add((ns, "ConfigMap", s["configMap"].get("name")))
+                    refer(ns, "ConfigMap", s["configMap"], s["configMap"].get("name"))
         for c in containers(pod):
             for e in c.get("env") or []:
                 src = e.get("valueFrom") or {}
                 if "secretKeyRef" in src:
-                    refs.add((ns, "Secret", src["secretKeyRef"].get("name")))
+                    refer(ns, "Secret", src["secretKeyRef"], src["secretKeyRef"].get("name"))
                 if "configMapKeyRef" in src:
-                    refs.add((ns, "ConfigMap", src["configMapKeyRef"].get("name")))
+                    refer(ns, "ConfigMap", src["configMapKeyRef"], src["configMapKeyRef"].get("name"))
                 # The gateway reads this Secret through the API, so no volume or key reference names it.
                 if e.get("name") == "GATEWAY_API_KEY_SECRET" and e.get("value"):
-                    refs.add((ns, "Secret", e["value"]))
+                    refer(ns, "Secret", {}, e["value"])
             for f in c.get("envFrom") or []:
                 if "secretRef" in f:
-                    refs.add((ns, "Secret", f["secretRef"].get("name")))
+                    refer(ns, "Secret", f["secretRef"], f["secretRef"].get("name"))
                 if "configMapRef" in f:
-                    refs.add((ns, "ConfigMap", f["configMapRef"].get("name")))
-    return {r for r in refs if r not in held}
+                    refer(ns, "ConfigMap", f["configMapRef"], f["configMapRef"].get("name"))
+    return {r: needed for r, needed in refs.items() if r not in held}
 
 
 def listed(path):
@@ -184,9 +190,9 @@ def listed(path):
 def check_secret_list(docs, tsv):
     problems = []
     refs, want = references(docs), listed(tsv)
-    for ns, kind, name in sorted(refs - want, key=str):
+    for ns, kind, name in sorted({r for r, needed in refs.items() if needed} - want, key=str):
         problems.append("secret-list: the render refers to %s %s/%s, which secrets.tsv does not list" % (kind, ns, name))
-    for ns, kind, name in sorted(want - refs, key=str):
+    for ns, kind, name in sorted(want - refs.keys(), key=str):
         problems.append("secret-list: secrets.tsv lists %s %s/%s, which nothing in the render refers to" % (kind, ns, name))
     return problems
 

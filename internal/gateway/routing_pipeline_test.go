@@ -261,12 +261,9 @@ var _ = Describe("routing through the whole pipeline", func() {
 			w.WriteHeader(http.StatusOK)
 		}))
 		DeferCleanup(live.Close)
-		dead := httptest.NewServer(http.NotFoundHandler())
-		deadURL := dead.URL
-		dead.Close()
 		s := newAdmissionServer("", tierPremium, AdmissionOff, offAdmitter{})
 		s.refsOverride = func(string) []*BackendRef {
-			d, _ := url.Parse(deadURL)
+			d, _ := url.Parse(refusingURL)
 			l, _ := url.Parse(live.URL)
 			return []*BackendRef{
 				{Namespace: testTenantNS, Name: "a", URL: d, Model: testModel, Routing: platformv1.RoutingPolicyLeastQueue},

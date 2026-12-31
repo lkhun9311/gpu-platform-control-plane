@@ -161,9 +161,7 @@ var _ = Describe("the served revision of a deployment", func() {
 	It("says why a replica gave nothing to compare, without its address", func() {
 		a.answer = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }
 		serving(b, "another-model", "stub://chat/r2")
-		gone := httptest.NewServer(http.NotFoundHandler())
-		addr := gone.Listener.Addr().String()
-		gone.Close()
+		addr := strings.TrimPrefix(refusingURL, "http://")
 		junk := startEngine("junk")
 		start(append(both(), engineSlice("chat-c", addr, true), engineSlice("chat-d", junk.addr, true))...)
 		rr, got := ask(testKey)

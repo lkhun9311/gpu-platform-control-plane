@@ -177,7 +177,8 @@ api() {
 }
 cpsql() { k -n "$CNS" exec deploy/postgres -- psql -U control_api -d control_api -v ON_ERROR_STOP=1 -tAc "$1"; }
 bpsql() { k -n "$BNS" exec deploy/billing-postgres -- psql -U billing -d billing -v ON_ERROR_STOP=1 -tAc "$1"; }
-api_ready() { cx wget -q -O /dev/null -T 5 "$API/actuator/health/readiness" 2>>"$LOG"; }
+# The path the readiness probe asks, on the port the requests go to; the actuator has a port of its own.
+api_ready() { cx wget -q -O /dev/null -T 5 "$API/readyz" 2>>"$LOG"; }
 until_true 120 api_ready || no_result "the control API does not answer its readiness path"
 
 step "3. the tenant, through the control API"

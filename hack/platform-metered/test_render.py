@@ -145,6 +145,22 @@ class Rules(unittest.TestCase):
         render.pod_spec(by(docs, "Deployment", "control-api"))["volumes"].append({"name": "x", "secret": {"secretName": "new-secret"}})
         self.refused(docs, "secret-list")
 
+    def test_an_optional_reference_may_be_left_out_or_listed(self):
+        docs = platform()
+        spec = render.pod_spec(by(docs, "CronJob", "billing-rate"))
+        spec["volumes"].append({"name": "meter", "secret": {"secretName": "gpu-meter-export-token", "optional": True}})
+        self.assertEqual(self.problems(docs), [])
+        self.write_list(LISTED + [("control-api", "Secret", "gpu-meter-export-token")])
+        self.assertEqual(self.problems(docs), [])
+
+    def test_an_object_that_one_pod_needs_is_not_optional(self):
+        docs = platform()
+        spec = render.pod_spec(by(docs, "CronJob", "billing-rate"))
+        for order in ((True, False), (False, True)):
+            spec["volumes"] = [{"name": "ca", "configMap": {"name": "control-api-ca"}}] + [
+                {"name": "m%d" % i, "secret": {"secretName": "gpu-meter-export-token", **({"optional": True} if o else {})}} for i, o in enumerate(order)]
+            self.refused(docs, "secret-list")
+
     def test_a_listed_secret_nothing_refers_to_is_refused(self):
         self.write_list(LISTED + [("billing", "Secret", "left-over")])
         self.refused(platform(), "secret-list")

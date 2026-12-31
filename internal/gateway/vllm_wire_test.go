@@ -301,10 +301,8 @@ var _ = Describe("the recorded exchanges of vLLM's running counts", func() {
 	// Mutation that turns this red: ask when any engine, or the first one, is known to accept the option.
 	It("asks only when a fallback accepts the option too", func() {
 		for _, spare := range []bool{true, false} {
-			gone := httptest.NewServer(http.NotFoundHandler())
-			gone.Close()
 			up := newWireReplay(answering(wire("stream-running"), wire("stream-final-only")))
-			_ = ask(serve(engine(gone.URL, "first", true), engine(up.url(), "spare", spare)), "")
+			_ = ask(serve(engine(refusingURL, "first", true), engine(up.url(), "spare", spare)), "")
 			Expect(up.sent()).To(HaveLen(1))
 			_, run, raw := streamOptions(up.sent()[0].body)
 			Expect(run).To(Equal(spare))

@@ -392,7 +392,7 @@ var _ = Describe("the request record in the pipeline", func() {
 
 	// Mutation that turns this red: move startTrace after the authentication step.
 	It("records a refusal before the body is read, with no arrival", func() {
-		s := newAdmissionServer("http://127.0.0.1:1", tierStandard, AdmissionOff, nil)
+		s := newAdmissionServer(refusingURL, tierStandard, AdmissionOff, nil)
 		rec, err := OpenRequestRecorder(path)
 		Expect(err).NotTo(HaveOccurred())
 		s.RecordRequests(rec)
@@ -413,7 +413,7 @@ var _ = Describe("the request record in the pipeline", func() {
 
 	// Mutation that turns this red: ignore the error from tr.arrived().
 	It("refuses a request whose arrival cannot be recorded", func() {
-		s := newAdmissionServer("http://127.0.0.1:1", tierStandard, AdmissionOff, nil)
+		s := newAdmissionServer(refusingURL, tierStandard, AdmissionOff, nil)
 		rec, err := OpenRequestRecorder(path)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rec.f.Close()).To(Succeed())
@@ -424,7 +424,7 @@ var _ = Describe("the request record in the pipeline", func() {
 	})
 
 	It("records nothing and changes nothing when no recorder is set", func() {
-		s := newAdmissionServer("http://127.0.0.1:1", tierStandard, AdmissionOff, nil)
+		s := newAdmissionServer(refusingURL, tierStandard, AdmissionOff, nil)
 		tr, w := s.startTrace(httptest.NewRecorder())
 		Expect(tr).To(BeNil())
 		_, isCode := w.(*codeWriter)
