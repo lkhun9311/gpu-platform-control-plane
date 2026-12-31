@@ -601,6 +601,16 @@ class Refuses(unittest.TestCase):
         c.meta["rotated"][1] = stamp(T0 + LOAD_S + 10)
         self.no_result(c, "was rotated 1 times")
 
+    def test_a_question_that_was_answered_after_the_restoration_is_not_one_of_the_fault(self):
+        for name in ("store", "collector"):
+            c = Cell(name)
+            asked = {"t": RESTORED - 1, "until": RESTORED + 3, "held": {"team-a": 1}, "cutoff": RESTORED - 1 - s.FRESH_S, "old": {"team-a": 1}}
+            c.edit["watch.jsonl"] = lambda w, asked=asked: sorted([*w, asked], key=lambda x: x["t"])
+            # It raises when the fault is judged not to have happened.
+            c.score()
+            asked["until"] = RESTORED - 0.5
+            self.no_result(c, "meant to be")
+
     def test_the_catch_up(self):
         c = Cell("store")
         c.edit["watch.jsonl"] = lambda w: [x for x in w if x["t"] < RESTORED or x["t"] > RESTORED + 20]

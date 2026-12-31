@@ -350,6 +350,43 @@ var _ = Describe("what an unauthenticated request can store", func() {
 		_, _, told := byMessage(buf)
 		Expect(told).To(HaveLen(2))
 	})
+
+	// Mutations that turn this red: write the end without settling first; keep a notice for later once settled.
+	It("tells of every withheld line before the line that ends the log", func() {
+		buf := &lineBuffer{}
+		s := &Server{}
+		end := s.LogRequests(buf)
+		s.lineBudget.noticeEvery = 60 * time.Millisecond
+		s.lineBudget.withhold(testTenant, 2)
+		s.lineBudget.withhold(testTenant, 3)
+		s.lineBudget.withhold("another-tenant", 1)
+		s.lineBudget.settle()
+		// A request that came in while the log was ending: its notice cannot wait, because the end may be the next line.
+		s.lineBudget.withhold(testTenant, 4)
+		_, _, told := byMessage(buf)
+		sum := 0.0
+		for _, l := range told {
+			sum += l[LogLeftOut].(float64)
+		}
+		Expect(sum).To(Equal(10.0))
+		Expect(end(context.Background())).To(Succeed())
+		_, lines := buf.lines()
+		Expect(lines[len(lines)-1]).To(HaveKeyWithValue("msg", LogClosed))
+		Consistently(func() int { _, now := buf.lines(); return len(now) }, "150ms").Should(Equal(len(lines)))
+	})
+
+	// Mutation that turns this red: leave owed unset in LogRequests.
+	It("settles the notices when the log ends", func() {
+		buf := &lineBuffer{}
+		s := &Server{}
+		end := s.LogRequests(buf)
+		s.lineBudget.withhold(testTenant, 2)
+		s.lineBudget.withhold(testTenant, 3)
+		Expect(end(context.Background())).To(Succeed())
+		_, _, told := byMessage(buf)
+		Expect(told).To(HaveLen(2))
+		Expect(told[1]).To(HaveKeyWithValue(LogLeftOut, 3.0))
+	})
 })
 
 var _ = Describe("the numbers of the request lines", func() {

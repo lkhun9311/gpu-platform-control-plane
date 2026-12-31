@@ -145,7 +145,8 @@ def happened(d, meta, cell, lines, watch):
     """That the fault was there, and that the store was asked often enough to say when it caught up."""
     fault, restored = meta["fault"], meta["restored"]
     kind = cell["fault"]
-    inside = [w for w in watch if fault + 10 <= w["t"] <= restored]
+    # An answer that came after the restoration can hold what the store or the collector did then, so it says nothing of the fault.
+    inside = [w for w in watch if fault + 10 <= w["t"] <= restored and w.get("until", w["t"]) <= restored]
     if kind in ("store", "collector"):
         if restored - fault < FAULT_S:
             raise NoResult(f"the fault lasted {restored - fault:.0f} s and not {FAULT_S}")

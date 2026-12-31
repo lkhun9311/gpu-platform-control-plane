@@ -79,6 +79,8 @@ type numberedLines struct {
 	mark   *time.Timer
 	// open counts the requests that may still write a line.
 	open int
+	// owed writes the lines that somebody still has to write before the last one; nil when nobody has.
+	owed func()
 }
 
 var requestLogLines = promauto.With(metrics.Registry).NewCounterVec(prometheus.CounterOpts{
@@ -142,8 +144,15 @@ func (l *numberedLines) close(ctx context.Context) error {
 	}
 }
 
-// end writes the last line if no request is open, and returns how many are.
+// end writes what is still owed and then the last line if no request is open, and returns how many are.
 func (l *numberedLines) end() int {
+	if open, closed := l.state(); open > 0 || closed {
+		return open
+	}
+	// It writes lines, so it cannot run under the lock, and a request can come in meanwhile.
+	if l.owed != nil {
+		l.owed()
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.open > 0 || l.closed {
@@ -153,6 +162,12 @@ func (l *numberedLines) end() int {
 	l.mark.Stop()
 	l.locked(LogClosed)
 	return 0
+}
+
+func (l *numberedLines) state() (open int, closed bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.open, l.closed
 }
 
 // plainRequestID is long enough for a UUID, a trace ID and a prefix with a counter, and too short for a text or a JWT.
@@ -242,6 +257,8 @@ type lineBudget struct {
 	swept time.Time
 	// now is the clock; nil is the wall clock.
 	now func() time.Time
+	// settled says that the process is ending, so a notice is written at once and none is left for later.
+	settled bool
 }
 
 // clock reads now, or the wall clock when a test set none.
@@ -325,7 +342,7 @@ func (b *lineBudget) withhold(tenant string, n int) {
 	defer b.mu.Unlock()
 	t := b.of(tenant)
 	t.untold += n
-	if !t.telling {
+	if !t.telling || b.settled {
 		b.tell(tenant, t)
 	}
 }
@@ -338,11 +355,25 @@ func (b *lineBudget) tell(tenant string, t *tenantLines) {
 	}
 	b.out.write(LogWithheld, slog.String(LogTenant, tenant), slog.Int(LogLeftOut, t.untold))
 	t.untold = 0
+	if b.settled {
+		return
+	}
 	time.AfterFunc(b.noticeEvery, func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		b.tell(tenant, t)
 	})
+}
+
+// settle writes the notices that wait for their interval, because none may come after the line that ends the log.
+// A timer that is still running finds nothing left to tell.
+func (b *lineBudget) settle() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.settled = true
+	for tenant, t := range b.byTenant {
+		b.tell(tenant, t)
+	}
 }
 
 // LogRequests writes three lines per request to w: accepted, handed to a backend, finished.
@@ -368,6 +399,7 @@ func (s *Server) LogRequests(w io.Writer) func(context.Context) error {
 	s.requestLines = &numberedLines{out: out}
 	s.requestLines.say(LogOpened, LogMarkEvery)
 	s.lineBudget = &lineBudget{out: s.requestLines, noticeEvery: noticeEvery, byTenant: map[string]*tenantLines{}}
+	s.requestLines.owed = s.lineBudget.settle
 	return s.requestLines.close
 }
 
