@@ -1,0 +1,36 @@
+# config/platform-metered for a kind cluster: the same objects, with the images hack/platform-metered-kind.sh builds
+# and loads into the node.
+#
+# A kind node has no registry to pull the platform's own images from, and the placeholders in the base never resolve.
+# The tag is not latest, because the kubelet always pulls latest and would look for a registry that does not have it.
+# The databases and the shared store keep the digests the base pins, and the node pulls them itself.
+#
+# A study that needs something else starts from this directory and patches only what it changes.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../platform-metered
+images:
+- name: pinned-on-deploy-branch.invalid/gpu-platform-gateway
+  newName: gateway
+  newTag: platform-metered
+- name: pinned-on-deploy-branch.invalid/gpu-platform-control-api
+  newName: control-api
+  newTag: platform-metered
+- name: pinned-on-deploy-branch.invalid/gpu-platform-billing
+  newName: billing
+  newTag: platform-metered
+# The base names the EBS class, and a kind node has no EBS: without a name the claims take the default class kind makes.
+patches:
+- target:
+    kind: PersistentVolumeClaim
+    name: postgres|billing-postgres
+  patch: |-
+    - op: remove
+      path: /spec/storageClassName
+- target:
+    kind: StatefulSet
+    name: gateway
+  patch: |-
+    - op: remove
+      path: /spec/volumeClaimTemplates/0/spec/storageClassName

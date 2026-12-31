@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# A stand-in for docker: builds succeed, and a node of a cluster the kind stand-in created can be listed and removed.
+echo "docker $*" >>"$FAKE_CALLS"
+case "$1" in
+  ps) for a in "$@"; do case "$a" in label=io.x-k8s.kind.cluster=*) cat "$FAKE_STATE/nodes-${a##*=}" 2>/dev/null ;; esac; done ;;
+  rm) [ -z "${FAKE_RM_FAILS:-}" ] || { echo "Error response from daemon: cannot remove" >&2; exit 1; }
+      for f in "$FAKE_STATE"/nodes-*; do
+        [ -e "$f" ] || continue
+        if grep -qxF -- "${*: -1}" "$f"; then name=${f##*/nodes-}; rm -f "$f"; sed -i "/^$name\$/d" "$FAKE_STATE/clusters"; fi
+      done ;;
+  image) [ "$2" != inspect ] || echo "sha256:fake" ;;
+esac
+exit 0

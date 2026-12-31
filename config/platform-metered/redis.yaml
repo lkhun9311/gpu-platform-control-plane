@@ -1,0 +1,121 @@
+# The store every gateway replica shares for rate limits and in-flight caps, at the address config/gateway-ha names.
+#
+# It keeps nothing on disk.
+# The gateway refuses to start on a Redis that saves, because one that restores old data can lose reservations.
+# A restart therefore comes back empty, and the replicas refuse with 503 while it is away (fail-closed in config/gateway-ha).
+# One Pod is a setting for a lab, not an answer to its loss: a deployment that cannot take that gap uses a managed store
+# at the same address.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway-redis
+  namespace: gpu-platform-control-plane-system
+  labels:
+    app.kubernetes.io/name: gpu-platform-control-plane
+    app.kubernetes.io/component: gateway-redis
+spec:
+  replicas: 1
+  # Two Pods would be two stores, and each replica would count against the one its connection reached.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gpu-platform-control-plane
+      app.kubernetes.io/component: gateway-redis
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gpu-platform-control-plane
+        app.kubernetes.io/component: gateway-redis
+    spec:
+      # The store needs no Kubernetes API.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # The image's own redis user, named because runAsNonRoot cannot judge a user given by name.
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: redis
+        # The tag and digest hack/gateway-ha/rehearse-kind.sh pins.
+        image: redis:7.4.7-alpine@sha256:02f2cc4882f8bf87c79a220ac958f58c700bdec0dfb9b9ea61b62fb0e8f1bfcf
+        command:
+        - redis-server
+        args:
+        - --save
+        - ""
+        - --appendonly
+        - "no"
+        ports:
+        - containerPort: 6379
+          name: redis
+          protocol: TCP
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - "ALL"
+        readinessProbe:
+          tcpSocket:
+            port: redis
+          periodSeconds: 2
+        # A setting, not a measurement: the keys are one bucket and one counter per tenant.
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
+        volumeMounts:
+        # The image's working directory, which it must be able to enter although nothing is saved there.
+        - name: data
+          mountPath: /data
+      volumes:
+      - name: data
+        emptyDir:
+          sizeLimit: 16Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-redis
+  namespace: gpu-platform-control-plane-system
+  labels:
+    app.kubernetes.io/name: gpu-platform-control-plane
+    app.kubernetes.io/component: gateway-redis
+spec:
+  selector:
+    app.kubernetes.io/name: gpu-platform-control-plane
+    app.kubernetes.io/component: gateway-redis
+  ports:
+  - name: redis
+    port: 6379
+    targetPort: redis
+    protocol: TCP
+---
+# Only the gateway replicas reach the store, where the cluster's network plugin enforces policies.
+# The store takes no password, so without this any Pod that can name it could read or reset a tenant's counters.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-redis
+  namespace: gpu-platform-control-plane-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gpu-platform-control-plane
+      app.kubernetes.io/component: gateway-redis
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: gpu-platform-control-plane
+          app.kubernetes.io/component: gateway
+    ports:
+    - protocol: TCP
+      port: 6379
