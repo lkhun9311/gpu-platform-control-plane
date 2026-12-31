@@ -1,0 +1,1454 @@
+taken 2026-12-31T10:17:48Z
+apiVersion: v1
+items:
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-dns","namespace":"train-a"},"spec":{"egress":[{"ports":[{"port":53,"protocol":"UDP"},{"port":53,"protocol":"TCP"}],"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},"podSelector":{"matchLabels":{"k8s-app":"kube-dns"}}}]}],"podSelector":{},"policyTypes":["Egress"]}}
+    creationTimestamp: "2026-12-31T10:15:32Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-dns
+    namespace: train-a
+    resourceVersion: "12034"
+    uid: e37b533d-af1d-4d9a-baf9-35c5b743d2f1
+  spec:
+    egress:
+    - ports:
+      - port: 53
+        protocol: UDP
+      - port: 53
+        protocol: TCP
+      to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+    podSelector: {}
+    policyTypes:
+    - Egress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-engine-egress","namespace":"train-a"},"spec":{"egress":[{"ports":[{"port":443,"protocol":"TCP"}],"to":[{"ipBlock":{"cidr":"0.0.0.0/0","except":["10.x.x.1/8","10.x.x.2/12","10.x.x.3/16","10.x.x.4/16","10.x.x.5/10"]}}]}],"podSelector":{"matchLabels":{"app.kubernetes.io/name":"inferencedeployment"}},"policyTypes":["Egress"]}}
+    creationTimestamp: "2026-12-31T10:15:32Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-engine-egress
+    namespace: train-a
+    resourceVersion: "12037"
+    uid: 0373b9b9-2ae4-45dd-8dcb-dbad24841e7c
+  spec:
+    egress:
+    - ports:
+      - port: 443
+        protocol: TCP
+      to:
+      - ipBlock:
+          cidr: 0.0.0.0/0
+          except:
+          - 10.x.x.1/8
+          - 10.x.x.2/12
+          - 10.x.x.3/16
+          - 10.x.x.4/16
+          - 10.x.x.5/10
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: inferencedeployment
+    policyTypes:
+    - Egress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-gateway-to-engines","namespace":"train-a"},"spec":{"ingress":[{"from":[{"namespaceSelector":{"matchLabels":{"platform.lkhun9311.github.io/role":"platform"}},"podSelector":{"matchLabels":{"app.kubernetes.io/component":"gateway"}}}]}],"podSelector":{"matchLabels":{"app.kubernetes.io/name":"inferencedeployment"}},"policyTypes":["Ingress"]}}
+    creationTimestamp: "2026-12-31T10:15:32Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-gateway-to-engines
+    namespace: train-a
+    resourceVersion: "12040"
+    uid: a59a3b3a-2d74-4850-b9e8-379bbb47a863
+  spec:
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            platform.lkhun9311.github.io/role: platform
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/component: gateway
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: inferencedeployment
+    policyTypes:
+    - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-gateway-to-pickers","namespace":"train-a"},"spec":{"ingress":[{"from":[{"namespaceSelector":{"matchLabels":{"platform.lkhun9311.github.io/role":"platform"}},"podSelector":{"matchLabels":{"app.kubernetes.io/component":"gateway"}}}],"ports":[{"port":9002,"protocol":"TCP"}]}],"podSelector":{"matchLabels":{"app.kubernetes.io/name":"endpoint-picker"}},"policyTypes":["Ingress"]}}
+    creationTimestamp: "2026-12-31T10:15:32Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-gateway-to-pickers
+    namespace: train-a
+    resourceVersion: "12043"
+    uid: 9653e591-172c-4811-b4ed-88f5cb0ed979
+  spec:
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            platform.lkhun9311.github.io/role: platform
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/component: gateway
+      ports:
+      - port: 9002
+        protocol: TCP
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: endpoint-picker
+    policyTypes:
+    - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-manager-to-engines","namespace":"train-a"},"spec":{"ingress":[{"from":[{"namespaceSelector":{"matchLabels":{"platform.lkhun9311.github.io/role":"platform"}},"podSelector":{"matchLabels":{"control-plane":"controller-manager"}}}],"ports":[{"port":"http","protocol":"TCP"},{"port":18081,"protocol":"TCP"}]}],"podSelector":{"matchLabels":{"app.kubernetes.io/name":"inferencedeployment"}},"policyTypes":["Ingress"]}}
+    creationTimestamp: "2026-12-31T10:15:32Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-manager-to-engines
+    namespace: train-a
+    resourceVersion: "12046"
+    uid: d2a5edd5-955e-40dd-957b-f6e1db5e8485
+  spec:
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            platform.lkhun9311.github.io/role: platform
+        podSelector:
+          matchLabels:
+            control-plane: controller-manager
+      ports:
+      - port: http
+        protocol: TCP
+      - port: 18081
+        protocol: TCP
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: inferencedeployment
+    policyTypes:
+    - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-monitoring","namespace":"train-a"},"spec":{"ingress":[{"from":[{"namespaceSelector":{"matchLabels":{"platform.lkhun9311.github.io/role":"monitoring"}}}]}],"podSelector":{},"policyTypes":["Ingress"]}}
+    creationTimestamp: "2026-12-31T10:15:33Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-monitoring
+    namespace: train-a
+    resourceVersion: "12049"
+    uid: 01cb644e-0f63-4fd2-944e-38a9f464201e
+  spec:
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            platform.lkhun9311.github.io/role: monitoring
+    podSelector: {}
+    policyTypes:
+    - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-picker-egress","namespace":"train-a"},"spec":{"egress":[{"ports":[{"port":"http","protocol":"TCP"}],"to":[{"podSelector":{"matchLabels":{"app.kubernetes.io/name":"inferencedeployment"}}}]},{"ports":[{"port":443,"protocol":"TCP"},{"port":6443,"protocol":"TCP"}],"to":[{"ipBlock":{"cidr":"0.0.0.0/0","except":["10.x.x.4/16"]}}]}],"podSelector":{"matchLabels":{"app.kubernetes.io/name":"endpoint-picker"}},"policyTypes":["Egress"]}}
+    creationTimestamp: "2026-12-31T10:15:33Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-picker-egress
+    namespace: train-a
+    resourceVersion: "12052"
+    uid: 7a872848-3807-4dd5-acc8-6f120373bb1d
+  spec:
+    egress:
+    - ports:
+      - port: http
+        protocol: TCP
+      to:
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/name: inferencedeployment
+    - ports:
+      - port: 443
+        protocol: TCP
+      - port: 6443
+        protocol: TCP
+      to:
+      - ipBlock:
+          cidr: 0.0.0.0/0
+          except:
+          - 10.x.x.4/16
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: endpoint-picker
+    policyTypes:
+    - Egress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-picker-to-engines","namespace":"train-a"},"spec":{"ingress":[{"from":[{"podSelector":{"matchLabels":{"app.kubernetes.io/name":"endpoint-picker"}}}],"ports":[{"port":"http","protocol":"TCP"}]}],"podSelector":{"matchLabels":{"app.kubernetes.io/name":"inferencedeployment"}},"policyTypes":["Ingress"]}}
+    creationTimestamp: "2026-12-31T10:15:33Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-picker-to-engines
+    namespace: train-a
+    resourceVersion: "12055"
+    uid: d97b4c4b-2043-4932-b2fe-152c87189e9c
+  spec:
+    ingress:
+    - from:
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/name: endpoint-picker
+      ports:
+      - port: http
+        protocol: TCP
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: inferencedeployment
+    policyTypes:
+    - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-same-namespace","namespace":"train-a"},"spec":{"egress":[{"to":[{"podSelector":{"matchExpressions":[{"key":"app.kubernetes.io/name","operator":"NotIn","values":["inferencedeployment","endpoint-picker"]}]}}]}],"ingress":[{"from":[{"podSelector":{"matchExpressions":[{"key":"app.kubernetes.io/name","operator":"NotIn","values":["inferencedeployment","endpoint-picker"]}]}}]}],"podSelector":{"matchExpressions":[{"key":"app.kubernetes.io/name","operator":"NotIn","values":["inferencedeployment","endpoint-picker"]}]},"policyTypes":["Ingress","Egress"]}}
+    creationTimestamp: "2026-12-31T10:15:33Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-same-namespace
+    namespace: train-a
+    resourceVersion: "12058"
+    uid: b9841dfd-d961-431d-822b-238faaa02d0e
+  spec:
+    egress:
+    - to:
+      - podSelector:
+          matchExpressions:
+          - key: app.kubernetes.io/name
+            operator: NotIn
+            values:
+            - inferencedeployment
+            - endpoint-picker
+    ingress:
+    - from:
+      - podSelector:
+          matchExpressions:
+          - key: app.kubernetes.io/name
+            operator: NotIn
+            values:
+            - inferencedeployment
+            - endpoint-picker
+    podSelector:
+      matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: NotIn
+        values:
+        - inferencedeployment
+        - endpoint-picker
+    policyTypes:
+    - Ingress
+    - Egress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"default-deny","namespace":"train-a"},"spec":{"podSelector":{},"policyTypes":["Ingress","Egress"]}}
+    creationTimestamp: "2026-12-31T10:15:33Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: default-deny
+    namespace: train-a
+    resourceVersion: "12061"
+    uid: c8b43bd9-5ebe-4e5c-a4c3-74875490f801
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Ingress
+    - Egress
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:15:59.08092479Z"
+    creationTimestamp: "2026-12-31T10:15:32Z"
+    generateName: allow-dns-
+    generation: 3
+    name: allow-dns-rftxs
+    namespace: train-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-dns
+      uid: e37b533d-af1d-4d9a-baf9-35c5b743d2f1
+    resourceVersion: "12461"
+    uid: 8478f8a6-e873-4252-935f-cc93671f7136
+  spec:
+    egress:
+    - cidr: 10.x.x.34
+      ports:
+      - port: 53
+        protocol: UDP
+      - port: 53
+        protocol: TCP
+    - cidr: 10.x.x.20
+      ports:
+      - port: 53
+        protocol: UDP
+      - port: 53
+        protocol: TCP
+    - cidr: 10.x.x.19
+      ports:
+      - port: 53
+        protocol: UDP
+      - port: 53
+        protocol: TCP
+    podIsolation:
+    - Egress
+    podSelector: {}
+    podSelectorEndpoints:
+    - hostIP: 10.x.x.18
+      name: shared-a-5b878679d6-dwvcm
+      namespace: train-a
+      podIP: 10.x.x.33
+    - hostIP: 10.x.x.17
+      name: attacker
+      namespace: train-a
+      podIP: 10.x.x.31
+    - hostIP: 10.x.x.18
+      name: peer
+      namespace: train-a
+      podIP: 10.x.x.32
+    policyRef:
+      name: allow-dns
+      namespace: train-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:15:43.661436738Z"
+    creationTimestamp: "2026-12-31T10:15:32Z"
+    generateName: allow-engine-egress-
+    generation: 2
+    name: allow-engine-egress-7lbnz
+    namespace: train-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-engine-egress
+      uid: 0373b9b9-2ae4-45dd-8dcb-dbad24841e7c
+    resourceVersion: "12330"
+    uid: 2476f462-0246-495b-b20e-52e529968f7c
+  spec:
+    egress:
+    - cidr: 0.0.0.0/0
+      except:
+      - 10.x.x.1/8
+      - 10.x.x.2/12
+      - 10.x.x.3/16
+      - 10.x.x.4/16
+      - 10.x.x.5/10
+      ports:
+      - port: 443
+        protocol: TCP
+    podIsolation:
+    - Egress
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: inferencedeployment
+    podSelectorEndpoints:
+    - hostIP: 10.x.x.18
+      name: shared-a-5b878679d6-dwvcm
+      namespace: train-a
+      podIP: 10.x.x.33
+    policyRef:
+      name: allow-engine-egress
+      namespace: train-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:16:01.137550425Z"
+    creationTimestamp: "2026-12-31T10:15:32Z"
+    generateName: allow-gateway-to-engines-
+    generation: 3
+    name: allow-gateway-to-engines-drt9q
+    namespace: train-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-gateway-to-engines
+      uid: a59a3b3a-2d74-4850-b9e8-379bbb47a863
+    resourceVersion: "12479"
+    uid: 98bf595e-73c0-4f96-8816-dfe58674a678
+  spec:
+    ingress:
+    - cidr: 10.x.x.14
+    - cidr: 10.x.x.13
+    podIsolation:
+    - Ingress
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: inferencedeployment
+    podSelectorEndpoints:
+    - hostIP: 10.x.x.18
+      name: shared-a-5b878679d6-dwvcm
+      namespace: train-a
+      podIP: 10.x.x.33
+    policyRef:
+      name: allow-gateway-to-engines
+      namespace: train-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:16:01.148677056Z"
+    creationTimestamp: "2026-12-31T10:15:32Z"
+    generateName: allow-gateway-to-pickers-
+    generation: 2
+    name: allow-gateway-to-pickers-7fb72
+    namespace: train-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-gateway-to-pickers
+      uid: 9653e591-172c-4811-b4ed-88f5cb0ed979
+    resourceVersion: "12482"
+    uid: e5a184b5-7efe-44a6-a912-abe34c687800
+  spec:
+    ingress:
+    - cidr: 10.x.x.14
+      ports:
+      - port: 9002
+        protocol: TCP
+    - cidr: 10.x.x.13
+      ports:
+      - port: 9002
+        protocol: TCP
+    podIsolation:
+    - Ingress
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: endpoint-picker
+    policyRef:
+      name: allow-gateway-to-pickers
+      namespace: train-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:15:43.663799044Z"
+    creationTimestamp: "2026-12-31T10:15:32Z"
+    generateName: allow-manager-to-engines-
+    generation: 2
+    name: allow-manager-to-engines-6zdmc
+    namespace: train-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-manager-to-engines
+      uid: d2a5edd5-955e-40dd-957b-f6e1db5e8485
+    resourceVersion: "12331"
+    uid: 37339b70-2d02-4ed0-b1da-f61c634ce2b1
+  spec:
+    ingress:
+    - cidr: 10.x.x.15
+      ports:
+      - port: 8090
+        protocol: TCP
+      - port: 18081
+        protocol: TCP
+    podIsolation:
+    - Ingress
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: inferencedeployment
+    podSelectorEndpoints:
+    - hostIP: 10.x.x.18
+      name: shared-a-5b878679d6-dwvcm
+      namespace: train-a
+      podIP: 10.x.x.33
+    policyRef:
+      name: allow-manager-to-engines
+      namespace: train-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:15:59.080768784Z"
+    creationTimestamp: "2026-12-31T10:15:33Z"
+    generateName: allow-monitoring-
+    generation: 3
+    name: allow-monitoring-jbbmc
+    namespace: train-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-monitoring
+      uid: 01cb644e-0f63-4fd2-944e-38a9f464201e
+    resourceVersion: "12459"
+    uid: d53afaa4-16b8-4024-8dc4-29fc5af6449d
+  spec:
+    podIsolation:
+    - Ingress
+    podSelector: {}
+    podSelectorEndpoints:
+    - hostIP: 10.x.x.18
+      name: shared-a-5b878679d6-dwvcm
+      namespace: train-a
+      podIP: 10.x.x.33
+    - hostIP: 10.x.x.17
+      name: attacker
+      namespace: train-a
+      podIP: 10.x.x.31
+    - hostIP: 10.x.x.18
+      name: peer
+      namespace: train-a
+      podIP: 10.x.x.32
+    policyRef:
+      name: allow-monitoring
+      namespace: train-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:15:43.674021567Z"
+    creationTimestamp: "2026-12-31T10:15:33Z"
+    generateName: allow-picker-egress-
+    generation: 2
+    name: allow-picker-egress-qr6vz
+    namespace: train-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-picker-egress
+      uid: 7a872848-3807-4dd5-acc8-6f120373bb1d
+    resourceVersion: "12333"
+    uid: 7bc08bba-fbfe-482e-843b-58cdf4d76d15
+  spec:
+    egress:
+    - cidr: 0.0.0.0/0
+      except:
+      - 10.x.x.4/16
+      ports:
+      - port: 443
+        protocol: TCP
+      - port: 6443
+        protocol: TCP
+    - cidr: 10.x.x.33
+      ports:
+      - port: 8090
+        protocol: TCP
+    podIsolation:
+    - Egress
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: endpoint-picker
+    policyRef:
+      name: allow-picker-egress
+      namespace: train-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:15:43.674808558Z"
+    creationTimestamp: "2026-12-31T10:15:33Z"
+    generateName: allow-picker-to-engines-
+    generation: 2
+    name: allow-picker-to-engines-6kq6c
+    namespace: train-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-picker-to-engines
+      uid: d97b4c4b-2043-4932-b2fe-152c87189e9c
+    resourceVersion: "12334"
+    uid: 4963bf18-62d3-4063-9131-0e091bce36ce
+  spec:
+    podIsolation:
+    - Ingress
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: inferencedeployment
+    podSelectorEndpoints:
+    - hostIP: 10.x.x.18
+      name: shared-a-5b878679d6-dwvcm
+      namespace: train-a
+      podIP: 10.x.x.33
+    policyRef:
+      name: allow-picker-to-engines
+      namespace: train-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:15:59.091749208Z"
+    creationTimestamp: "2026-12-31T10:15:33Z"
+    generateName: allow-same-namespace-
+    generation: 3
+    name: allow-same-namespace-hl547
+    namespace: train-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-same-namespace
+      uid: b9841dfd-d961-431d-822b-238faaa02d0e
+    resourceVersion: "12462"
+    uid: 627eb447-d99a-49bf-b01e-99a8fa23bd27
+  spec:
+    egress:
+    - cidr: 10.x.x.36
+    - cidr: 10.x.x.31
+    - cidr: 10.x.x.32
+    ingress:
+    - cidr: 10.x.x.31
+    - cidr: 10.x.x.32
+    podIsolation:
+    - Ingress
+    - Egress
+    podSelector:
+      matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: NotIn
+        values:
+        - inferencedeployment
+        - endpoint-picker
+    podSelectorEndpoints:
+    - hostIP: 10.x.x.17
+      name: attacker
+      namespace: train-a
+      podIP: 10.x.x.31
+    - hostIP: 10.x.x.18
+      name: peer
+      namespace: train-a
+      podIP: 10.x.x.32
+    policyRef:
+      name: allow-same-namespace
+      namespace: train-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:15:59.081317331Z"
+    creationTimestamp: "2026-12-31T10:15:33Z"
+    generateName: default-deny-
+    generation: 3
+    name: default-deny-z7xnf
+    namespace: train-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: default-deny
+      uid: c8b43bd9-5ebe-4e5c-a4c3-74875490f801
+    resourceVersion: "12460"
+    uid: 9e415965-126c-4cc8-9cbf-7dec4258fcfb
+  spec:
+    podIsolation:
+    - Ingress
+    - Egress
+    podSelector: {}
+    podSelectorEndpoints:
+    - hostIP: 10.x.x.18
+      name: shared-a-5b878679d6-dwvcm
+      namespace: train-a
+      podIP: 10.x.x.33
+    - hostIP: 10.x.x.17
+      name: attacker
+      namespace: train-a
+      podIP: 10.x.x.31
+    - hostIP: 10.x.x.18
+      name: peer
+      namespace: train-a
+      podIP: 10.x.x.32
+    policyRef:
+      name: default-deny
+      namespace: train-a
+kind: List
+metadata:
+  resourceVersion: ""
+apiVersion: v1
+items:
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-dns","namespace":"serve-a"},"spec":{"egress":[{"ports":[{"port":53,"protocol":"UDP"},{"port":53,"protocol":"TCP"}],"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},"podSelector":{"matchLabels":{"k8s-app":"kube-dns"}}}]}],"podSelector":{},"policyTypes":["Egress"]}}
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-dns
+    namespace: serve-a
+    resourceVersion: "12097"
+    uid: 694d7136-47ac-4835-9efa-339523f44d02
+  spec:
+    egress:
+    - ports:
+      - port: 53
+        protocol: UDP
+      - port: 53
+        protocol: TCP
+      to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+    podSelector: {}
+    policyTypes:
+    - Egress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-engine-egress","namespace":"serve-a"},"spec":{"egress":[{"ports":[{"port":443,"protocol":"TCP"}],"to":[{"ipBlock":{"cidr":"0.0.0.0/0","except":["10.x.x.1/8","10.x.x.2/12","10.x.x.3/16","10.x.x.4/16","10.x.x.5/10"]}}]}],"podSelector":{"matchLabels":{"app.kubernetes.io/name":"inferencedeployment"}},"policyTypes":["Egress"]}}
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-engine-egress
+    namespace: serve-a
+    resourceVersion: "12100"
+    uid: b93def9d-2287-4e52-866d-f9fa2d5ce1ae
+  spec:
+    egress:
+    - ports:
+      - port: 443
+        protocol: TCP
+      to:
+      - ipBlock:
+          cidr: 0.0.0.0/0
+          except:
+          - 10.x.x.1/8
+          - 10.x.x.2/12
+          - 10.x.x.3/16
+          - 10.x.x.4/16
+          - 10.x.x.5/10
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: inferencedeployment
+    policyTypes:
+    - Egress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-gateway-to-engines","namespace":"serve-a"},"spec":{"ingress":[{"from":[{"namespaceSelector":{"matchLabels":{"platform.lkhun9311.github.io/role":"platform"}},"podSelector":{"matchLabels":{"app.kubernetes.io/component":"gateway"}}}]}],"podSelector":{"matchLabels":{"app.kubernetes.io/name":"inferencedeployment"}},"policyTypes":["Ingress"]}}
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-gateway-to-engines
+    namespace: serve-a
+    resourceVersion: "12103"
+    uid: 4aa4af0c-1770-4653-b3c1-4f5e56d80f23
+  spec:
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            platform.lkhun9311.github.io/role: platform
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/component: gateway
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: inferencedeployment
+    policyTypes:
+    - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-gateway-to-pickers","namespace":"serve-a"},"spec":{"ingress":[{"from":[{"namespaceSelector":{"matchLabels":{"platform.lkhun9311.github.io/role":"platform"}},"podSelector":{"matchLabels":{"app.kubernetes.io/component":"gateway"}}}],"ports":[{"port":9002,"protocol":"TCP"}]}],"podSelector":{"matchLabels":{"app.kubernetes.io/name":"endpoint-picker"}},"policyTypes":["Ingress"]}}
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-gateway-to-pickers
+    namespace: serve-a
+    resourceVersion: "12106"
+    uid: 80613c71-aa40-4c70-9e0c-eb00f3e26780
+  spec:
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            platform.lkhun9311.github.io/role: platform
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/component: gateway
+      ports:
+      - port: 9002
+        protocol: TCP
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: endpoint-picker
+    policyTypes:
+    - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-manager-to-engines","namespace":"serve-a"},"spec":{"ingress":[{"from":[{"namespaceSelector":{"matchLabels":{"platform.lkhun9311.github.io/role":"platform"}},"podSelector":{"matchLabels":{"control-plane":"controller-manager"}}}],"ports":[{"port":"http","protocol":"TCP"},{"port":18081,"protocol":"TCP"}]}],"podSelector":{"matchLabels":{"app.kubernetes.io/name":"inferencedeployment"}},"policyTypes":["Ingress"]}}
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-manager-to-engines
+    namespace: serve-a
+    resourceVersion: "12109"
+    uid: b23468e7-fc8c-475e-96b0-064276fe5095
+  spec:
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            platform.lkhun9311.github.io/role: platform
+        podSelector:
+          matchLabels:
+            control-plane: controller-manager
+      ports:
+      - port: http
+        protocol: TCP
+      - port: 18081
+        protocol: TCP
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: inferencedeployment
+    policyTypes:
+    - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-monitoring","namespace":"serve-a"},"spec":{"ingress":[{"from":[{"namespaceSelector":{"matchLabels":{"platform.lkhun9311.github.io/role":"monitoring"}}}]}],"podSelector":{},"policyTypes":["Ingress"]}}
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-monitoring
+    namespace: serve-a
+    resourceVersion: "12112"
+    uid: 9ab82193-d211-482b-a48c-9d2e6f61c98d
+  spec:
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            platform.lkhun9311.github.io/role: monitoring
+    podSelector: {}
+    policyTypes:
+    - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-picker-egress","namespace":"serve-a"},"spec":{"egress":[{"ports":[{"port":"http","protocol":"TCP"}],"to":[{"podSelector":{"matchLabels":{"app.kubernetes.io/name":"inferencedeployment"}}}]},{"ports":[{"port":443,"protocol":"TCP"},{"port":6443,"protocol":"TCP"}],"to":[{"ipBlock":{"cidr":"0.0.0.0/0","except":["10.x.x.4/16"]}}]}],"podSelector":{"matchLabels":{"app.kubernetes.io/name":"endpoint-picker"}},"policyTypes":["Egress"]}}
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-picker-egress
+    namespace: serve-a
+    resourceVersion: "12115"
+    uid: b3711ac2-0a8e-47f7-8203-fbc3569ac110
+  spec:
+    egress:
+    - ports:
+      - port: http
+        protocol: TCP
+      to:
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/name: inferencedeployment
+    - ports:
+      - port: 443
+        protocol: TCP
+      - port: 6443
+        protocol: TCP
+      to:
+      - ipBlock:
+          cidr: 0.0.0.0/0
+          except:
+          - 10.x.x.4/16
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: endpoint-picker
+    policyTypes:
+    - Egress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-picker-to-engines","namespace":"serve-a"},"spec":{"ingress":[{"from":[{"podSelector":{"matchLabels":{"app.kubernetes.io/name":"endpoint-picker"}}}],"ports":[{"port":"http","protocol":"TCP"}]}],"podSelector":{"matchLabels":{"app.kubernetes.io/name":"inferencedeployment"}},"policyTypes":["Ingress"]}}
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-picker-to-engines
+    namespace: serve-a
+    resourceVersion: "12118"
+    uid: c60b6d29-4f19-4b17-84ef-fde3818b0958
+  spec:
+    ingress:
+    - from:
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/name: endpoint-picker
+      ports:
+      - port: http
+        protocol: TCP
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: inferencedeployment
+    policyTypes:
+    - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"allow-same-namespace","namespace":"serve-a"},"spec":{"egress":[{"to":[{"podSelector":{"matchExpressions":[{"key":"app.kubernetes.io/name","operator":"NotIn","values":["inferencedeployment","endpoint-picker"]}]}}]}],"ingress":[{"from":[{"podSelector":{"matchExpressions":[{"key":"app.kubernetes.io/name","operator":"NotIn","values":["inferencedeployment","endpoint-picker"]}]}}]}],"podSelector":{"matchExpressions":[{"key":"app.kubernetes.io/name","operator":"NotIn","values":["inferencedeployment","endpoint-picker"]}]},"policyTypes":["Ingress","Egress"]}}
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: allow-same-namespace
+    namespace: serve-a
+    resourceVersion: "12121"
+    uid: 384726ca-fce8-4df3-9940-fd2aad758e3d
+  spec:
+    egress:
+    - to:
+      - podSelector:
+          matchExpressions:
+          - key: app.kubernetes.io/name
+            operator: NotIn
+            values:
+            - inferencedeployment
+            - endpoint-picker
+    ingress:
+    - from:
+      - podSelector:
+          matchExpressions:
+          - key: app.kubernetes.io/name
+            operator: NotIn
+            values:
+            - inferencedeployment
+            - endpoint-picker
+    podSelector:
+      matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: NotIn
+        values:
+        - inferencedeployment
+        - endpoint-picker
+    policyTypes:
+    - Ingress
+    - Egress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"annotations":{},"name":"default-deny","namespace":"serve-a"},"spec":{"podSelector":{},"policyTypes":["Ingress","Egress"]}}
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    finalizers:
+    - networking.k8s.aws/resources
+    generation: 1
+    name: default-deny
+    namespace: serve-a
+    resourceVersion: "12125"
+    uid: c60b16f2-ccea-4829-ac24-f45846e7362b
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Ingress
+    - Egress
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:15:43.624667177Z"
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    generateName: allow-dns-
+    generation: 2
+    name: allow-dns-gjqq5
+    namespace: serve-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-dns
+      uid: 694d7136-47ac-4835-9efa-339523f44d02
+    resourceVersion: "12322"
+    uid: 7f77bac5-e71f-4dc2-8b06-3b577f5c367f
+  spec:
+    egress:
+    - cidr: 10.x.x.19
+      ports:
+      - port: 53
+        protocol: UDP
+      - port: 53
+        protocol: TCP
+    - cidr: 10.x.x.34
+      ports:
+      - port: 53
+        protocol: UDP
+      - port: 53
+        protocol: TCP
+    - cidr: 10.x.x.20
+      ports:
+      - port: 53
+        protocol: UDP
+      - port: 53
+        protocol: TCP
+    podIsolation:
+    - Egress
+    podSelector: {}
+    podSelectorEndpoints:
+    - hostIP: 10.x.x.17
+      name: shared-b-5b9f9b6b94-sqnkf
+      namespace: serve-a
+      podIP: 10.x.x.27
+    - hostIP: 10.x.x.18
+      name: private-b-54cdbb744d-mx6rb
+      namespace: serve-a
+      podIP: 10.x.x.26
+    policyRef:
+      name: allow-dns
+      namespace: serve-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:15:43.636950758Z"
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    generateName: allow-engine-egress-
+    generation: 2
+    name: allow-engine-egress-9kdp4
+    namespace: serve-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-engine-egress
+      uid: b93def9d-2287-4e52-866d-f9fa2d5ce1ae
+    resourceVersion: "12324"
+    uid: 5012ab4b-46ee-4948-92cf-dd1b3a0d72ca
+  spec:
+    egress:
+    - cidr: 0.0.0.0/0
+      except:
+      - 10.x.x.1/8
+      - 10.x.x.2/12
+      - 10.x.x.3/16
+      - 10.x.x.4/16
+      - 10.x.x.5/10
+      ports:
+      - port: 443
+        protocol: TCP
+    podIsolation:
+    - Egress
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: inferencedeployment
+    podSelectorEndpoints:
+    - hostIP: 10.x.x.17
+      name: shared-b-5b9f9b6b94-sqnkf
+      namespace: serve-a
+      podIP: 10.x.x.27
+    - hostIP: 10.x.x.18
+      name: private-b-54cdbb744d-mx6rb
+      namespace: serve-a
+      podIP: 10.x.x.26
+    policyRef:
+      name: allow-engine-egress
+      namespace: serve-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:16:01.137987971Z"
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    generateName: allow-gateway-to-engines-
+    generation: 3
+    name: allow-gateway-to-engines-qtcvc
+    namespace: serve-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-gateway-to-engines
+      uid: 4aa4af0c-1770-4653-b3c1-4f5e56d80f23
+    resourceVersion: "12480"
+    uid: 5c241a52-7275-4e1a-bf8c-00a1dd14f796
+  spec:
+    ingress:
+    - cidr: 10.x.x.13
+    - cidr: 10.x.x.14
+    podIsolation:
+    - Ingress
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: inferencedeployment
+    podSelectorEndpoints:
+    - hostIP: 10.x.x.18
+      name: private-b-54cdbb744d-mx6rb
+      namespace: serve-a
+      podIP: 10.x.x.26
+    - hostIP: 10.x.x.17
+      name: shared-b-5b9f9b6b94-sqnkf
+      namespace: serve-a
+      podIP: 10.x.x.27
+    policyRef:
+      name: allow-gateway-to-engines
+      namespace: serve-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:16:01.148571161Z"
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    generateName: allow-gateway-to-pickers-
+    generation: 2
+    name: allow-gateway-to-pickers-9xrfl
+    namespace: serve-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-gateway-to-pickers
+      uid: 80613c71-aa40-4c70-9e0c-eb00f3e26780
+    resourceVersion: "12483"
+    uid: 584c8e4d-24c4-4708-b4b3-b6805c52a441
+  spec:
+    ingress:
+    - cidr: 10.x.x.13
+      ports:
+      - port: 9002
+        protocol: TCP
+    - cidr: 10.x.x.14
+      ports:
+      - port: 9002
+        protocol: TCP
+    podIsolation:
+    - Ingress
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: endpoint-picker
+    policyRef:
+      name: allow-gateway-to-pickers
+      namespace: serve-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:15:43.637873637Z"
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    generateName: allow-manager-to-engines-
+    generation: 2
+    name: allow-manager-to-engines-2zwgj
+    namespace: serve-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-manager-to-engines
+      uid: b23468e7-fc8c-475e-96b0-064276fe5095
+    resourceVersion: "12325"
+    uid: 16459985-f5e2-438c-b45d-55a2ca64f490
+  spec:
+    ingress:
+    - cidr: 10.x.x.15
+      ports:
+      - port: 8090
+        protocol: TCP
+      - port: 18081
+        protocol: TCP
+    podIsolation:
+    - Ingress
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: inferencedeployment
+    podSelectorEndpoints:
+    - hostIP: 10.x.x.17
+      name: shared-b-5b9f9b6b94-sqnkf
+      namespace: serve-a
+      podIP: 10.x.x.27
+    - hostIP: 10.x.x.18
+      name: private-b-54cdbb744d-mx6rb
+      namespace: serve-a
+      podIP: 10.x.x.26
+    policyRef:
+      name: allow-manager-to-engines
+      namespace: serve-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:15:43.624948534Z"
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    generateName: allow-monitoring-
+    generation: 2
+    name: allow-monitoring-66wnz
+    namespace: serve-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-monitoring
+      uid: 9ab82193-d211-482b-a48c-9d2e6f61c98d
+    resourceVersion: "12321"
+    uid: 64309791-3c31-4c2b-928a-4e4b9f6a8904
+  spec:
+    podIsolation:
+    - Ingress
+    podSelector: {}
+    podSelectorEndpoints:
+    - hostIP: 10.x.x.17
+      name: shared-b-5b9f9b6b94-sqnkf
+      namespace: serve-a
+      podIP: 10.x.x.27
+    - hostIP: 10.x.x.18
+      name: private-b-54cdbb744d-mx6rb
+      namespace: serve-a
+      podIP: 10.x.x.26
+    policyRef:
+      name: allow-monitoring
+      namespace: serve-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:15:43.635284031Z"
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    generateName: allow-picker-egress-
+    generation: 2
+    name: allow-picker-egress-5lcmn
+    namespace: serve-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-picker-egress
+      uid: b3711ac2-0a8e-47f7-8203-fbc3569ac110
+    resourceVersion: "12323"
+    uid: 653d0e0d-e20f-4051-8a94-a205d19d6d16
+  spec:
+    egress:
+    - cidr: 0.0.0.0/0
+      except:
+      - 10.x.x.4/16
+      ports:
+      - port: 443
+        protocol: TCP
+      - port: 6443
+        protocol: TCP
+    - cidr: 10.x.x.27
+      ports:
+      - port: 8090
+        protocol: TCP
+    - cidr: 10.x.x.26
+      ports:
+      - port: 8090
+        protocol: TCP
+    podIsolation:
+    - Egress
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: endpoint-picker
+    policyRef:
+      name: allow-picker-egress
+      namespace: serve-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:15:43.650059705Z"
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    generateName: allow-picker-to-engines-
+    generation: 2
+    name: allow-picker-to-engines-9zcgf
+    namespace: serve-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-picker-to-engines
+      uid: c60b6d29-4f19-4b17-84ef-fde3818b0958
+    resourceVersion: "12328"
+    uid: 2a970c0f-af35-4f18-829f-0a7a9ee3ab06
+  spec:
+    podIsolation:
+    - Ingress
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: inferencedeployment
+    podSelectorEndpoints:
+    - hostIP: 10.x.x.17
+      name: shared-b-5b9f9b6b94-sqnkf
+      namespace: serve-a
+      podIP: 10.x.x.27
+    - hostIP: 10.x.x.18
+      name: private-b-54cdbb744d-mx6rb
+      namespace: serve-a
+      podIP: 10.x.x.26
+    policyRef:
+      name: allow-picker-to-engines
+      namespace: serve-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:15:40.65130632Z"
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    generateName: allow-same-namespace-
+    generation: 2
+    name: allow-same-namespace-2fd5h
+    namespace: serve-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: allow-same-namespace
+      uid: 384726ca-fce8-4df3-9940-fd2aad758e3d
+    resourceVersion: "12279"
+    uid: 46d8a8e5-9d75-450c-9b04-8c0ff7acc54c
+  spec:
+    egress:
+    - cidr: 10.x.x.42
+    - cidr: 10.x.x.35
+    podIsolation:
+    - Ingress
+    - Egress
+    podSelector:
+      matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: NotIn
+        values:
+        - inferencedeployment
+        - endpoint-picker
+    policyRef:
+      name: allow-same-namespace
+      namespace: serve-a
+- apiVersion: networking.k8s.aws/v1alpha1
+  kind: PolicyEndpoint
+  metadata:
+    annotations:
+      networking.k8s.aws/last-change-trigger-time: "2026-12-31T10:15:43.650656914Z"
+    creationTimestamp: "2026-12-31T10:15:35Z"
+    generateName: default-deny-
+    generation: 2
+    name: default-deny-jglnp
+    namespace: serve-a
+    ownerReferences:
+    - apiVersion: networking.k8s.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: NetworkPolicy
+      name: default-deny
+      uid: c60b16f2-ccea-4829-ac24-f45846e7362b
+    resourceVersion: "12327"
+    uid: d5747d98-741e-4a48-9f3d-5db527d6a37f
+  spec:
+    podIsolation:
+    - Ingress
+    - Egress
+    podSelector: {}
+    podSelectorEndpoints:
+    - hostIP: 10.x.x.17
+      name: shared-b-5b9f9b6b94-sqnkf
+      namespace: serve-a
+      podIP: 10.x.x.27
+    - hostIP: 10.x.x.18
+      name: private-b-54cdbb744d-mx6rb
+      namespace: serve-a
+      podIP: 10.x.x.26
+    policyRef:
+      name: default-deny
+      namespace: serve-a
+kind: List
+metadata:
+  resourceVersion: ""
