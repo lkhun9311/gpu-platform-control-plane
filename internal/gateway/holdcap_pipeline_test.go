@@ -62,14 +62,6 @@ var _ = Describe("HoldCap backends in the pipeline", func() {
 			w.WriteHeader(http.StatusOK)
 		}))
 	}
-	// deadURL is an address that refuses connections, so a request sent there fails and may fall back.
-	deadURL := func() string {
-		dead := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-		u := dead.URL
-		dead.Close()
-		return u
-	}
-
 	// The process-wide mode is off, and the backend still serializes: the mode belongs to the backend.
 	// Mutation that must turn this red: ignore targets[0].Admission when choosing the admitter.
 	It("holds the next standard request on a HoldCap backend while the gateway runs no admission", func() {
@@ -138,8 +130,7 @@ var _ = Describe("HoldCap backends in the pipeline", func() {
 			var spare atomic.Int32
 			live := counting(&spare)
 			s := newAdmissionServer("", tier, AdmissionOff, offAdmitter{})
-			dead := deadURL()
-			s.refsOverride = func(string) []*BackendRef { return []*BackendRef{holdCapRef(dead), plainRef(live.URL)} }
+			s.refsOverride = func(string) []*BackendRef { return []*BackendRef{holdCapRef(refusingURL), plainRef(live.URL)} }
 			rr := httptest.NewRecorder()
 			s.Handler().ServeHTTP(rr, authedRequest(body))
 			live.Close()
@@ -155,11 +146,10 @@ var _ = Describe("HoldCap backends in the pipeline", func() {
 			var capped, after atomic.Int32
 			cappedUp, afterUp := counting(&capped), counting(&after)
 			s := newAdmissionServer("", tier, AdmissionOff, offAdmitter{})
-			dead := deadURL()
 			s.refsOverride = func(string) []*BackendRef {
 				c := plainRef(afterUp.URL)
 				c.Name = "after"
-				return []*BackendRef{plainRef(dead), holdCapRef(cappedUp.URL), c}
+				return []*BackendRef{plainRef(refusingURL), holdCapRef(cappedUp.URL), c}
 			}
 			rr := httptest.NewRecorder()
 			s.Handler().ServeHTTP(rr, authedRequest(body))
