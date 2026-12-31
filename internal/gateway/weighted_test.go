@@ -18,6 +18,7 @@ package gateway
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -916,5 +917,48 @@ func TestAnAnnotationNoReleaseGaveChoosesNeitherThePolicyNorTheEpoch(t *testing.
 	bare := weightedClient(t, own, stable)
 	if lines := collected(t, &releaseStepCollector{reader: bare, router: (&Server{Client: bare}).routerFor()}); len(lines) != 0 {
 		t.Errorf("a model with no release reports:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+// The shared store refuses a policy that one process keeps for itself, and a release by weight asks no such policy.
+//
+// Mutation that turns the first half red: let singleGatewayFeature ignore the weights.
+// Mutation that turns the last half red: let route fall back to the policy under the shared store.
+func TestAReleaseByWeightRunsBesideAPolicyTheSharedStoreRefuses(t *testing.T) {
+	body := func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(`{"prompt":"x"}`)), nil }
+	for _, policy := range []string{platformv1.RoutingPolicyPrefixAffinity, platformv1.RoutingPolicyPendingPrefill} {
+		s := &Server{sharedStore: true, Client: weightedClient(t)}
+		pair := func(weight int) []*BackendRef {
+			refs := refsAt(weight, "r1.1")
+			refs[0].Routing, refs[1].Routing = policy, policy
+			return refs
+		}
+		for _, weight := range []int{0, 50, 100} {
+			refs := pair(weight)
+			if f := s.singleGatewayFeature(refs); f != "" {
+				t.Errorf("%s at weight %d: refused for %s, which no request uses", policy, weight, f)
+			}
+			if !s.requestsReach(refs, refs[1].Name) {
+				t.Errorf("%s at weight %d: the check does not reach the candidate", policy, weight)
+			}
+		}
+		// Without a release the policy chooses, and with a HoldCap backend the weights are not asked.
+		plain := pair(50)
+		plain[1].Traffic = plain[0].Traffic
+		held := pair(50)
+		held[1].Admission = AdmissionHoldCap
+		alone := pair(0)[1:]
+		for name, refs := range map[string][]*BackendRef{"no release": plain, "HoldCap in the set": held, "the candidate alone at zero": alone} {
+			want := routingPolicyFor(refs) != ""
+			if got := s.singleGatewayFeature(refs) != ""; got != want {
+				t.Errorf("%s, %s: refused = %v, want %v", policy, name, got, want)
+			}
+		}
+		// The weights went to zero after the request was let in, so nothing is left to serve by weight.
+		ordered, dec := s.route(context.Background(), httptest.NewRecorder(), alone, "a", "model-m", 1, body)
+		dec.done()
+		if len(ordered) != 1 || dec.policy != "" {
+			t.Errorf("%s: the request went through the policy's index under the shared store", policy)
+		}
 	}
 }

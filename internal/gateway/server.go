@@ -425,6 +425,7 @@ const (
 //
 // HoldCap counts only as the head, because holdCapTargets drops a HoldCap backend from the tail and nothing reaches it there.
 // PrefixAffinity and PendingPrefill count when routingPolicyFor selects them, the same rule routing applies.
+// They do not count while a release routes by weight, because the weights are asked first.
 // RoundRobin and LeastQueue keep per-replica counters too, but only spread load, and promise nothing N replicas break.
 func (s *Server) singleGatewayFeature(targets []*BackendRef) string {
 	if !s.sharedStore || len(targets) == 0 {
@@ -432,6 +433,10 @@ func (s *Server) singleGatewayFeature(targets []*BackendRef) string {
 	}
 	if targets[0].Admission == AdmissionHoldCap {
 		return singleGatewayHoldCap
+	}
+	// While a release's weights choose the head, no request consults the policy's index.
+	if heads, _ := weightedHeads(targets); len(heads) > 0 {
+		return ""
 	}
 	switch routingPolicyFor(targets) {
 	case platformv1.RoutingPolicyPrefixAffinity:
@@ -1233,6 +1238,11 @@ func (s *Server) route(ctx context.Context, w http.ResponseWriter, targets []*Ba
 		return ordered, dec
 	}
 	policy := routingPolicyFor(targets)
+	// The request was let in because the weights would choose, and they may have gone to zero since its candidates were read.
+	// A policy that one process keeps for itself stays out of it then, and the order of the candidates is used.
+	if s.sharedStore && (policy == platformv1.RoutingPolicyPrefixAffinity || policy == platformv1.RoutingPolicyPendingPrefill) {
+		policy = ""
+	}
 	if policy == "" {
 		return targets, routingDecision{done: func() {}, move: func(*BackendRef) {}, firstContent: func() {}}
 	}
