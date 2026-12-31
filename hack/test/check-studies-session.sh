@@ -111,7 +111,7 @@ rehearsal() {
   mkdir -p "$dir"
   printf 'source=%s\nseed=%s\nresult=%s\n' "$id" "$seed" "$1" >"$dir/rehearsal.txt"
   # Its cells are packed as the rehearsal packs them, so the record that the gate reads here has the committed form.
-  mkdir -p "$dir/studies/1145/run/cells/steady" && echo row >"$dir/studies/1145/run/cells/steady/ledger.jsonl" && echo PASS >"$dir/studies/1145/run/verdict.txt"
+  mkdir -p "$dir/studies/1145/run/cells/steady" && echo row >"$dir/studies/1145/run/cells/steady/ledger.jsonl" && echo PASS >"$dir/studies/1145/run/verdict.txt" && echo '{"verdict": "PASS"}' >"$dir/studies/1145/run/verdict.json"
   studies_pack_cells "$dir" || { echo "FAIL: studies_pack_cells"; exit 1; }
   (cd "$dir" && find . -type f ! -path ./SHA256SUMS -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS)
   gt -C "$work/repo" add -A && gt -C "$work/repo" commit -qm rehearsal
@@ -200,6 +200,16 @@ rehearsal PASS
 sed -i '/cells.tar.xz/d' "$work/repo/$STUDIES_REHEARSALS/t/SHA256SUMS" && echo other | xz >"$packed/cells.tar.xz"
 gt -C "$work/repo" commit -qam "a shorter seal"
 rehearsed "a record whose seal leaves out the archive"
+# The seal is made again each time, so only what the record holds can refuse it.
+for change in "without its verdicts:rm verdict.txt verdict.json" "without the scorer's table:rm verdict.txt" \
+  "without a verdict to read:rm verdict.json" "whose verdict is no result:sed -i s/PASS/NO_RESULT/ verdict.json" "without its cells:rm cells.tar.xz"; do
+  rehearsal PASS
+  # shellcheck disable=SC2086 # the command's own words
+  (cd "$packed" && ${change#*:})
+  (cd "$work/repo/$STUDIES_REHEARSALS/t" && find . -type f ! -path ./SHA256SUMS -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS)
+  gt -C "$work/repo" add -A && gt -C "$work/repo" commit -qm "${change%%:*}"
+  rehearsed "a record sealed ${change%%:*}"
+done
 rehearsal PASS
 : >"$work/repo/$STUDIES_REHEARSALS/t/SHA256SUMS"
 gt -C "$work/repo" commit -qam "no seal"
@@ -324,23 +334,47 @@ sed -i 's/targetRevision: main/targetRevision: deploy/' "$work/remote/config/arg
 gt -C "$work/remote" commit -qam "the definitions from the deploy branch"
 rehearsal PASS
 # What the cluster holds decides at the handover, wherever the branches are by then.
-# live_seed MAIN DEPLOY [STATE]: the digest read from live Applications at those commits.
+# live_seed MAIN DEPLOY [CHANGE]: the digest read from live Applications at those commits, after a jq CHANGE to them.
 live_seed() {
-  local at_main=$1 at_deploy=$2 state=${3:-Synced}
+  local at_main=$1 at_deploy=$2 change=${3:-.}
   kc() {
-    jq -cn --arg m "$at_main" --arg d "$at_deploy" --arg s "$state" '{items: [
-      {metadata: {name: "gpu-platform-root", finalizers: ["resources-finalizer.argocd.argoproj.io"]}, spec: {syncPolicy: {automated: {}}}, status: {sync: {status: "Synced", revision: $m}}},
-      {metadata: {name: "gpu-platform-crds"}, spec: {syncPolicy: {automated: {}}}, status: {sync: {status: $s, revision: $d}}},
-      {metadata: {name: "other", finalizers: ["resources-finalizer.argocd.argoproj.io"]}, spec: {syncPolicy: {automated: {}}}, status: {sync: {status: "OutOfSync"}}}]}'
+    cat "$work/remote/config/argocd/root.yaml" <(echo ---) "$work/remote/config/argocd/crds.yaml" | python3 -I -c 'import json, sys, yaml; json.dump({"items": list(yaml.safe_load_all(sys.stdin))}, sys.stdout)' |
+      jq -c --arg m "$at_main" --arg d "$at_deploy" "def app(n): .items[] | select(.metadata.name == n); def root: app(\"gpu-platform-root\"); def crds: app(\"gpu-platform-crds\");
+        (root.status) = {sync: {status: \"Synced\", revision: \$m}} | (crds.status) = {sync: {status: \"Synced\", revision: \$d}} | $change"
   }
   (cd "$work/repo" && PATH="$work/bin:$PATH" STUB_CALLS=/dev/null studies_seed_id live)
+}
+# live_refused NAME WANT CHANGE: the live Applications after CHANGE have no digest, and the reason says WANT.
+live_refused() {
+  local got
+  if got=$(live_seed "$main_at" "$deploy_at" "$3"); then bad "$1: taken: $got"; elif [[ "$got" == *"$2"* ]]; then ok "$1: refused"; else bad "$1: did not say '$2': $got"; fi
 }
 main_at=$(git -C "$work/remote" rev-parse main) deploy_at=$(git -C "$work/remote" rev-parse deploy)
 older=$(git -C "$work/remote" rev-parse "deploy^{/the deploy branch moved}~1")
 want=$(cd "$work/repo" && PATH="$work/bin:$PATH" STUB_CALLS=/dev/null studies_seed_id fetch)
 got=$(live_seed "$main_at" "$deploy_at"); [[ "$got" == "$want" ]] && ok "a cluster at the rehearsed commits has the rehearsed digest" || bad "live digest '$got', want '$want'"
 got=$(live_seed "$main_at" "$older"); [[ "$got" != "$want" && "$got" =~ ^[0-9a-f]{64}$ ]] && ok "a cluster that holds an older commit has another digest, though the branch is where it was" || bad "an older live commit gave '$got'"
-if got=$(live_seed "$main_at" "$deploy_at" OutOfSync); then bad "an Application that is not synced was taken: $got"; elif [[ "$got" == *"not one commit each"* ]]; then ok "an Application that is not synced has no digest"; else bad "an Application that is not synced: $got"; fi
+live_refused "an Application that is not synced" "not one commit each" '(crds.status.sync.status) = "OutOfSync"'
+# What the commit renders is not what is there when the live Application is another one than the commit declares.
+live_refused "an Application that deploys another path" "gpu-platform-crds differs in source" '(crds.spec.source.path) = "config/other"'
+live_refused "an Application that deploys another repository" "gpu-platform-crds differs in source" '(crds.spec.source.repoURL) = "https://example.invalid/fork.git"'
+live_refused "an Application that is applied in another way" "gpu-platform-crds differs in syncPolicy" '(crds.spec.syncPolicy.syncOptions) = []'
+live_refused "an Application whose automation was switched off" "gpu-platform-crds differs in syncPolicy" '(crds.spec.syncPolicy.automated) = {enabled: false}'
+live_refused "an Application that sets images" "gpu-platform-crds differs in source" '(crds.spec.source.kustomize) = {images: ["a=b"]}'
+live_refused "an Application that takes along what it deployed" "gpu-platform-crds differs in finalizers" '(crds.metadata.finalizers) = ["resources-finalizer.argocd.argoproj.io"]'
+live_refused "a root that no longer syncs by itself" "gpu-platform-root differs in syncPolicy" 'del(root.spec.syncPolicy.automated)'
+live_refused "an Application that the root no longer declares" "other is not declared" '.items += [crds | .metadata.name = "other"]'
+live_refused "an Application that is missing" "gpu-platform-crds is not there" 'del(crds)'
+# Argo CD leaves empty fields out when it writes an Application back, and an operator's list can come back in another order.
+got=$(live_seed "$main_at" "$deploy_at" '(crds.spec.ignoreDifferences) = [] | (root.spec.syncPolicy.syncOptions) = [] | (crds.spec.syncPolicy.automated.prune) = false')
+[[ "$got" == "$want" ]] && ok "fields that are empty change nothing" || bad "empty fields gave '$got', want '$want'"
+# A root whose own declaration does not sync by itself is refused before anything is bought.
+for f in "$work/remote/config/argocd/root.yaml" "$work/repo/config/argocd/root.yaml"; do sed -i 's/syncPolicy: {automated: {}}/syncPolicy: {}/' "$f"; done
+gt -C "$work/remote" commit -qam "a manual root" && gt -C "$work/repo" commit -qam "a manual root"
+session "with a root that does not sync by itself" "gpu-platform-root does not sync by itself"
+for f in "$work/remote/config/argocd/root.yaml" "$work/repo/config/argocd/root.yaml"; do sed -i 's/syncPolicy: {}/syncPolicy: {automated: {}}/' "$f"; done
+gt -C "$work/remote" commit -qam "an automated root" && gt -C "$work/repo" commit -qam "an automated root"
+rehearsal PASS
 # The control: with every gate passed the session goes on to its images, whose script this copy does not hold.
 session "with everything in order, up to the images" "the images were not built or pushed"
 if grep -q '^docker login' "$work/calls" && grep -q 'cpu_node_count=2 -var=node_instance_type=t3.large -var=cpu_capacity_type=SPOT' "$work/ex/run/session.log"; then
