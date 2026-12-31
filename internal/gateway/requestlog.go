@@ -355,9 +355,6 @@ func (b *lineBudget) tell(tenant string, t *tenantLines) {
 	}
 	b.out.write(LogWithheld, slog.String(LogTenant, tenant), slog.Int(LogLeftOut, t.untold))
 	t.untold = 0
-	if b.settled {
-		return
-	}
 	time.AfterFunc(b.noticeEvery, func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
