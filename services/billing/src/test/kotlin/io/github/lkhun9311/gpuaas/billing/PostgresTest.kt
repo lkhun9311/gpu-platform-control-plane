@@ -21,7 +21,7 @@ import org.testcontainers.containers.PostgreSQLContainer
  */
 @SpringBootTest
 @ActiveProfiles("test")
-@Import(FakeControlApiConfig::class)
+@Import(FakeControlApiConfig::class, io.github.lkhun9311.gpuaas.billing.batch.FakeGpuMeterConfig::class)
 abstract class PostgresTest {
 
     @Autowired

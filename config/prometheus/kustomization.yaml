@@ -1,7 +1,7 @@
 # The files below carry the scaffold's placeholder `namespace: system`, and nothing here replaced it.
 # The gpu-platform-observability Application renders this directory as it is, so every object asked for a namespace no
 # Application creates, and a monitor placed there would select nothing.
-# The operator and the gateway run in this namespace; the Kueue monitor names kueue-system itself, and the log check's names incident-logs.
+# The operator and the gateway run in this namespace; the Kueue, control API and log check monitors name their namespaces themselves.
 namespace: gpu-platform-control-plane-system
 
 resources:
@@ -12,6 +12,7 @@ resources:
 - gateway_slo_rules.yaml
 - gpu_rules.yaml
 - kueue_monitor.yaml
+- control_api_monitor.yaml
 
 # [PROMETHEUS-WITH-CERTS] The following patch configures the ServiceMonitor in ../prometheus
 # to securely reference certificates created and managed by cert-manager.

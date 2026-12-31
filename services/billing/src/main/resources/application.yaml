@@ -46,6 +46,11 @@ billing:
     ca-file: ${BILLING_CONTROL_API_CA_FILE:}
     # Local development only: the credentials then cross the network unencrypted.
     plaintext: ${BILLING_CONTROL_API_PLAINTEXT:false}
+  gpu-meter:
+    # The operator's GPU meter export; empty turns GPU rating off, and invoices then carry no GPU figure.
+    url: ${BILLING_GPU_METER_URL:}
+    token-file: ${BILLING_GPU_METER_TOKEN_FILE:}
+    deadline: ${BILLING_GPU_METER_DEADLINE:15s}
   rating:
     chunk-size: ${BILLING_CHUNK_SIZE:500}
     settle-after: ${BILLING_SETTLE_AFTER:2h}
@@ -60,6 +65,9 @@ billing:
     stale-after: ${BILLING_RUN_STALE_AFTER:40m}
     # How far back a scheduled run rates again the windows an earlier run left not final; 0 turns it off.
     retry-open-for: ${BILLING_RUN_RETRY_OPEN_FOR:7d}
+    # The first UTC day billed for a tenant that has no stored start day, such as 2026-12-01.
+    # A scheduled run refuses a tenant that has neither, and rates every closed day since the stored one.
+    start-day: ${BILLING_RUN_START_DAY:}
 
 # Lines are JSON only when LOGGING_STRUCTURED_FORMAT_CONSOLE names a format, as config/incident-logs does.
 # The names are the gateway's, so one query finds a request in every service's lines.

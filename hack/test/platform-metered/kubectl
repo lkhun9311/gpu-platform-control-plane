@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""A stand-in for kubectl that answers as a cluster running config/platform-metered would.
+
+hack/test/check-platform-metered-kind.sh puts it first on PATH, so the install and the check run whole with no cluster.
+FAKE_STATE is a directory it keeps its state in, FAKE_CALLS a file it appends every call to, and FAKE_SCENARIO names
+the one thing that is wrong with this cluster:
+
+  pass              nothing
+  no-invoice        billing wrote no invoice for the window
+  open-invoice      the invoice is not final
+  wrong-amount      the invoice's exact amount is not the tokens at the price
+  missing-line      one request has no invoice line
+  replica-not-read  the control API has read two of the three replicas past the window's end
+  job-failed        billing's Job failed
+  client-refused    the gateway answered one request with 401
+  ledger-down       one replica's ledger does not answer
+  ledger-down-late  one replica's ledger answers twice, while the ledgers settle, and never again
+  no-key            the control API issued no key
+  engine-down       the stub engine never becomes ready
+  tenant-objects    an object of the check's names is there already
+  tenants-there     the control API has a tenant
+  tenant-joins      another tenant joins after the first count
+  namespace-there   the tenant's namespace is there already
+  no-count          the control API's database does not answer
+  billing-used      billing holds a price version already
+  not-kind          one node of the cluster is not kind's
+  no-platform       the cluster has no gateway StatefulSet
+  secret-exists     one of the Secrets an install makes is already there
+  lookup-fails      the cluster cannot be asked whether a Secret exists
+  rollout-fails     the control API never rolls out
+
+The answers have the shapes their producers write: busybox wget -S, the gateway's /usage/records page, and Postgres
+row_to_json with NUMERIC as a bare number.
+"""
+import base64
+import datetime
+import io
+import json
+import os
+import re
+import sys
+import tarfile
+
+STATE = os.environ["FAKE_STATE"]
+SCENARIO = os.environ.get("FAKE_SCENARIO", "pass")
+MODEL = "qwen2.5-3b-instruct"
+REPLICAS = 3
+PROMPT = [3, 18, 102, 402]
+COMPLETION = 32
+
+raw = sys.argv[1:]
+with open(os.environ["FAKE_CALLS"], "a", encoding="utf-8") as f:
+    f.write("kubectl " + " ".join(raw) + "\n")
+args = []
+skip = False
+for a in raw:
+    if skip:
+        skip = False
+    elif a == "--context":
+        skip = True
+    elif not a.startswith("--request-timeout"):
+        args.append(a)
+s = " ".join(args)
+
+
+def state(name, value=None):
+    path = os.path.join(STATE, name)
+    if value is not None:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(value, f)
+        return value
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def requests():
+    return state("requests.json") or []
+
+
+def out(text):
+    sys.stdout.write(text)
+    sys.exit(0)
+
+
+def url():
+    return next((a for a in args if a.startswith("http://")), "")
+
+
+def money(n):
+    return "%.6f" % n
+
+
+def exact_usd(reqs):
+    return sum(r["prompt"] * 3 + r["completion"] * 15 for r in reqs) / 10**6
+
+
+def wget():
+    u = url()
+    if not u.endswith("/actuator/health/readiness"):
+        # The credential comes on stdin, and is the one that path takes.
+        want = "Basic cm9vdDpmYWtlLWFkbWluLXB3" if "/api/v1/" in u else "Bearer fake-usage-token" if ":8081/" in u else "Bearer sk-fake-key"
+        if sys.stdin.readline() != "Authorization: %s\n" % want:
+            sys.exit(1)
+    post = "--post-data" in args
+    if u.endswith("/actuator/health/readiness"):
+        out("")
+    if u.endswith("/api/v1/tenants/load") and not post:
+        sys.exit(0 if state("tenant.json") else 1)
+    if u.endswith("/api/v1/tenants") and post:
+        state("tenant.json", json.loads(args[args.index("--post-data") + 1]))
+        out("{}")
+    if u.endswith("/keys") and post:
+        out("{}" if SCENARIO == "no-key" else '{"secret": "sk-fake-key"}')
+    if u.endswith("/v1/chat/completions"):
+        out("")
+    m = re.search(r"//gateway-(\d+)\.gateway-replicas\.[^/]+:8081/usage/records\?after=(\d+)", u)
+    if m:
+        replica, after = int(m.group(1)), int(m.group(2))
+        if SCENARIO == "ledger-down" and replica == 2:
+            sys.exit(1)
+        if SCENARIO == "ledger-down-late" and replica == 2:
+            asked = (state("asked.json") or 0) + 1
+            state("asked.json", asked)
+            if asked > 2:
+                sys.exit(1)
+        rows = [r for r in requests() if r["replica"] == replica and r["status"] == 200]
+        rows += [dict(r, entry="entry-other", tenant="other") for r in rows[:1]]
+        records = [{"seq": i + 1, "entryId": r["entry"], "requestId": r["rid"], "tenant": r.get("tenant", "load"), "model": MODEL,
+                    "endedAt": r["ended"], "inputTokens": r["prompt"], "outputTokens": r["completion"]}
+                   for i, r in enumerate(rows) if i + 1 > after]
+        out(json.dumps({"ledgerId": "ledger-%d" % replica, "maxSeq": len(rows), "records": records}))
+    sys.exit(1)
+
+
+def load():
+    i = args.index("with-key")
+    n, prefix = int(args[i + 3]), args[i + 5]
+    if sys.stdin.readline() != "sk-fake-key\n":
+        sys.exit(1)
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    reqs = []
+    for j in range(n):
+        refused = SCENARIO == "client-refused" and j == 1
+        reqs.append({"idx": j, "rid": "%s-%d" % (prefix, j), "entry": "entry-%d" % j, "replica": j % REPLICAS, "ended": now,
+                     "prompt": PROMPT[j % 4], "completion": COMPLETION, "status": 401 if refused else 200})
+    state("requests.json", reqs)
+    sys.exit(0)
+
+
+def tar():
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        def add(name, text):
+            data = text.encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+        exits = []
+        for r in requests():
+            ok = r["status"] == 200
+            add("%d.hdr" % r["idx"], "Connecting to gateway (192.0.2.10:8080)\n  HTTP/1.1 %d %s\n" % (r["status"], "OK" if ok else "Unauthorized"))
+            body = ""
+            if ok:
+                body = ('data: {"choices":[{"delta":{"content":"x"}}]}\n\n'
+                        'data: {"choices":[],"usage":{"prompt_tokens":%d,"completion_tokens":%d}}\n\ndata: [DONE]\n\n' % (r["prompt"], r["completion"]))
+            add("%d.body" % r["idx"], body)
+            add("sent.%d" % r["idx"], "%d %s\n" % (r["idx"], r["rid"]))
+            exits.append("%d %d" % (r["idx"], 0 if ok else 8))
+        add("exit.0", "\n".join(exits) + "\n")
+        add("done", "")
+    sys.stdout.buffer.write(buf.getvalue())
+    sys.exit(0)
+
+
+def billing_sql(q):
+    reqs = [r for r in requests() if r["status"] == 200]
+    billed = reqs[:-1] if SCENARIO == "missing-line" else reqs
+    if "flyway_schema_history" in q:
+        out("%d\n" % len(re.findall(r"'\d+'", q)))
+    if "FROM token_price_versions" in q:
+        out("1\n" if SCENARIO == "billing-used" else "0\n")
+    if "INSERT INTO" in q:
+        out("")
+    if "FROM invoices i" in q:
+        if SCENARIO == "no-invoice":
+            out("null\n")
+        exact = exact_usd(reqs) + (0.000001 if SCENARIO == "wrong-amount" else 0)
+        final = SCENARIO != "open-invoice"
+        out('{"status": "%s", "final": %s, "requests": %d, "input_tokens": %d, "output_tokens": %d, "amount_usd_exact": %s, '
+            '"total_usd": %.2f, "fx_rate_id": 1, "total_krw": %d}\n' % (
+                "RECONCILED" if final else "OPEN", "true" if final else "false", len(reqs), sum(r["prompt"] for r in reqs),
+                sum(r["completion"] for r in reqs), money(exact), round(exact_usd(reqs), 2), round(round(exact_usd(reqs), 2) * 1400)))
+    if "FROM invoice_lines l" in q:
+        if SCENARIO == "no-invoice":
+            out("[]\n")
+        out(json.dumps([{"entry_id": r["entry"], "input_tokens": r["prompt"], "output_tokens": r["completion"], "model": MODEL,
+                         "outcome": "completed", "accuracy": "engine_final"} for r in billed]) + "\n")
+    if "FROM invoice_reconciliations r" in q:
+        if SCENARIO in ("no-invoice", "open-invoice"):
+            out("[]\n")
+        n, i, o = len(reqs), sum(r["prompt"] for r in reqs), sum(r["completion"] for r in reqs)
+        out(json.dumps([{"id": 1, "outcome": "RECONCILED", "billed_requests": n, "billed_input_tokens": i, "billed_output_tokens": o,
+                         "metered_requests": n, "metered_input_tokens": i, "metered_output_tokens": o}]) + "\n")
+    if "FROM token_prices p" in q:
+        out('[{"version": 1, "model": "%s", "input_usd_per_mtok": 3.000000, "output_usd_per_mtok": 15.000000}]\n' % MODEL)
+    if "FROM fx_rates f" in q:
+        out('{"id": 1, "version": 1, "krw_per_usd": 1400.000000}\n')
+    sys.exit(1)
+
+
+def control_api_sql(q):
+    if q == "SELECT count(*) FROM tenants":
+        if SCENARIO == "no-count":
+            sys.exit(1)
+        out("1\n" if SCENARIO == "tenants-there" else "0\n")
+    if q == "SELECT count(*) FROM tenants WHERE id <> 'load'":
+        out("1\n" if SCENARIO == "tenant-joins" else "0\n")
+    if q.startswith("SELECT count(*) FROM ingest_cursors"):
+        out("%d\n" % (2 if SCENARIO == "replica-not-read" else REPLICAS))
+    if "FROM usage_ledger" in q:
+        out(json.dumps([{"source": "gateway-%d" % r["replica"], "entry_id": r["entry"], "request_id": r["rid"], "tenant_id": "load",
+                         "model": MODEL, "outcome": "completed", "cut_short": False, "accuracy": "engine_final",
+                         "input_tokens": r["prompt"], "output_tokens": r["completion"],
+                         "ended_at": r["ended"].replace("Z", "+00:00")} for r in requests() if r["status"] == 200]) + "\n")
+    if "FROM ingest_cursors c" in q or "FROM ingest_gaps g" in q:
+        out("[]\n")
+    sys.exit(1)
+
+
+def exists(kind, name):
+    """Whether an object an install makes is there: made by an earlier create of this run, or by the scenario."""
+    made = state("made.json") or []
+    return [kind, name] in made or (SCENARIO == "secret-exists" and name == "control-api-db")
+
+
+# --- what the install asks.
+if args[:1] == ["kustomize"]:
+    os.execvp(os.environ["REAL_KUSTOMIZE"], [os.environ["REAL_KUSTOMIZE"], "build"] + args[1:])
+if args[:2] == ["get", "--raw"]:
+    if args[2] == "/openid/v1/jwks":
+        out('{"keys": [{"kty": "RSA", "kid": "fake", "n": "AQAB", "e": "AQAB"}]}')
+    out('{"issuer": "https://kubernetes.default.svc.cluster.local"}')
+if "--ignore-not-found" in args and "get" in args:
+    if SCENARIO == "lookup-fails":
+        sys.stderr.write("Unable to connect to the server\n")
+        sys.exit(1)
+    kind, name = args[args.index("get") + 1], args[args.index("get") + 2]
+    out("%s/%s\n" % (kind.lower(), name) if exists(kind.lower(), name) else "")
+if "create" in args and args[-2:] == ["-f", "-"]:
+    sys.exit(1 if SCENARIO == "tenant-objects" else 0)
+if "create" in args and args[args.index("create") + 1] in ("secret", "configmap", "namespace"):
+    what = args[args.index("create") + 1]
+    name = next(a for a in args[args.index("create") + 2:] if not a.startswith("-") and a not in ("generic", "tls"))
+    if SCENARIO == "namespace-there" and name == "load-ns":
+        sys.exit(1)
+    made = state("made.json") or []
+    made.append([what, name])
+    state("made.json", made)
+    # The files a create names are read, as kubectl would, so a path that does not exist fails here too.
+    for a in args:
+        if a.startswith(("--from-file=", "--cert=", "--key=")):
+            open(a.split("=")[-1], "rb").close()
+    out("%s/%s created\n" % (what, name))
+if "rollout" in args and "status" in args:
+    if SCENARIO == "engine-down" and "deploy/qwen-billing" in args:
+        sys.exit(1)
+    if SCENARIO == "rollout-fails" and "deployment/control-api" in args:
+        sys.exit(1)
+    out("rolled out\n")
+if "apply" in args:
+    if "-f" in args and args[args.index("-f") + 1] == "-":
+        text = sys.stdin.read()
+        if '"kind": "Job"' in text or '"kind":"Job"' in text:
+            state("job.json", json.loads(text))
+    out("applied\n")
+if "set" in args and "image" in args:
+    out("image updated\n")
+if args[-3:] == ["get", "deploy", "-o"] or (args[-2:] == ["-o", "name"] and "deploy" in args):
+    out("deployment.apps/gpu-platform-control-plane-controller-manager\n")
+if s.startswith("config "):
+    sys.exit(0)
+
+# --- what the check asks.
+if args[:2] == ["get", "nodes"]:
+    out(json.dumps({"items": [{"spec": {"providerID": "kind://docker/x/x-control-plane"}},
+                              {"spec": {"providerID": "aws:///zone/node" if SCENARIO == "not-kind" else "kind://docker/x/x-worker"}}]}))
+if "statefulset" in args and "get" in args:
+    if SCENARIO == "no-platform":
+        sys.exit(1)
+    out(str(REPLICAS))
+if "secret" in args and "gateway-usage-token" in args:
+    out(base64.b64encode(b"fake-usage-token").decode())
+if "secret" in args and "control-api-config" in args:
+    out(base64.b64encode(b'{"control-api": {"users": [{"name": "root", "password": "{noop}fake-admin-pw", "role": "ADMIN"}]}}').decode())
+if "exec" in args:
+    rest = args[args.index("--") + 1:]
+    if rest[0] == "wget" or rest[:2] == ["sh", "-c"] and rest[3] == "wget":
+        wget()
+    if rest[0] == "sh" and "with-key" in rest:
+        load()
+    if rest[0] == "tar":
+        tar()
+    if rest[0] == "psql":
+        (billing_sql if "deploy/billing-postgres" in args else control_api_sql)(rest[-1].strip())
+    sys.exit(1)
+if "create" in args and "job" in args:
+    name = args[args.index("job") + 1]
+    out(json.dumps({"apiVersion": "batch/v1", "kind": "Job", "metadata": {"name": name, "namespace": "billing"}, "spec": {"template": {"spec": {
+        "containers": [{"name": "billing", "image": "billing:platform-metered", "env": [{"name": "BILLING_RUN_ENABLED", "value": "true"}]}]}}}}))
+if "get" in args and "job" in args:
+    out("/1" if SCENARIO == "job-failed" and "rate-" in s else "1/")
+if "get" in args and "pods" in args and "json" in args:
+    out('{"items": []}')
+# Everything else succeeds and says nothing: get, wait, run, logs, delete.
+sys.exit(0)

@@ -48,6 +48,7 @@ on:
       - hack/meter-replicas/**
       - hack/triton-rollout/**
       - hack/log-loss/**
+      - hack/platform-metered/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf
@@ -98,6 +99,7 @@ on:
       - hack/meter-replicas/**
       - hack/triton-rollout/**
       - hack/log-loss/**
+      - hack/platform-metered/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf

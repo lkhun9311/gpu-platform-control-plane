@@ -61,6 +61,7 @@ SUITES=(
   hack/meter-replicas
   hack/triton-rollout
   hack/log-loss
+  hack/platform-metered
 )
 LOG=$(mktemp -d)
 fails=0

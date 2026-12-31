@@ -1,0 +1,19 @@
+# The GPU meter's export, read by the billing service with a bearer token.
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    control-plane: controller-manager
+    app.kubernetes.io/name: gpu-platform-control-plane
+    app.kubernetes.io/managed-by: kustomize
+  name: gpu-meter
+  namespace: system
+spec:
+  ports:
+  - name: http
+    port: 8090
+    protocol: TCP
+    targetPort: gpu-meter
+  selector:
+    control-plane: controller-manager
+    app.kubernetes.io/name: gpu-platform-control-plane
