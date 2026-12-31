@@ -156,18 +156,69 @@ for doc in sorted(docs, key=lambda d: d["metadata"]["name"]):
 EOF
 }
 
-# studies_live_revisions: the root and each automated Application that leaves what it deployed, with the commit that the
+# studies_live_revisions FILE: the root and each automated Application that leaves what it deployed, with the commit that the
 # cluster holds of it, or why that is not known.
 # Synced means that what is on the cluster is what the commit renders, so any other state is a refusal.
+# FILE gets the live Applications, so what is compared later is what these commits were read from.
 studies_live_revisions() {
   local apps
   apps="$(kc -n argocd get applications -o json 2>&1)" || { echo "could not read the live Applications: ${apps:0:200}"; return 1; }
+  printf '%s\n' "$apps" >"$1" || { echo "could not keep the live Applications"; return 1; }
   jq -er '[.items[] | select(.metadata.name == "gpu-platform-root" or .spec.syncPolicy.automated != null
       and ((.metadata.finalizers // []) | index("resources-finalizer.argocd.argoproj.io") | not))]
     | if length == 0 then error("there is no Application") else .[] end
     | if .status.sync.status == "Synced" and ((.status.sync.revision // "") | test("^[0-9a-f]{40}$")) then [.metadata.name, .status.sync.revision] | @tsv
       else error(.metadata.name + " is " + (.status.sync.status // "without a state") + " at " + (.status.sync.revision // "no commit")) end' <<<"$apps" 2>&1 ||
     { echo "what the live Applications hold is not one commit each"; return 1; }
+}
+
+# studies_live_as_declared FILE DIR: nothing when the live Applications in FILE are the ones declared in DIR, or what differs.
+# The commit alone says what a path renders, and not that the live Application still deploys that path, from that
+# repository, by itself and in that way.
+# A live one that nothing declares is refused as well, because what it deployed was in no rehearsal.
+# A field that is empty means the same as one that is left out, and Argo CD leaves such fields out when it writes one back.
+# An automated block is an exception, because an empty one turns the automation on and one that says false turns it off.
+# The source is another: an empty block there chooses the tool that renders the path.
+# An annotation that changes how the root applies or deletes an Application is compared too, and Argo CD's own notes are not.
+studies_live_as_declared() {
+  python3 -I - "$1" "$2" <<'EOF'
+import json, os, re, sys, yaml
+
+
+def lean(value, key=""):
+    if isinstance(value, dict):
+        kept = {k: lean(v, k) for k, v in value.items()}
+        return {k: v for k, v in kept.items() if v not in ({}, [], "", None, False) or (k == "automated" and v == {}) or (k == "enabled" and v is False)}
+    if isinstance(value, list):
+        items = [lean(v) for v in value]
+        return sorted(items) if key == "syncOptions" else items
+    return value
+
+
+def held(app):
+    """What decides which objects the Application leaves, and whether they stay when it is deleted."""
+    meta, spec = app.get("metadata") or {}, app.get("spec") or {}
+    says = {k: v for k, v in (meta.get("annotations") or {}).items() if re.match(r"(argocd\.argoproj\.io|helm\.sh)/(sync-options|hook)", k)}
+    return {"spec": {**lean(spec), "source": spec.get("source")}, "finalizers": sorted(meta.get("finalizers") or []), "annotations": says}
+
+
+live = {a["metadata"]["name"]: a for a in json.load(open(sys.argv[1]))["items"]}
+declared = {}
+for name in os.listdir(sys.argv[2]):
+    doc = yaml.safe_load(open(os.path.join(sys.argv[2], name)))
+    declared[doc["metadata"]["name"]] = doc
+wrong = [f"{n} is not declared" for n in sorted(live.keys() - declared.keys())]
+wrong += [f"{n} is not there" for n in sorted(declared.keys() - live.keys())]
+for n in sorted(live.keys() & declared.keys()):
+    a, b = held(live[n]), held(declared[n])
+    fields = sorted(k for k in a["spec"].keys() | b["spec"].keys() if a["spec"].get(k) != b["spec"].get(k))
+    fields += [k for k in ("finalizers", "annotations") if a[k] != b[k]]
+    if fields:
+        wrong.append(f"{n} differs in {', '.join(fields)}")
+if wrong:
+    print("; ".join(wrong))
+    sys.exit(1)
+EOF
 }
 
 # studies_seed_lines DIR [fetch|live]: what studies_seed_id digests, one line for each Application and one for what each
@@ -180,7 +231,7 @@ studies_seed_lines() {
   local tmp="$1" fetch="${2:-}" remote="$STUDIES_SEED_REMOTE" root apps name file cascade automated rev path ns makes how sha render why
   local -A at live
   if [[ "$fetch" == live ]]; then
-    why="$(studies_live_revisions)" || { echo "${why//$'\n'/; }"; return 1; }
+    why="$(studies_live_revisions "$tmp/live.json")" || { echo "${why//$'\n'/; }"; return 1; }
     while IFS=$'\t' read -r name sha; do
       live[$name]="$sha"
       git cat-file -e "$sha^{commit}" 2>/dev/null || why="$(git fetch -q "$remote" "$sha" 2>&1)" || { echo "could not fetch $sha from $remote: ${why:0:200}"; return 1; }
@@ -196,6 +247,9 @@ studies_seed_lines() {
   printf 'main\t%s\n' "$root" >"$tmp/revs" || { echo "could not note the commit of $remote/main"; return 1; }
   apps="$(studies_seed_apps "$root" "$tmp/root" 2>&1)" || { echo "could not read the Applications of $remote/main: ${apps:0:200}"; return 1; }
   [[ -n "$apps" ]] || { echo "$remote/main declares no Application"; return 1; }
+  if [[ "$fetch" == live ]]; then
+    why="$(studies_live_as_declared "$tmp/live.json" "$tmp/root/apps" 2>&1)" || { echo "the live Applications are not the ones that the commit of the root declares: ${why//$'\n'/; }"; return 1; }
+  fi
   why="$(cut -f1 <<<"$apps" | grep -cx gpu-platform-root)"
   [[ "$why" == 1 ]] || { echo "$remote/main declares $why Applications named gpu-platform-root, and the runbook starts from one"; return 1; }
   # The runbook waits for the Applications that this commit's files name, so one that main does not declare never comes.
@@ -204,6 +258,11 @@ studies_seed_lines() {
   [[ -z "$why" ]] || { echo "the files of config/argocd here and what $remote/main declares differ in these Applications, and the runbook waits for those in the files: $why"; return 1; }
   while IFS=$'\t' read -r name file cascade automated rev path ns makes how; do
     printf 'application\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$cascade" "$automated" "$rev" "$path" "$ns" "$makes" "$how"
+    # A root that does not sync by itself leaves an older set of Applications in place, and looks like one that is done.
+    if [[ "$name" == gpu-platform-root && "$automated" != automated ]]; then
+      echo "$name does not sync by itself, so what it declares need not be what is deployed"
+      return 1
+    fi
     # The root's own source decides which Applications there are, so it has to be what was rendered above.
     if [[ "$name" == gpu-platform-root ]] && [[ "$rev" != main || "$path" != config/argocd || "$how" == *source* ]]; then
       echo "$name does not deploy config/argocd of main as it is, so its Applications are not the ones that were read"
@@ -283,6 +342,18 @@ studies_pack_cells() {
   done
 }
 
+# studies_record_judged DIR: every study of a rehearsal's record holds its cells, the scorer's table and a verdict of PASS.
+# The seal alone cannot say this: a record sealed without a verdict names every file that it still has.
+# The studies are the ones that are built, so a record of fewer studies than a session would run does not count.
+studies_record_judged() {
+  local s run
+  for s in "${STUDIES_BUILT[@]}"; do
+    run="$1/studies/$s/run"
+    [[ -s "$run/cells.tar.xz" && -s "$run/verdict.txt" ]] || return 1
+    [[ "$(jq -r '.verdict' "$run/verdict.json" 2>/dev/null)" == PASS ]] || return 1
+  done
+}
+
 # studies_rehearsed [live]: the committed record of a rehearsal that passed for this source and from this handover, or why there is none.
 # The paid run of 2026-12-29 ended at an apply that no rehearsal had met, because none started from what Argo CD leaves.
 # What Argo CD leaves comes from other branches, so a record counts only while those still deploy what it started from.
@@ -302,7 +373,7 @@ studies_rehearsed() {
     git ls-files --error-unmatch -- "$rec" "$dir/SHA256SUMS" >/dev/null 2>&1 || continue
     [[ "$(cut -c67- "$dir/SHA256SUMS" | LC_ALL=C sort)" == "$(cd "$dir" && find . -type f ! -path ./SHA256SUMS | LC_ALL=C sort)" ]] || continue
     (cd "$dir" && sha256sum --quiet -c SHA256SUMS) >/dev/null 2>&1 || continue
-    find "$dir" -name cells.tar.xz | grep -q . || continue
+    studies_record_judged "$dir" || continue
     grep -qxF -- "seed=$seed" "$rec" || { stale="$dir"; continue; }
     echo "the rehearsal in $dir passed for this source ($id) and from what Argo CD leaves now ($seed)"
     return 0
