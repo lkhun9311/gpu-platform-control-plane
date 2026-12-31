@@ -465,12 +465,16 @@ class AttacksOnEks(unittest.TestCase):
     def test_egress_is_blamed_only_where_the_probes_show_it(self):
         second_protocol(self.fx)
         both, alone = "n-attacker-to-b-engine-pod@without-both", "n-attacker-to-b-engine-pod@without-a-egress"
+        service = "n-attacker-to-b-engine-svc@without-both"
         lookup = {"exit": 1, "stdout": "", "stderr": "wget: bad address 'engine-b'"}
         cut = {"exit": 1, "stdout": "", "stderr": TIMEOUT}
         whole = [dict(x) for x in self.fx.records]
         for rid, changes, blamed in (
             (both, {both: cut}, True),
             (both, {both: lookup}, False),
+            (service, {both: cut, service: cut}, True),
+            # The direct connection got through, so a Service request that timed out does not show closed egress.
+            (service, {service: cut}, False),
             # The probe got through and only its control failed.
             (both, {"converge-witness-to-b-engine-pod@without-both": cut}, False),
             (both, {both: cut, "converge-witness-to-b-engine-pod@without-both": cut}, False),
@@ -489,6 +493,18 @@ class AttacksOnEks(unittest.TestCase):
                 row = self.removal(rid)
                 self.assertFalse(row["pass"])
                 self.assertEqual("the attacker's egress was still closed" in row["observed"], blamed, row["observed"])
+
+    def test_a_failed_removal_names_its_reason_only_as_expected(self):
+        second_protocol(self.fx)
+        rid = "n-attacker-to-b-engine-pod@opened-egress"
+        _, out, verdict = self.fx.score()
+        self.assertEqual(verdict["verdict"], "PASS", out)
+        passed = next(r for r in verdict["records"] if r["id"] == rid)
+        self.assertTrue(passed["observed"].endswith(": B's engine ingress isolation holds alone"), passed["observed"])
+        self.fx.record(rid).update(exit=0, stdout=MODEL_B, stderr="")
+        row = self.removal(rid)
+        self.assertFalse(row["pass"])
+        self.assertTrue(row["observed"].endswith("FAILs: expected B's engine ingress isolation holds alone"), row["observed"])
 
     def test_a_double_removal_needs_the_target_shown_open(self):
         second_protocol(self.fx)

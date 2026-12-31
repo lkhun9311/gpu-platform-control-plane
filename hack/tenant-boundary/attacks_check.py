@@ -145,6 +145,9 @@ def cut_off(rid, records):
     # A probe that got through, or failed in another way, is not one that closed egress stopped.
     if not timed_out(rid):
         return False
+    # A Service request can time out on its own, so the attacker's direct connection to the same engine must have timed out too.
+    if not timed_out(rid.replace("-engine-svc@", "-engine-pod@")):
+        return False
     if REMOVALS[rid][0] == "reached":
         # The target answered the witness, so only the attacker's side can have dropped the probe.
         return convergence(rid, records, True)[0]
@@ -363,7 +366,8 @@ def main():
         # The original check is shown beside the outcome, so a reader sees that it did turn to FAIL where it should.
         cid = rid.split("@", 1)[0]
         held = judge(CHECKS[cid][0], CHECKS[cid][1], records[rid])[0]
-        rows.append(("removal", rid, ok, f"{why}; {cid} {'still passes' if held else 'FAILs'}: {reason}"))
+        # The reason is what the removal proves, so a removal that failed or was not shown in force only names it as expected.
+        rows.append(("removal", rid, ok, f"{why}; {cid} {'still passes' if held else 'FAILs'}: {'' if ok else 'expected '}{reason}"))
     for rid, (kind, arg) in IMPACT.items():
         ok, why = judge(kind, arg, records[rid]) if rid in records else (False, "absent")
         rows.append(("impact", rid, ok, why))
