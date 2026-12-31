@@ -177,10 +177,12 @@ studies_live_revisions() {
 # repository, by itself and in that way.
 # A live one that nothing declares is refused as well, because what it deployed was in no rehearsal.
 # A field that is empty means the same as one that is left out, and Argo CD leaves such fields out when it writes one back.
-# An automated block is the exception, because an empty one turns the automation on and one that says false turns it off.
+# An automated block is an exception, because an empty one turns the automation on and one that says false turns it off.
+# The source is another: an empty block there chooses the tool that renders the path.
+# An annotation that changes how the root applies or deletes an Application is compared too, and Argo CD's own notes are not.
 studies_live_as_declared() {
   python3 -I - "$1" "$2" <<'EOF'
-import json, os, sys, yaml
+import json, os, re, sys, yaml
 
 
 def lean(value, key=""):
@@ -195,7 +197,9 @@ def lean(value, key=""):
 
 def held(app):
     """What decides which objects the Application leaves, and whether they stay when it is deleted."""
-    return {"spec": lean(app.get("spec") or {}), "finalizers": sorted((app.get("metadata") or {}).get("finalizers") or [])}
+    meta, spec = app.get("metadata") or {}, app.get("spec") or {}
+    says = {k: v for k, v in (meta.get("annotations") or {}).items() if re.match(r"(argocd\.argoproj\.io|helm\.sh)/(sync-options|hook)", k)}
+    return {"spec": {**lean(spec), "source": spec.get("source")}, "finalizers": sorted(meta.get("finalizers") or []), "annotations": says}
 
 
 live = {a["metadata"]["name"]: a for a in json.load(open(sys.argv[1]))["items"]}
@@ -208,7 +212,7 @@ wrong += [f"{n} is not there" for n in sorted(declared.keys() - live.keys())]
 for n in sorted(live.keys() & declared.keys()):
     a, b = held(live[n]), held(declared[n])
     fields = sorted(k for k in a["spec"].keys() | b["spec"].keys() if a["spec"].get(k) != b["spec"].get(k))
-    fields += ["finalizers"] if a["finalizers"] != b["finalizers"] else []
+    fields += [k for k in ("finalizers", "annotations") if a[k] != b[k]]
     if fields:
         wrong.append(f"{n} differs in {', '.join(fields)}")
 if wrong:

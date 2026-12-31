@@ -361,12 +361,14 @@ live_refused "an Application that deploys another repository" "gpu-platform-crds
 live_refused "an Application that is applied in another way" "gpu-platform-crds differs in syncPolicy" '(crds.spec.syncPolicy.syncOptions) = []'
 live_refused "an Application whose automation was switched off" "gpu-platform-crds differs in syncPolicy" '(crds.spec.syncPolicy.automated) = {enabled: false}'
 live_refused "an Application that sets images" "gpu-platform-crds differs in source" '(crds.spec.source.kustomize) = {images: ["a=b"]}'
+live_refused "an Application that names a renderer with an empty block" "gpu-platform-crds differs in source" '(crds.spec.source.directory) = {}'
+live_refused "an Application that says itself how it is deleted" "gpu-platform-crds differs in annotations" '(crds.metadata.annotations) = {"argocd.argoproj.io/sync-options": "Delete=false"}'
 live_refused "an Application that takes along what it deployed" "gpu-platform-crds differs in finalizers" '(crds.metadata.finalizers) = ["resources-finalizer.argocd.argoproj.io"]'
 live_refused "a root that no longer syncs by itself" "gpu-platform-root differs in syncPolicy" 'del(root.spec.syncPolicy.automated)'
 live_refused "an Application that the root no longer declares" "other is not declared" '.items += [crds | .metadata.name = "other"]'
 live_refused "an Application that is missing" "gpu-platform-crds is not there" 'del(crds)'
 # Argo CD leaves empty fields out when it writes an Application back, and an operator's list can come back in another order.
-got=$(live_seed "$main_at" "$deploy_at" '(crds.spec.ignoreDifferences) = [] | (root.spec.syncPolicy.syncOptions) = [] | (crds.spec.syncPolicy.automated.prune) = false')
+got=$(live_seed "$main_at" "$deploy_at" '(crds.metadata.annotations) = {"argocd.argoproj.io/tracking-id": "x"} | (crds.spec.ignoreDifferences) = [] | (root.spec.syncPolicy.syncOptions) = [] | (crds.spec.syncPolicy.automated.prune) = false')
 [[ "$got" == "$want" ]] && ok "fields that are empty change nothing" || bad "empty fields gave '$got', want '$want'"
 # A root whose own declaration does not sync by itself is refused before anything is bought.
 for f in "$work/remote/config/argocd/root.yaml" "$work/repo/config/argocd/root.yaml"; do sed -i 's/syncPolicy: {automated: {}}/syncPolicy: {}/' "$f"; done
