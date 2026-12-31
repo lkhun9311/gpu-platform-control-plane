@@ -1,0 +1,4 @@
+{"time":"2026-12-30T10:16:14.284030379Z","namespace":"serving","candidate":"m-unproven-c","action":"wait","reason":"observing","phase":"observing","step":0,"weight":10,"epoch":"unproven-a77a43ae.1","affected":0}
+{"time":"2026-12-30T10:16:16.301682373Z","namespace":"serving","candidate":"m-unproven-c","action":"freeze","verdict":"fail","reason":"rollback-target-unproven","phase":"frozen","step":0,"weight":10,"epoch":"unproven-a77a43ae.1","affected":4}
+{"time":"2026-12-30T10:16:18.286348811Z","namespace":"serving","candidate":"m-unproven-c","action":"wait","reason":"rollback-target-unproven","phase":"frozen","step":0,"weight":10,"epoch":"unproven-a77a43ae.1","affected":4}
+{"time":"2026-12-30T10:16:40.293539909Z","namespace":"serving","candidate":"m-unproven-c","action":"roll-back","reason":"error-rate","phase":"rolled-back","step":0,"weight":0,"epoch":"unproven-a77a43ae.2","affected":4}

@@ -34,6 +34,7 @@ SCRIPTS=(
   hack/billing-e2e-kind.sh hack/serving-failover/rehearse-kind.sh hack/model-release/grpc-rehearse-kind.sh hack/m1-m4-kind-e2e.sh hack/m6-kind-e2e.sh "hack/slo-autoscaling.sh up"
   hack/tenant-artifact-kind.sh hack/engine-mtls-kind.sh hack/billing-e2e-kind/rehearse-eks-path.sh
   "hack/ray-elastic/run.sh OUTDIR" hack/triton-rollout-kind.sh hack/autoscale-late/rehearse-kind.sh hack/wrong-answers/rehearse-kind.sh
+  hack/weighted-release/rehearse-kind.sh
   hack/platform-metered-kind.sh
   hack/gpu-class-kind.sh
   hack/meter-replicas/rehearse-eks-path.sh
@@ -56,6 +57,7 @@ declare -A ENVS=([hack/kserve-backend-kind.sh]=CLUSTER=kserve-backend [hack/engi
   [hack/triton-rollout-kind.sh]="CLUSTER=triton-rollout MIN_AVAIL_GIB=0"
   [hack/autoscale-late/rehearse-kind.sh]="OUT=late-rehearsal"
   [hack/wrong-answers/rehearse-kind.sh]="OUT=wrong-rehearsal"
+  [hack/weighted-release/rehearse-kind.sh]="OUT=weighted-rehearsal CLUSTER=weighted-release"
   [hack/platform-metered-kind.sh]=MIN_AVAIL_GIB=0
   [hack/gpu-class-kind.sh]="MIN_AVAIL_GIB=0 OUT=gpu-class-check")
 # gie-epp re-executes itself under taskset on CPUs a CI runner lacks, so it is told it is already pinned.
@@ -94,8 +96,8 @@ names() { printf '%s\n' a10g-gw ckpt control-api partial rst rstnfs gpucase hcst
   gie-epp gpufault platform m7-evidence mlops ddp netdiag rstlife krs stranded takeover-drill tenant-attack tenantlab \
   kueue-gitops m5b-arms-rehearse m5c-rehearse m5c-fail-rehearse m5c-matrix-rehearse prospective-rehearse train-session \
   usage-ledger lddiag-group lddiag-single gwalert mon tracing717 kserve-backend kind-fourgpu gpucase-triton e2e-check weight-cache \
-  m1m4 m6-e2e slo-autoscaling argo-revert billing-e2e failover tenant-artifact ray-elastic triton-rollout engine-mtls late-scaling wrong-answers gpuclass studies-eks \
-  platform-metered; }
+  m1m4 m6-e2e slo-autoscaling argo-revert billing-e2e failover tenant-artifact ray-elastic triton-rollout engine-mtls late-scaling wrong-answers \
+  weighted-release platform-metered gpuclass studies-eks; }
 # kind lists every name and refuses to create a taken one, as the real kind does.
 # With RACE=1 it lists none until the script asks to create, as if another run took the name in between.
 printf '%s\n' '#!/usr/bin/env bash' 'echo "kind $*" >>"$CALLS"' \

@@ -9,6 +9,8 @@
      "why": "Runs beside every engine and holds its private key."},
     {"name": "model-fetch", "dockerfile": "Dockerfile.model-fetch", "context": ".", "artifact": "model-fetch",
      "why": "Runs in every engine Pod and holds a tenant's object store credential."},
+    {"name": "platformctl", "dockerfile": "Dockerfile.platformctl", "context": ".", "artifact": "platformctl",
+     "why": "Drives a release in weighted steps and runs under the release identity."},
     {"name": "control-api", "dockerfile": "services/control-api/Dockerfile", "context": "services/control-api",
      "gradle": "services/control-api",
      "artifact": "app/control-api.jar", "jar": "control-api-0.1.0.jar",

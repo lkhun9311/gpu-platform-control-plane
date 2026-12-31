@@ -1,0 +1,99 @@
+{
+    "apiVersion": "v1",
+    "items": [
+        {
+            "apiVersion": "platform.lkhun9311.github.io/v1",
+            "kind": "InferenceDeployment",
+            "metadata": {
+                "annotations": {
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"platform.lkhun9311.github.io/v1\",\"kind\":\"InferenceDeployment\",\"metadata\":{\"annotations\":{},\"labels\":{\"platform.lkhun9311.github.io/release-owner\":\"control-api\"},\"name\":\"m-failing\",\"namespace\":\"serving\"},\"spec\":{\"gpuCount\":0,\"image\":\"benchharness:weighted-release\",\"model\":{\"name\":\"m-failing\",\"storageUri\":\"stub://profile/m-failing/r1?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=stable\"},\"port\":8090,\"replicas\":1}}\n"
+                },
+                "creationTimestamp": "2026-12-30T10:12:25Z",
+                "generation": 1,
+                "labels": {
+                    "platform.lkhun9311.github.io/release-owner": "control-api"
+                },
+                "name": "m-failing",
+                "namespace": "serving",
+                "resourceVersion": "1484",
+                "uid": "8f40a52c-3435-476a-99ee-e0d43c087469"
+            },
+            "spec": {
+                "gpuCount": 0,
+                "image": "benchharness:weighted-release",
+                "model": {
+                    "name": "m-failing",
+                    "storageUri": "stub://profile/m-failing/r1?tokens=2\u0026ttft-ms=5\u0026itl-ms=2\u0026say=stable"
+                },
+                "port": 8090,
+                "replicas": 1
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-30T10:12:27Z",
+                        "message": "all replicas ready",
+                        "observedGeneration": 1,
+                        "reason": "MinimumReplicasAvailable",
+                        "status": "True",
+                        "type": "Available"
+                    }
+                ],
+                "engineTransport": "HTTP",
+                "observedGeneration": 1,
+                "phase": "Ready",
+                "readyReplicas": 1
+            }
+        },
+        {
+            "apiVersion": "platform.lkhun9311.github.io/v1",
+            "kind": "InferenceDeployment",
+            "metadata": {
+                "annotations": {
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"platform.lkhun9311.github.io/v1\",\"kind\":\"InferenceDeployment\",\"metadata\":{\"annotations\":{},\"labels\":{\"platform.lkhun9311.github.io/release-owner\":\"control-api\"},\"name\":\"m-failing-c\",\"namespace\":\"serving\"},\"spec\":{\"gpuCount\":0,\"image\":\"benchharness:weighted-release\",\"model\":{\"name\":\"m-failing\",\"storageUri\":\"stub://profile/m-failing/r2?tokens=2\\u0026fail-status=503\"},\"port\":8090,\"replicas\":1}}\n",
+                    "platform.lkhun9311.github.io/release-steps": "{\"release\":\"failing\",\"plan\":{\"steps\":[{\"weight\":10,\"observe\":25000000000},{\"weight\":50,\"observe\":25000000000},{\"weight\":100,\"observe\":25000000000}],\"minSamples\":20,\"maxErrorPermille\":50,\"grace\":20000000000,\"proofMaxAge\":60000000000},\"candidate\":{\"name\":\"m-failing-c\",\"uid\":\"9cf61deb-96b1-4ad4-b69e-39825af15173\",\"digest\":\"37071c50ee7cbb9e\"},\"stable\":{\"name\":\"m-failing\",\"uid\":\"8f40a52c-3435-476a-99ee-e0d43c087469\",\"digest\":\"04c27929fe09fd5b\"},\"candidateArtifact\":\"stub://profile/m-failing/r2?tokens=2\\u0026fail-status=503\",\"stableArtifact\":\"stub://profile/m-failing/r1?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=stable\",\"stableReplicas\":1,\"phase\":\"rolled-back\",\"step\":0,\"seq\":2,\"gateways\":[\"01110138-21a4-498a-9d93-99e8d810db8c@1798625421.01\",\"f3ac9235-5296-428c-847f-58a27e259cf9@1798625421.02\"],\"failures\":{\"failing-e91e7e5d.1\":{\"f3ac9235-5296-428c-847f-58a27e259cf9@1798625421.02\":1}},\"stepSince\":\"2026-12-30T10:12:36.954080085Z\",\"since\":\"2026-12-30T10:12:39.819393448Z\",\"reason\":\"error-rate\",\"cause\":\"error-rate\",\"verdicts\":[{\"step\":0,\"weight\":10,\"epoch\":\"failing-e91e7e5d.1\",\"verdict\":\"fail\",\"reason\":\"error-rate\",\"started\":5,\"ok\":0,\"failed\":5,\"unjudged\":0,\"at\":\"2026-12-30T10:12:39.819393448Z\"}]}",
+                    "platform.lkhun9311.github.io/traffic-weight": "0/37071c50ee7cbb9e/failing-e91e7e5d.2"
+                },
+                "creationTimestamp": "2026-12-30T10:12:29Z",
+                "generation": 1,
+                "labels": {
+                    "platform.lkhun9311.github.io/release-owner": "control-api"
+                },
+                "name": "m-failing-c",
+                "namespace": "serving",
+                "resourceVersion": "1550",
+                "uid": "9cf61deb-96b1-4ad4-b69e-39825af15173"
+            },
+            "spec": {
+                "gpuCount": 0,
+                "image": "benchharness:weighted-release",
+                "model": {
+                    "name": "m-failing",
+                    "storageUri": "stub://profile/m-failing/r2?tokens=2\u0026fail-status=503"
+                },
+                "port": 8090,
+                "replicas": 1
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-30T10:12:31Z",
+                        "message": "all replicas ready",
+                        "observedGeneration": 1,
+                        "reason": "MinimumReplicasAvailable",
+                        "status": "True",
+                        "type": "Available"
+                    }
+                ],
+                "engineTransport": "HTTP",
+                "observedGeneration": 1,
+                "phase": "Ready",
+                "readyReplicas": 1
+            }
+        }
+    ],
+    "kind": "List",
+    "metadata": {
+        "resourceVersion": ""
+    }
+}

@@ -1,0 +1,180 @@
+{
+  "commit": "46ebdf79253400c018f700af6a1c929bb09f31b5",
+  "dirtyFiles": 0,
+  "result": "pass",
+  "stepSeconds": 25,
+  "requestsPerSecond": 20,
+  "adminWeightEdit": "refused",
+  "scenarios": [
+    {
+      "scenario": "good",
+      "result": "pass",
+      "figures": {
+        "requests": 2014,
+        "phase": "completed",
+        "weight": 100,
+        "decisionsWritten": [
+          "close-epoch good-becf6eb8.2",
+          "advance good-becf6eb8.3",
+          "close-epoch good-becf6eb8.4",
+          "advance good-becf6eb8.5",
+          "close-epoch good-becf6eb8.6",
+          "complete good-becf6eb8.6"
+        ],
+        "candidateShareAfterCompletion": {
+          "share": 1.0,
+          "of": 165
+        },
+        "failedRequests": 0,
+        "candidateShareByStep": [
+          {
+            "weight": 10,
+            "share": 0.10021786492374728,
+            "of": 459
+          },
+          {
+            "weight": 50,
+            "share": 0.4988962472406181,
+            "of": 453
+          },
+          {
+            "weight": 100,
+            "share": 1.0,
+            "of": 451
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "failing",
+      "result": "pass",
+      "figures": {
+        "requests": 480,
+        "phase": "rolled-back",
+        "weight": 0,
+        "decisionsWritten": [
+          "witness failing-e91e7e5d.1",
+          "roll-back failing-e91e7e5d.2"
+        ],
+        "failedShareBeforeRollback": {
+          "share": 0.08771929824561403,
+          "of": 57,
+          "failed": 5,
+          "seconds": 2.9
+        },
+        "failedAllowedBeforeRollback": 7.7,
+        "secondsFromFirstFailureToRollback": 2.4,
+        "requestsNotStableAfterRollback": {
+          "share": 0.0,
+          "of": 258
+        },
+        "clientFailures": 5,
+        "recordAffected": 5
+      }
+    },
+    {
+      "scenario": "resume",
+      "result": "pass",
+      "figures": {
+        "requests": 2025,
+        "phase": "completed",
+        "weight": 100,
+        "decisionsWritten": [
+          "close-epoch resume-097a2387.4",
+          "advance resume-097a2387.5",
+          "close-epoch resume-097a2387.6",
+          "complete resume-097a2387.6",
+          "close-epoch resume-097a2387.2",
+          "advance resume-097a2387.3"
+        ],
+        "candidateShareAfterCompletion": {
+          "share": 1.0,
+          "of": 163
+        },
+        "failedRequests": 0,
+        "candidateShareByStep": [
+          {
+            "weight": 10,
+            "share": 0.09850107066381156,
+            "of": 467
+          },
+          {
+            "weight": 50,
+            "share": 0.49891540130151846,
+            "of": 461
+          },
+          {
+            "weight": 100,
+            "share": 1.0,
+            "of": 450
+          }
+        ],
+        "driverKilled": {
+          "at": 1798625621.5453432,
+          "podBefore": "release-steps-5548777d59-pqtg2",
+          "podAfter": "release-steps-5548777d59-g9d7r",
+          "phaseAtKill": "observing",
+          "stepAtKill": 1
+        }
+      }
+    },
+    {
+      "scenario": "evidence",
+      "result": "pass",
+      "figures": {
+        "requests": 1530,
+        "phase": "rolled-back",
+        "weight": 0,
+        "decisionsWritten": [
+          "witness evidence-4c8dd006.1",
+          "close-epoch evidence-4c8dd006.2",
+          "freeze evidence-4c8dd006.2"
+        ],
+        "gatewayReplaced": {
+          "at": 1798625703.2306793,
+          "pod": "gateway-6b4f5ddfd9-fczhb",
+          "podGone": true,
+          "phaseAtKill": "observing"
+        },
+        "frozen": {
+          "phase": "frozen",
+          "reason": "not-enough-evidence",
+          "rollbackDue": null,
+          "step": 0
+        },
+        "failedRequests": 0,
+        "requestsNotStableAfterRollback": {
+          "share": 0.0,
+          "of": 46
+        }
+      }
+    },
+    {
+      "scenario": "unproven",
+      "result": "pass",
+      "figures": {
+        "requests": 656,
+        "phase": "rolled-back",
+        "weight": 0,
+        "decisionsWritten": [
+          "freeze unproven-a77a43ae.1",
+          "roll-back unproven-a77a43ae.2"
+        ],
+        "blocked": {
+          "phase": "frozen",
+          "reason": "rollback-target-unproven",
+          "rollbackDue": true,
+          "cause": "error-rate"
+        },
+        "stableDown": {
+          "downAt": 1798625773.0939121,
+          "restoredAt": 1798625797.4182749
+        },
+        "requestsNotStableAfterRollback": {
+          "share": 0.0,
+          "of": 63
+        }
+      }
+    }
+  ]
+}

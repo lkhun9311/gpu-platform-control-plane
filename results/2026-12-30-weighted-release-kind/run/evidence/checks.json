@@ -1,0 +1,104 @@
+{
+ "scenario": "evidence",
+ "result": "pass",
+ "checks": [
+  {
+   "check": "the client sent until it was told to stop",
+   "ok": true,
+   "found": 0
+  },
+  {
+   "check": "a gateway replica of the cohort was replaced",
+   "ok": true,
+   "found": {
+    "at": 1798625703.2306793,
+    "pod": "gateway-6b4f5ddfd9-fczhb",
+    "podGone": true,
+    "phaseAtKill": "observing"
+   }
+  },
+  {
+   "check": "the cohort was judged not enough evidence",
+   "ok": true,
+   "found": [
+    [
+     0,
+     "not-enough-evidence"
+    ]
+   ]
+  },
+  {
+   "check": "the release froze and owes no rollback",
+   "ok": true,
+   "found": {
+    "phase": "frozen",
+    "reason": "not-enough-evidence",
+    "rollbackDue": null,
+    "step": 0
+   }
+  },
+  {
+   "check": "the weight stayed at the first step from the replacement until the hold ended",
+   "ok": true,
+   "found": [
+    "10/92ae4b94d4a5ca86/evidence-4c8dd006.1",
+    "10/92ae4b94d4a5ca86/evidence-4c8dd006.2"
+   ]
+  },
+  {
+   "check": "no pass and no failure was recorded",
+   "ok": true,
+   "found": [
+    "not-enough-evidence"
+   ]
+  },
+  {
+   "check": "the client was never silent for more than 2 seconds from the replacement until the hold ended",
+   "ok": true,
+   "found": 0.05
+  },
+  {
+   "check": "an abort then rolled the candidate back",
+   "ok": true,
+   "found": [
+    "rolled-back",
+    "aborted"
+   ]
+  },
+  {
+   "check": "from three seconds after the rollback every answer is the old revision's",
+   "ok": true,
+   "found": {
+    "share": 0.0,
+    "of": 46
+   }
+  }
+ ],
+ "figures": {
+  "requests": 1530,
+  "phase": "rolled-back",
+  "weight": 0,
+  "decisionsWritten": [
+   "witness evidence-4c8dd006.1",
+   "close-epoch evidence-4c8dd006.2",
+   "freeze evidence-4c8dd006.2"
+  ],
+  "gatewayReplaced": {
+   "at": 1798625703.2306793,
+   "pod": "gateway-6b4f5ddfd9-fczhb",
+   "podGone": true,
+   "phaseAtKill": "observing"
+  },
+  "frozen": {
+   "phase": "frozen",
+   "reason": "not-enough-evidence",
+   "rollbackDue": null,
+   "step": 0
+  },
+  "failedRequests": 0,
+  "requestsNotStableAfterRollback": {
+   "share": 0.0,
+   "of": 46
+  }
+ }
+}

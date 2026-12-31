@@ -425,6 +425,7 @@ const (
 //
 // HoldCap counts only as the head, because holdCapTargets drops a HoldCap backend from the tail and nothing reaches it there.
 // PrefixAffinity and PendingPrefill count when routingPolicyFor selects them, the same rule routing applies.
+// They do not count while a release routes by weight, because the weights are asked first.
 // RoundRobin and LeastQueue keep per-replica counters too, but only spread load, and promise nothing N replicas break.
 func (s *Server) singleGatewayFeature(targets []*BackendRef) string {
 	if !s.sharedStore || len(targets) == 0 {
@@ -432,6 +433,10 @@ func (s *Server) singleGatewayFeature(targets []*BackendRef) string {
 	}
 	if targets[0].Admission == AdmissionHoldCap {
 		return singleGatewayHoldCap
+	}
+	// While a release's weights choose the head, no request consults the policy's index.
+	if heads, _ := weightedHeads(targets); len(heads) > 0 {
+		return ""
 	}
 	switch routingPolicyFor(targets) {
 	case platformv1.RoutingPolicyPrefixAffinity:
@@ -943,7 +948,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// attempt cap all see the backend the request will actually be sent to first. routingPolicyFor returns none when
 	// any candidate is HoldCap, so the HoldCap step below is unchanged wherever it can matter.
 	st = rs.stage(stageRouting)
-	targets, routed := s.route(w, targets, tenant, meta.Model, meta.EstInputTokens, body)
+	targets, routed := s.route(ctx, w, targets, tenant, meta.Model, meta.EstInputTokens, body)
 	// Released on every way out, refused requests included: an outstanding count that a refusal left raised would
 	// steer every later request away from a backend that is doing nothing.
 	defer routed.done()
@@ -1119,6 +1124,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		advanced = tryBackendsObserved(rec, r, urls, tracedTransport{base: s.transportFor(ctx, w, pl), tracer: s.tracer()}, func(code int, final bool) {
 			upstreamErrors.WithLabelValues(tenant, meta.Model).Inc()
 			lastFailure = code
+			routed.step.failed(clientCtx, leaseLost)
 			if final {
 				rec.code = code
 			}
@@ -1136,6 +1142,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	rs.cutShort(cut)
 	countCutShort(tenant, meta.Model, cut)
 	rec.code = publishedCode(rec.answered, rec.code, lastFailure)
+	routed.step.finish(clientCtx, leaseLost, rec.code, rec.answered, cut, pl.grant.ended.Load())
 	s.resent(re, rs, tr, tenant, meta.Model, rec.code, cut)
 	pl.pick.finish(rec.code, cut == "")
 	so.proxied()
@@ -1222,9 +1229,20 @@ func (tr *requestTrace) observeRecordStage(began time.Time) {
 // It returns the candidates with the chosen backend first, and the decision, whose done releases the request's
 // outstanding count, whose move follows it to a fallback, and whose firstContent releases its pending prefill; with no
 // policy the candidates come back as they were and all three do nothing.
-func (s *Server) route(w http.ResponseWriter, targets []*BackendRef, tenant, model string, input int,
+func (s *Server) route(ctx context.Context, w http.ResponseWriter, targets []*BackendRef, tenant, model string, input int,
 	body func() (io.ReadCloser, error)) ([]*BackendRef, routingDecision) {
+	// A release in steps declares a weight on its candidate, and while it does the weights choose the head.
+	fresh := func() (stepView, bool) { return s.weightsNow(ctx, targets) }
+	if ordered, dec, weighted := s.routerFor().routeByWeight(targets, model, fresh); weighted {
+		dec.setHeaders(w.Header())
+		return ordered, dec
+	}
 	policy := routingPolicyFor(targets)
+	// The request was let in because the weights would choose, and they may have gone to zero since its candidates were read.
+	// A policy that one process keeps for itself stays out of it then, and the order of the candidates is used.
+	if s.sharedStore && (policy == platformv1.RoutingPolicyPrefixAffinity || policy == platformv1.RoutingPolicyPendingPrefill) {
+		policy = ""
+	}
 	if policy == "" {
 		return targets, routingDecision{done: func() {}, move: func(*BackendRef) {}, firstContent: func() {}}
 	}
