@@ -1,0 +1,96 @@
+{
+ "scenario": "unproven",
+ "result": "pass",
+ "checks": [
+  {
+   "check": "the client sent until it was told to stop",
+   "ok": true,
+   "found": 0
+  },
+  {
+   "check": "the candidate's step failed",
+   "ok": true,
+   "found": [
+    "fail"
+   ]
+  },
+  {
+   "check": "the rollback is owed and not done",
+   "ok": true,
+   "found": [
+    "frozen",
+    true,
+    10
+   ]
+  },
+  {
+   "check": "the record says the old revision is unproven",
+   "ok": true,
+   "found": "rollback-target-unproven"
+  },
+  {
+   "check": "the driver said so in its log",
+   "ok": true,
+   "found": 1
+  },
+  {
+   "check": "the weight stayed while the old revision could not serve",
+   "ok": true,
+   "found": [
+    "10/1d79e21bfe1884de/unproven-a77a43ae.1"
+   ]
+  },
+  {
+   "check": "the client was never silent for more than 2 seconds while the rollback was owed",
+   "ok": true,
+   "found": 0.05
+  },
+  {
+   "check": "once the old revision served again the rollback was done",
+   "ok": true,
+   "found": [
+    "rolled-back",
+    0
+   ]
+  },
+  {
+   "check": "the rollback came after the old revision was back",
+   "ok": true,
+   "found": [
+    "2026-12-30T10:16:40.286239103Z",
+    1798625797.4182749
+   ]
+  },
+  {
+   "check": "from three seconds after the rollback every answer is the old revision's",
+   "ok": true,
+   "found": {
+    "share": 0.0,
+    "of": 63
+   }
+  }
+ ],
+ "figures": {
+  "requests": 656,
+  "phase": "rolled-back",
+  "weight": 0,
+  "decisionsWritten": [
+   "freeze unproven-a77a43ae.1",
+   "roll-back unproven-a77a43ae.2"
+  ],
+  "blocked": {
+   "phase": "frozen",
+   "reason": "rollback-target-unproven",
+   "rollbackDue": true,
+   "cause": "error-rate"
+  },
+  "stableDown": {
+   "downAt": 1798625773.0939121,
+   "restoredAt": 1798625797.4182749
+  },
+  "requestsNotStableAfterRollback": {
+   "share": 0.0,
+   "of": 63
+  }
+ }
+}

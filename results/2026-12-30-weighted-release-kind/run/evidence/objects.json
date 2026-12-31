@@ -1,0 +1,99 @@
+{
+    "apiVersion": "v1",
+    "items": [
+        {
+            "apiVersion": "platform.lkhun9311.github.io/v1",
+            "kind": "InferenceDeployment",
+            "metadata": {
+                "annotations": {
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"platform.lkhun9311.github.io/v1\",\"kind\":\"InferenceDeployment\",\"metadata\":{\"annotations\":{},\"labels\":{\"platform.lkhun9311.github.io/release-owner\":\"control-api\"},\"name\":\"m-evidence\",\"namespace\":\"serving\"},\"spec\":{\"gpuCount\":0,\"image\":\"benchharness:weighted-release\",\"model\":{\"name\":\"m-evidence\",\"storageUri\":\"stub://profile/m-evidence/r1?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=stable\"},\"port\":8090,\"replicas\":1}}\n"
+                },
+                "creationTimestamp": "2026-12-30T10:14:43Z",
+                "generation": 1,
+                "labels": {
+                    "platform.lkhun9311.github.io/release-owner": "control-api"
+                },
+                "name": "m-evidence",
+                "namespace": "serving",
+                "resourceVersion": "2011",
+                "uid": "3a3ab7f7-9a72-4a80-b13a-13630b9ed901"
+            },
+            "spec": {
+                "gpuCount": 0,
+                "image": "benchharness:weighted-release",
+                "model": {
+                    "name": "m-evidence",
+                    "storageUri": "stub://profile/m-evidence/r1?tokens=2\u0026ttft-ms=5\u0026itl-ms=2\u0026say=stable"
+                },
+                "port": 8090,
+                "replicas": 1
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-30T10:14:45Z",
+                        "message": "all replicas ready",
+                        "observedGeneration": 1,
+                        "reason": "MinimumReplicasAvailable",
+                        "status": "True",
+                        "type": "Available"
+                    }
+                ],
+                "engineTransport": "HTTP",
+                "observedGeneration": 1,
+                "phase": "Ready",
+                "readyReplicas": 1
+            }
+        },
+        {
+            "apiVersion": "platform.lkhun9311.github.io/v1",
+            "kind": "InferenceDeployment",
+            "metadata": {
+                "annotations": {
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"platform.lkhun9311.github.io/v1\",\"kind\":\"InferenceDeployment\",\"metadata\":{\"annotations\":{},\"labels\":{\"platform.lkhun9311.github.io/release-owner\":\"control-api\"},\"name\":\"m-evidence-c\",\"namespace\":\"serving\"},\"spec\":{\"gpuCount\":0,\"image\":\"benchharness:weighted-release\",\"model\":{\"name\":\"m-evidence\",\"storageUri\":\"stub://profile/m-evidence/r2?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=candidate\"},\"port\":8090,\"replicas\":1}}\n",
+                    "platform.lkhun9311.github.io/release-steps": "{\"release\":\"evidence\",\"plan\":{\"steps\":[{\"weight\":10,\"observe\":25000000000},{\"weight\":50,\"observe\":25000000000},{\"weight\":100,\"observe\":25000000000}],\"minSamples\":20,\"maxErrorPermille\":50,\"grace\":20000000000,\"proofMaxAge\":60000000000},\"candidate\":{\"name\":\"m-evidence-c\",\"uid\":\"a250ae1e-6de2-4789-a008-a1c956f54405\",\"digest\":\"92ae4b94d4a5ca86\"},\"stable\":{\"name\":\"m-evidence\",\"uid\":\"3a3ab7f7-9a72-4a80-b13a-13630b9ed901\",\"digest\":\"cb32b71943c24bc0\"},\"candidateArtifact\":\"stub://profile/m-evidence/r2?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=candidate\",\"stableArtifact\":\"stub://profile/m-evidence/r1?tokens=2\\u0026ttft-ms=5\\u0026itl-ms=2\\u0026say=stable\",\"stableReplicas\":1,\"phase\":\"rolled-back\",\"step\":0,\"seq\":3,\"judged\":1,\"gateways\":[\"01110138-21a4-498a-9d93-99e8d810db8c@1798625421.01\",\"e568a27a-adbd-4209-8151-6b8dcfb2b867@1798625703.14\",\"f3ac9235-5296-428c-847f-58a27e259cf9@1798625421.02\"],\"stepSince\":\"2026-12-30T10:14:55.010597081Z\",\"since\":\"2026-12-30T10:16:01.114179318Z\",\"reason\":\"aborted\",\"cause\":\"aborted\",\"verdicts\":[{\"step\":0,\"weight\":10,\"epoch\":\"evidence-4c8dd006.1\",\"verdict\":\"not-enough-evidence\",\"reason\":\"not-enough-evidence\",\"started\":43,\"ok\":43,\"failed\":0,\"unjudged\":0,\"at\":\"2026-12-30T10:15:40.285483308Z\"}]}",
+                    "platform.lkhun9311.github.io/traffic-weight": "0/92ae4b94d4a5ca86/evidence-4c8dd006.3"
+                },
+                "creationTimestamp": "2026-12-30T10:14:47Z",
+                "generation": 1,
+                "labels": {
+                    "platform.lkhun9311.github.io/release-owner": "control-api"
+                },
+                "name": "m-evidence-c",
+                "namespace": "serving",
+                "resourceVersion": "2266",
+                "uid": "a250ae1e-6de2-4789-a008-a1c956f54405"
+            },
+            "spec": {
+                "gpuCount": 0,
+                "image": "benchharness:weighted-release",
+                "model": {
+                    "name": "m-evidence",
+                    "storageUri": "stub://profile/m-evidence/r2?tokens=2\u0026ttft-ms=5\u0026itl-ms=2\u0026say=candidate"
+                },
+                "port": 8090,
+                "replicas": 1
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastTransitionTime": "2026-12-30T10:14:49Z",
+                        "message": "all replicas ready",
+                        "observedGeneration": 1,
+                        "reason": "MinimumReplicasAvailable",
+                        "status": "True",
+                        "type": "Available"
+                    }
+                ],
+                "engineTransport": "HTTP",
+                "observedGeneration": 1,
+                "phase": "Ready",
+                "readyReplicas": 1
+            }
+        }
+    ],
+    "kind": "List",
+    "metadata": {
+        "resourceVersion": ""
+    }
+}

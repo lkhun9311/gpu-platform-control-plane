@@ -22,7 +22,11 @@ STRICT_PROBES = {
 # The tenant namespaces a run attacks; an allow-all policy there would void every network check.
 TENANT_NAMESPACES = {"train-a", "serve-a"}
 # The add-on build infra/aws/cluster/eks.tf pins and the registration scopes the claim to; a test holds the two equal.
-REGISTERED_VPC_CNI = "v1.22.4-eksbuild.3"
+# Its policy agent carries aws-network-policy-agent#598, without which a Pod stays cut off after its last egress policy is deleted.
+REGISTERED_VPC_CNI = "v1.23.4-eksbuild.3"
+# A run is held to the build that was registered when it started, so an archived run keeps its verdict.
+EARLIER_VPC_CNI = "v1.22.4-eksbuild.3"
+VPC_CNI_SINCE = "2026-12-31"
 # The worker type the session pins and its launch gate prices (hack/lib/boundary-gates.sh).
 REGISTERED_INSTANCE_TYPE = "t3.large"
 # The engines attacks.sh deploys, each of which must show the pushed stub engine digest.
@@ -67,8 +71,12 @@ def score_strict_probes(records):
     return results
 
 
-def eks_cni_problems(facts):
-    """Problems with the VPC CNI facts run.json carries; empty when the CNI enforced policies in strict mode."""
+def eks_cni_problems(facts, started=None):
+    """Problems with the VPC CNI facts run.json carries; empty when the CNI enforced policies in strict mode.
+
+    started is the run's own start time, and without one the run is held to the build registered now.
+    """
+    registered = EARLIER_VPC_CNI if started and str(started) < VPC_CNI_SINCE else REGISTERED_VPC_CNI
     if not isinstance(facts, dict):
         return ["run.json carries no cni_facts for the VPC CNI"]
     p = []
@@ -76,10 +84,10 @@ def eks_cni_problems(facts):
     addon = facts.get("vpc_cni_addon_version")
     # The claim names one build, so both sources must name exactly it, build suffix included.
     # Earlier sessions' nodes ran amazon-k8s-cni:v1.22.4-eksbuild.3 (hack/four-gpu/2026-10-29-run5), so the tag carries it.
-    if addon != REGISTERED_VPC_CNI:
-        p.append(f"the EKS add-on reports {addon!r}, not the registered {REGISTERED_VPC_CNI}")
-    if image_tag != REGISTERED_VPC_CNI:
-        p.append(f"the aws-node image runs {image_tag!r}, not the registered {REGISTERED_VPC_CNI}")
+    if addon != registered:
+        p.append(f"the EKS add-on reports {addon!r}, not the registered {registered}")
+    if image_tag != registered:
+        p.append(f"the aws-node image runs {image_tag!r}, not the registered {registered}")
     # The add-on answer comes from the AWS API and the DaemonSet from the kubectl context, so both must name one cluster.
     if not facts.get("cluster_name") or facts.get("addon_cluster_name") != facts.get("cluster_name"):
         p.append(f"the add-on answer is for cluster {facts.get('addon_cluster_name')!r}, not {facts.get('cluster_name')!r}")
@@ -195,7 +203,7 @@ def network_problems(run, records):
     p = []
     if run.get("cni") != "aws-vpc-cni":
         p.append(f"run.json names CNI {run.get('cni')!r} on EKS, not aws-vpc-cni")
-    p += eks_cni_problems(run.get("cni_facts"))
+    p += eks_cni_problems(run.get("cni_facts"), run.get("started"))
     p += enrolment_problems(run)
     probes = score_strict_probes(records)
     for pid, (ok, why) in probes.items():

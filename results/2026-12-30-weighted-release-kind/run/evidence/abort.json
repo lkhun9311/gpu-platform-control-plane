@@ -1,0 +1,11 @@
+{
+  "time": "2026-12-30T10:16:01.122732715Z",
+  "namespace": "serving",
+  "candidate": "m-evidence-c",
+  "action": "roll-back",
+  "reason": "aborted",
+  "phase": "rolled-back",
+  "step": 0,
+  "weight": 0,
+  "affected": 0
+}

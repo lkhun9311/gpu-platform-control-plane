@@ -132,7 +132,7 @@ func (s *Server) unchanged(ctx context.Context, held *BackendRef) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", errGoneSince, err)
 	}
-	was, is := oneOrMore(*held), oneOrMore(*now)
+	was, is := asGranted(oneOrMore(*held)), asGranted(oneOrMore(*now))
 	if !reflect.DeepEqual(was, is) {
 		return fmt.Errorf("%w: %s", errChangedSince, strings.Join(changedFields(&was, &is), ", "))
 	}

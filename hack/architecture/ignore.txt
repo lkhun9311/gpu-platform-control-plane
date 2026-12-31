@@ -96,6 +96,7 @@ go:internal/gateway/models.go	lists the models a key can call, on the drawn path
 go:internal/gateway/prospective.go	an admission arm of a study
 go:internal/gateway/replicabound.go	a limit on the requests one replica holds, a part of the drawn gateway
 go:internal/gateway/requestlog.go	the lines the gateway logs of each request, which take no path of their own
+go:internal/gateway/weighted.go	the release in weighted steps, which only an operator starts; it is drawn when the control API calls it
 go:internal/gateway/requestrecord.go	a per-request log of the studies, off by default
 go:internal/gateway/resend.go	a second attempt at the drawn forwarding when the first stays silent, off by default
 go:internal/gateway/retire.go	renews pooled connections when a backend leaves the Service, a part of the drawn forwarding
@@ -119,3 +120,6 @@ tf:cluster/aws_iam_role	identity and data protection, drawn on its own later
 tf:cluster/aws_iam_role_policy_attachment	identity and data protection, drawn on its own later
 tf:cluster/aws_eks_access_entry	identity and data protection, drawn on its own later
 tf:cluster/aws_eks_access_policy_association	identity and data protection, drawn on its own later
+go:internal/releasedriver	the release in weighted steps, which only an operator starts; it is drawn when the control API calls it
+go:internal/releasesteps	the release in weighted steps, which only an operator starts; it is drawn when the control API calls it
+k8s:config/release-steps/driver.yaml#Deployment/release-steps	the release in weighted steps, which only an operator starts; it is drawn when the control API calls it

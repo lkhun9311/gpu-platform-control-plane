@@ -428,6 +428,9 @@ type stubProfile struct {
 	// A stub that always ran to its full count let the billing fault cells pass on kind with streams that, on
 	// vLLM, had finished before the fault landed.
 	eosAfter int
+	// failStatus, when set, is the status every chat request is refused with, while the model list and the health route answer.
+	// It is the candidate a release in steps exists for: Ready by every probe, and of no use to a request.
+	failStatus int
 }
 
 // stubPromptTokens is the token count a stub reports for a prompt of n characters.
@@ -629,7 +632,7 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 	// something.
 	for key := range q {
 		switch key {
-		case "tokens", "ttft-ms", "itl-ms", "ready-after-ms", "eos-after", "max-running":
+		case "tokens", "ttft-ms", "itl-ms", "ready-after-ms", "eos-after", "max-running", "fail-status":
 		// finish-reasons and max-running exist so a stub behind the gateway can saturate like an engine and end its
 		// streams as vLLM does, which the capacity study's scorer requires of every completed row.
 		case "finish-reasons":
@@ -663,7 +666,7 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 			p.say = v
 		default:
 			return fmt.Errorf("model path %q: unknown parameter %q; the stub accepts tokens, ttft-ms, itl-ms, ready-after-ms, eos-after, "+
-				"max-running, finish-reasons, metrics, usage, length and say", modelPath, key)
+				"max-running, fail-status, finish-reasons, metrics, usage, length and say", modelPath, key)
 		}
 	}
 	// intParam returns the named query parameter, or def when it is absent.
@@ -682,25 +685,15 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 		return v, nil
 	}
 
-	tokens, err := intParam("tokens", p.tokens)
-	if err != nil {
-		return err
-	}
-	ttftMs, err := intParam("ttft-ms", int(p.ttft/time.Millisecond))
-	if err != nil {
-		return err
-	}
-	itlMs, err := intParam("itl-ms", int(p.itl/time.Millisecond))
-	if err != nil {
-		return err
-	}
-	readyMs, err := intParam("ready-after-ms", int(p.readyAfter/time.Millisecond))
-	if err != nil {
-		return err
-	}
-	eosAfter, err := intParam("eos-after", p.eosAfter)
-	if err != nil {
-		return err
+	ttftMs, itlMs, readyMs := int(p.ttft/time.Millisecond), int(p.itl/time.Millisecond), int(p.readyAfter/time.Millisecond)
+	for key, field := range map[string]*int{
+		"tokens": &p.tokens, "ttft-ms": &ttftMs, "itl-ms": &itlMs, "ready-after-ms": &readyMs, "eos-after": &p.eosAfter,
+	} {
+		v, err := intParam(key, *field)
+		if err != nil {
+			return err
+		}
+		*field = v
 	}
 	if q.Has("max-running") {
 		n, err := intParam("max-running", 0)
@@ -712,11 +705,19 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 		}
 		p.capacity = newStubCapacity(n)
 	}
-	p.tokens = tokens
+	if q.Has("fail-status") {
+		n, err := intParam("fail-status", 0)
+		if err != nil {
+			return err
+		}
+		if n < 500 || n > 599 {
+			return fmt.Errorf("model path %q: fail-status is %d; it must be a server error, 500 to 599", modelPath, n)
+		}
+		p.failStatus = n
+	}
 	p.ttft = time.Duration(ttftMs) * time.Millisecond
 	p.itl = time.Duration(itlMs) * time.Millisecond
 	p.readyAfter = time.Duration(readyMs) * time.Millisecond
-	p.eosAfter = eosAfter
 	return nil
 }
 
@@ -1118,6 +1119,23 @@ func stubModels(p stubProfile) map[string]any {
 	return map[string]any{"object": "list", "data": []stubModel{{ID: p.model, Object: "model", Root: p.modelPath, Revision: p.revision}}}
 }
 
+// stubReadRequest returns a chat request's body, or false once it has answered the request with an error itself.
+// The body is read whole once, so the priority can be counted whatever the profile, and the usage profile decodes the
+// same bytes it always did.
+func stubReadRequest(w http.ResponseWriter, r *http.Request, profile stubProfile, stats *stubStats) ([]byte, bool) {
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "unreadable request body: "+err.Error(), http.StatusBadRequest)
+		return nil, false
+	}
+	stats.notePriority(stubPriorityLabel(raw))
+	if profile.failStatus != 0 {
+		http.Error(w, "the stub was told to fail every chat request", profile.failStatus)
+		return nil, false
+	}
+	return raw, true
+}
+
 // stubMux builds the stub backend's routes, separated from stubServe so the handlers can be exercised
 // without binding a port.
 //
@@ -1167,14 +1185,10 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			return true
 		}
 		promptTokens := 0
-		// The body is read whole once, so the priority can be counted whatever the profile, and the usage
-		// profile decodes the same bytes it always did.
-		raw, err := io.ReadAll(r.Body)
-		if err != nil {
-			http.Error(w, "unreadable request body: "+err.Error(), http.StatusBadRequest)
+		raw, ok := stubReadRequest(w, r, profile, stats)
+		if !ok {
 			return
 		}
-		stats.notePriority(stubPriorityLabel(raw))
 		sendUsage := profile.usage || profile.usageOnRequest && stubAsksUsage(raw)
 		// The pilot's step log records each request's prompt whether or not usage is reported, so it needs the
 		// count too; without it a length outside the frozen table logged a zero-token prompt (review of 60f3674).

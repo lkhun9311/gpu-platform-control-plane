@@ -2,6 +2,7 @@
 
 **Status: run once, on 2026-12-11, and judged FAIL with 88 of 92 records as expected.**
 The result is in [runs/20261211T035818Z](runs/20261211T035818Z/README.md); this page is the registration and is not changed by it.
+The amendment at the end, of 2026-12-31, applies to later runs only.
 It says, before the session, what a run of the suite on EKS may claim, what it may not, and when it is void.
 The owner approved one CPU-only session at about $2–3; this page is not that approval and does not start it.
 
@@ -165,3 +166,39 @@ python3 hack/tenant-boundary/attacks_check.py <EXDIR>/boundary/attacks
 ```
 
 The kind path is unchanged in what it claims: `hack/tenant-boundary/run.sh <dir>` and `attacks.sh <dir>` still build their own kind cluster with Calico when `TB_PLATFORM` is unset.
+
+## Amendment, 2026-12-31: what the four failed removals were, and what a later run must show
+
+Written before any rerun.
+The registration above, and the FAIL of the run it governed, stand as they are.
+
+### Causes
+
+| record | cause | evidence |
+|---|---|---|
+| `n-attacker-to-b-engine-pod@without-a-egress`, `n-attacker-to-b-engine-pod@without-both`, `n-attacker-to-b-engine-svc@without-both` | a defect of the policy agent that VPC CNI `v1.22.4` ships | below |
+| `n-attacker-to-a-engine-pod@without-both` | the removal also deleted `allow-monitoring`, the last policy that selected the attacker, and strict mode denies a Pod that no policy selects | the strict-mode probe `eks-strict-bare-egress` of the same run |
+
+When the last egress policy of a Pod is deleted while an ingress policy still selects it, Kubernetes says its egress is open again.
+Policy agent v1.4.0 leaves that egress closed, DNS included ([aws-network-policy-agent#591](https://github.com/aws/aws-network-policy-agent/issues/591)), and v1.4.1 opens it ([#598](https://github.com/aws/aws-network-policy-agent/pull/598)).
+The contract run of 2026-12-13 observed the same thing on a Pod of its own: with only an ingress policy it reached the witness (`dir-ingress-only-egress`), and after an egress policy was added and deleted it did not (`dir-after-egress-removal`).
+In none of the four did an attack get through; each one failed to show that a removed policy had been needed.
+The defect matters beyond the suite, because deleting a tenant's last egress policy would have cut that tenant's Pods off.
+
+### Changes for a run that starts on or after 2026-12-31
+
+- The registered VPC CNI build is `v1.23.4-eksbuild.3`, in `eks.tf`, the schema gate and the scorer; an earlier run is still scored against `v1.22.4-eksbuild.3`.
+- Every network removal has a control: `np-witness` reaches the same engine, or the attacker reaches the witness, before the attack is probed.
+- `n-attacker-dns@without-both` looks the Service name up on its own, so a failed lookup is not read as a refused connection.
+- After the deletions, one policy that allows all egress is added for the attacker, and the attacks are probed again (`@opened-both`).
+  Kubernetes makes no difference between the two, so if only the added policy lets the attack through, the deletion was not carried out.
+- The removal of A's engine ingress policies is probed with that policy in place, so it tests the engine's isolation and not the strict-mode default.
+- With the attacker's egress open and B's policies restored, `n-attacker-to-b-engine-pod@opened-egress` must still be blocked, which shows B's side alone without deleting anything of A's.
+- Beside the records, `cni/` keeps the policies, the `PolicyEndpoint` objects and the attacker's eBPF maps at each step; they decide nothing.
+
+No earlier rule is relaxed: the four deletion records stay registered with the same expectation, and a complete run has 96 scored records instead of 92.
+
+### Expected, and what would refute the cause
+
+On `v1.23.4-eksbuild.3` the three deletion records open, and so do the `@opened-both` ones.
+The diagnosis is refuted if a deletion record stays blocked on that build, or if the attacker's own egress policy opens nothing.

@@ -82,6 +82,8 @@ type BackendRef struct {
 	Routing string
 	// ServiceConflicted is serviceConflicted, which is false for every backend a request is routed to and may become true afterwards.
 	ServiceConflicted bool
+	// Traffic is the weight the deployment declares for a release in steps, and zero for one that declares none.
+	Traffic trafficShare
 	enginePicking
 	// Engines is how many engines may answer behind this backend's Service: the larger of the replicas asked for and
 	// the replicas reported ready, so a scale-down still counts the engines that have not gone yet.
@@ -115,6 +117,7 @@ func backendRefOf(d *platformv1.InferenceDeployment) *BackendRef {
 		PriorityScheduled: enginePriorityScheduled(d), MayPrioritySchedule: engineMayPrioritySchedule(d),
 		CountsWhileRunning: engineCountsWhileRunning(d),
 		Routing:            specRouting(d), Engines: servingEngines(d), ServiceConflicted: serviceConflicted(d),
+		Traffic:       trafficOf(d),
 		enginePicking: pickingOf(d),
 	}
 }
