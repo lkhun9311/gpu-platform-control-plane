@@ -3,6 +3,7 @@
 A rule that nothing catches would let missing evidence, or a loss that nobody was told of, read as a pass.
 """
 
+import concurrent.futures
 import os
 import shutil
 import subprocess
@@ -13,11 +14,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MUTANTS = (
     ("a report may be asked about any request", "of_the_loss(report, meta[\"pod\"], sent, sure, lines, missing)", "[g for g in report.gaps if g.pod == meta[\"pod\"]]"),
     ("a gap before the loss names it", "g.since <= until and since < g.until", "g.since <= until"),
-    ("a time to the millisecond is as wide as a second", "0.001 if exact else 1", "1"),
-    ("a time to the second is as narrow as a millisecond", "0.001 if exact else 1", "0.001"),
+    ("a time to the millisecond is as wide as a second", '0.001 if all("." in t for t in times) else 1', "1"),
+    ("a time to the second is as narrow as a millisecond", '0.001 if all("." in t for t in times) else 1', "0.001"),
     ("a gap after the loss names it", "g.since <= until and since < g.until", "since < g.until"),
     ("a report may be asked about another time", "if apart > COVERS_S:", "if False:"),
-    ("whole seconds tell two gaps apart", "if held and not any(g.exact", "if False and not any(g.exact"),
+    ("cut times tell two gaps apart", "if held and not any(g.surely_meets", "if False and not any(g.surely_meets"),
+    ("a gap that can begin after the loss holds it", "self.since + self.step <= until", "self.since <= until"),
+    ("a gap that can end before the loss holds it", "since < self.until - self.step", "since < self.until"),
+    ("a question may have neither an answer nor an error", '("held" in w) == ("error" in w) or ', ""),
+    ("a failed question may have parts of an answer", ' or ("error" in w and ("old" in w or "cutoff" in w))', ""),
     ("a gap in whole seconds need not count every line", ">= max(missing, 1) for g in held", ">= 1 for g in held"),
     ("a report may be asked without a time", "    if report.since is None:\n        raise NoResult(", "    if report.since is None:\n        return []\n        raise NoResult("),
     ("a report looks around the client's end of its request", "max(until - report.until, report.since - since)", 'max(until - sent[whole(os.path.join(d, "report.json"))["id"]]["ended"], 0)'),
@@ -36,7 +41,8 @@ MUTANTS = (
     ("the store may start again in a cell that leaves it alone", 'if kind != "store" and meta["store_started"] + 1 > meta["begin"]:', "if False:"),
     ("the lines may be of another Pod", 'if r["pod"] != meta["pod"]:', "if False:"),
     ("the gateway may start again", 'if len({r["log_writer"] for r in out}) > 1:', "if False:"),
-    ("Prometheus may start again", 'if min(t for t, _ in failed) > meta["begin"] + FOUND_S:', "if False:"),
+    ("Prometheus may start again", 'if min(t for t, _ in failed) > meta["begin"] + SCRAPE_GAP_S:', "if False:"),
+    ("Prometheus may start again in the first minute", 'if min(t for t, _ in failed) > meta["begin"] + SCRAPE_GAP_S:', 'if min(t for t, _ in failed) > meta["begin"] + FOUND_S:'),
     ("a refused request of the ledger owes its lines", 'if refused := [r for r in ledger if r.get("id") in unseen and r["status"] != 200]:', "if False:"),
     ("a record of another shape stops the scorer", "except (KeyError, TypeError, ", "except (TypeError, "),
     ("a count may be missing", "if not isinstance(value, dict) or not all(", "if value is not None and not all("),
@@ -142,36 +148,42 @@ CLIENT_MUTANTS = (
 )
 
 
+def tested(source, of, old, new):
+    """The run of the tests against the sources with one text of one file replaced."""
+    with tempfile.TemporaryDirectory() as d:
+        for f in ("cells.py", "test_loss.py"):
+            shutil.copy(os.path.join(HERE, f), d)
+        for name, text in source.items():
+            with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                f.write(text.replace(old, new) if old and name == of else text)
+        return subprocess.run([sys.executable, "-B", "-m", "unittest", "-f", "test_loss"], cwd=d, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600, check=False)
+
+
 def main():
     source = {}
     for name in ("score.py", "client.py"):
         with open(os.path.join(HERE, name), encoding="utf-8") as f:
             source[name] = f.read()
-    left = 0
     # First without a mutant: tests that already fail would catch every one of them and show nothing.
-    for of, name, old, new in (("score.py", "nothing", "", ""), *(("score.py", *m) for m in MUTANTS), *(("client.py", *m) for m in CLIENT_MUTANTS)):
-        if old and source[of].count(old) != 1:
-            print(f"STALE    {name}: its text is in {of} {source[of].count(old)} times")
-            left += 1
-            continue
-        with tempfile.TemporaryDirectory() as d:
-            for f in ("cells.py", "test_loss.py"):
-                shutil.copy(os.path.join(HERE, f), d)
-            for name_of, text in source.items():
-                with open(os.path.join(d, name_of), "w", encoding="utf-8") as f:
-                    f.write(text.replace(old, new) if old and name_of == of else text)
-            r = subprocess.run([sys.executable, "-B", "-m", "unittest", "-f", "test_loss"], cwd=d, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300, check=False)
-        if not old:
-            if r.returncode != 0:
-                print(f"BROKEN   test_loss fails without a mutant: {r.stderr[-300:]}")
-                return 1
-            continue
-        # A mutant that does not even import is caught by nothing in particular, so it proves nothing.
-        if r.returncode == 0 or "SyntaxError" in r.stderr or "FAILED" not in r.stderr:
-            print(f"SURVIVED {name}")
-            left += 1
-    of = len(MUTANTS) + len(CLIENT_MUTANTS)
-    print(f"{of - left} of {of} mutants caught")
+    if (r := tested(source, "score.py", "", "")).returncode != 0:
+        print(f"BROKEN   test_loss fails without a mutant: {r.stderr[-300:]}")
+        return 1
+    mutants = [*(("score.py", *m) for m in MUTANTS), *(("client.py", *m) for m in CLIENT_MUTANTS)]
+    left = 0
+    # One after the other they take longer than the job in CI may.
+    with concurrent.futures.ThreadPoolExecutor(min(os.cpu_count() or 1, 8)) as pool:
+        runs = [source[of].count(old) == 1 and pool.submit(tested, source, of, old, new) for of, _, old, new in mutants]
+        for (of, name, old, _), run in zip(mutants, runs):
+            if not run:
+                print(f"STALE    {name}: its text is in {of} {source[of].count(old)} times")
+                left += 1
+                continue
+            r = run.result()
+            # A mutant that does not even import is caught by nothing in particular, so it proves nothing.
+            if r.returncode == 0 or "SyntaxError" in r.stderr or "FAILED" not in r.stderr:
+                print(f"SURVIVED {name}")
+                left += 1
+    print(f"{len(mutants) - left} of {len(mutants)} mutants caught")
     return 1 if left else 0
 
 

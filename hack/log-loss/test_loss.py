@@ -1,5 +1,6 @@
 """Tests of the lost log line study's scorer: each builds a whole cell's record and changes one thing in it."""
 
+import bisect
 import contextlib
 import datetime
 import io
@@ -83,7 +84,8 @@ class Cell:
         times = sorted(s.seconds(r["_time"]) for r in {(r["log_writer"], r["line_no"]): r for r in self.stored}.values())
 
         def answer(t, reach):
-            return {"t": t, "until": t + 0.1, "held": {"team-a": sum(x <= reach for x in times)}, "cutoff": t - s.FRESH_S, "old": {"team-a": sum(x <= reach and x < t - s.FRESH_S for x in times)}}
+            held = bisect.bisect_right(times, reach)
+            return {"t": t, "until": t + 0.1, "held": {"team-a": held}, "cutoff": t - s.FRESH_S, "old": {"team-a": min(held, bisect.bisect_left(times, t - s.FRESH_S))}}
         out, t = [], T0
         while t < END:
             broken = self.cell["fault"] in ("store", "collector") and FAULT <= t < RESTORED + 4
@@ -792,7 +794,39 @@ class Refuses(unittest.TestCase):
             if sure:
                 self.assertNotIn("did not name them", " ".join(c.score()["refuted"]))
             else:
-                self.no_result(c, "in whole seconds")
+                self.no_result(c, "too short to tell")
+
+    # Mutations that turn this red: take a time that was cut to the millisecond as exact.
+    def test_a_gap_that_only_the_cut_off_part_places_at_the_loss(self):
+        text = f'2 lines that gateway Pod "{POD}" wrote between {iso(FAULT)} and {iso(FAULT + 1)} are not in the log store'
+        g = s.gap(text)
+        self.assertEqual(g.step, 0.001)
+        first, last = g.since, g.until - g.step
+        for since, until, sure in (
+            (first - 1, first + 0.0002, False), (first - 1, first + 0.0012, True),
+            (last + 0.0002, last + 1, False), (last - 0.0002, last + 1, True),
+        ):
+            report = s.Report(None, None, (g,))
+            args = (report, POD, {"r": {"sent": since}}, {"r": until}, [], 3)
+            if sure:
+                self.assertEqual(s.of_the_loss(*args), [g])
+            else:
+                with self.assertRaisesRegex(s.NoResult, "too short to tell"):
+                    s.of_the_loss(*args)
+                # The gap that counts every missing line holds the loss wherever its ends are.
+                self.assertEqual(s.of_the_loss(*args[:-1], 2), [g])
+
+    # Mutations that turn this red: take a record without an answer for a store that is down.
+    def test_a_question_without_an_answer_or_an_error(self):
+        for change in (
+            lambda w: {k: v for k, v in w.items() if k not in ("held", "error")},
+            lambda w: {**w, "held": {"team-a": 1}, "error": "URLError"},
+            lambda w: {**w, "cutoff": w["t"]} if "error" in w else w,
+            lambda w: {**w, "old": {"team-a": 1}} if "error" in w else w,
+        ):
+            c = Cell("store")
+            c.edit["watch.jsonl"] = lambda watch, change=change: [change(w) if FAULT <= w["t"] < RESTORED else w for w in watch]
+            self.no_result(c, "neither an answer nor an error")
 
     # Mutations that turn this red: take what the client saw for the time the report looked at.
     def test_a_report_looks_around_the_stored_lines_of_its_request(self):
@@ -907,9 +941,10 @@ class Refuses(unittest.TestCase):
         c = Cell("healthy")
         c.stored[5]["log_writer"] = "w2"
         self.no_result(c, "the gateway started again")
-        c = Cell("healthy")
-        c.edit["samples.json"] = lambda p: (p["failed"]["data"]["result"][0].update(values=[[END + 5, "0"]]), p)[1]
-        self.no_result(c, "does not go back to the start")
+        for first in (END + 5, T0 + 32):
+            c = Cell("healthy")
+            c.edit["samples.json"] = lambda p, first=first: (p["failed"]["data"]["result"][0].update(values=[[first, "0"], [END + 5, "0"]]), p)[1]
+            self.no_result(c, "does not go back to the start")
         c = Cell("healthy")
         c.failures = "NaN"
         self.no_result(c, "failed or was not recorded")

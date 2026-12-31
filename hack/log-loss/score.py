@@ -175,6 +175,9 @@ def ended(watch):
     A failed question of an older record has none.
     The next one was asked only after it, so it had ended by then, and nothing bounds the last one.
     """
+    # A record that is neither an answer nor a failure would pass for a failure, and so for a store that was down.
+    if any(("held" in w) == ("error" in w) or ("error" in w and ("old" in w or "cutoff" in w)) for w in watch):
+        raise NoResult("a question to the store has neither an answer nor an error, or parts of both")
     after = [*(w["t"] for w in watch[1:]), float("inf")]
     return [{"until": t, **w} for w, t in zip(watch, after)]
 
@@ -296,11 +299,12 @@ def told(d, meta, cell):
     if any(b - a > EVAL_GAP_S for a, b in zip(seen, seen[1:])):
         raise NoResult("Prometheus did not evaluate the log alerts for the whole cell, so their silence says nothing")
     # The counter only grows while its process lives, so a zero that was read after the end covers every evaluation before it.
-    # Its samples are in its container and go with it, so a process that has them from the first minute on ran all the time.
+    # Its samples are in its container and go with it, so every evaluation seen above is of the process that kept this count.
+    # One that ran from the start has a sample within the first scrapes, which is before any fault.
     failed = [v for s in series["failed"] for v in s["values"]]
     if any(float(v) != 0 for _, v in failed) or not any(t >= meta["end"] for t, _ in failed):
         raise NoResult("an evaluation of the log alerts failed or was not recorded")
-    if min(t for t, _ in failed) > meta["begin"] + FOUND_S:
+    if min(t for t, _ in failed) > meta["begin"] + SCRAPE_GAP_S:
         raise NoResult("the count of failed evaluations does not go back to the start of the cell, so Prometheus may have started again")
     # The number that is judged, and the time of the check it is from, which one scrape shows together.
     # While the store does not answer, the check goes on showing the numbers it had.
@@ -329,7 +333,12 @@ class Gap:
     since: float
     until: float
     lines: int
-    exact: bool
+    # How much later than it says each end can be.
+    step: float
+
+    def surely_meets(self, since, until):
+        """That it and this time overlap wherever in their steps its own ends are."""
+        return self.since + self.step <= until and since < self.until - self.step
 
 
 @dataclasses.dataclass(frozen=True)
@@ -361,10 +370,10 @@ def gap(text):
         raise NoResult(f"the report left out something that is no gap: {text}")
     at = m.groupdict()
     times = [t for t in (at.get("since"), at.get("until")) if t]
-    exact = all("." in t for t in times)
-    # A report cuts its times to the millisecond, and one of the runs before 2026-12-31 to the second, so a gap can end that much later than it says.
-    until = seconds(at["until"]) + (0.001 if exact else 1) if at.get("until") else float("inf")
-    return Gap(text, at["pod"], seconds(at["since"]) if at.get("since") else float("-inf"), until, int(at.get("lines") or 0), exact)
+    # A report cuts its times to the millisecond, and one of the runs before 2026-12-31 to the second, so a gap can begin and end that much later than it says.
+    step = 0.001 if all("." in t for t in times) else 1
+    until = seconds(at["until"]) + step if at.get("until") else float("inf")
+    return Gap(text, at["pod"], seconds(at["since"]) if at.get("since") else float("-inf"), until, int(at.get("lines") or 0), step)
 
 
 def reported(d, sent):
@@ -396,9 +405,9 @@ def of_the_loss(report, pod, sent, sure, lines, missing):
     since, until = sent[first]["sent"], sure[first]
     # A report without a time looks through a week, and a gap it names there at the time of the loss is named all the same.
     held = [g for g in named if g.since <= until and since < g.until]
-    # Within one second a gap can begin after the loss, and only one that counts every missing line then holds it for certain.
-    if held and not any(g.exact or g.lines >= max(missing, 1) for g in held):
-        raise NoResult("the report gives its times in whole seconds, which do not tell the gap of the loss from another one")
+    # Within what a report cuts off, a gap can begin after the loss or end before it, and only one that counts every missing line then holds it for certain.
+    if held and not any(g.surely_meets(since, until) or g.lines >= max(missing, 1) for g in held):
+        raise NoResult("the report cuts its times too short to tell the gap of the loss from another one")
     if held:
         return held
     if report.since is None:
