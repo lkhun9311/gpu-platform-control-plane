@@ -580,6 +580,11 @@ class Refuses(unittest.TestCase):
         c = Cell("healthy")
         c.last = END - 1
         self.no_result(c, "was not recorded")
+        # The node is lost soon after the first minute, and a scrape from before that minute's end does not reach into it.
+        c = Cell("node")
+        c.unscraped = lambda s_, t: s_ == "written" and t - T0 > 59
+        c.edit["samples.json"] = lambda p: p["written"]["data"]["result"][0]["values"].append([T0 + 59.5, "0"]) or p
+        self.no_result(c, "did not read 'written'")
         for name in CELLS:
             c = Cell(name)
             c.checked = END - 61
@@ -752,6 +757,57 @@ class Refuses(unittest.TestCase):
         self.no_result(cell(of(FAULT, FAULT + 5), early), "which it does not cover")
         gone = next(i for i, r in c.load.items() if FAULT + 100.2 < r["sent"] < FAULT + 100.8)
         self.no_result(cell(of(FAULT, FAULT + 5), gone), "without a stored line")
+        self.assertNotIn(named, " ".join(cell(asked=gone).score()["refuted"]))
+
+    # Mutations that turn this red: read a time with milliseconds as a whole second, or one without them as a millisecond.
+    def test_two_gaps_within_one_second(self):
+        t = float(int(FAULT)) + 0.3
+        def gap(a, b, cut):
+            return f'2 lines that gateway Pod "{POD}" wrote between {cut(a)} and {cut(b)} are not in the log store'
+        def second(x):
+            return iso(x)[:19] + "Z"
+        # The lost request ended before this gap began.
+        later = (t + 0.2, t + 0.4)
+        self.assertFalse(s.names(gap(*later, iso), t, t + 0.02))
+        # Nor does one that had ended before the request began.
+        self.assertFalse(s.names(gap(t - 0.2, t - 0.1, iso), t, t + 0.02))
+        self.assertTrue(s.names(gap(t - 0.01, t + 0.05, iso), t, t + 0.02))
+        # A record from before the milliseconds ends somewhere in the second that it names.
+        self.assertTrue(s.names(gap(t - 5, t, second), t + 0.1, t + 0.12))
+        # So it is the gap of the loss for certain only if it counts every line that is missing.
+        for more, sure in ((0, True), (1, False)):
+            c = Cell("rotate")
+            n = c.lose(lambda t: FAULT + 100 < t < FAULT + 101)
+            c.missing += more
+            c.gaps = [f'{n} lines that gateway Pod "{POD}" wrote between {second(FAULT + 100)} and {second(FAULT + 101)} are not in the log store']
+            if sure:
+                self.assertNotIn("did not name them", " ".join(c.score()["refuted"]))
+            else:
+                self.no_result(c, "in whole seconds")
+
+    # Mutations that turn this red: take what the client saw for the time the report looked at.
+    def test_a_report_looks_around_the_stored_lines_of_its_request(self):
+        c = Cell("rotate")
+        c.lose(lambda t: FAULT + 100 < t < FAULT + 101)
+        c.gaps = [f'9 lines that gateway Pod "{POD}" wrote between {iso(FAULT)} and {iso(FAULT + 5)} are not in the log store']
+        early = next(i for i, r in c.load.items() if r["done"] and r["sent"] >= FAULT + 30)
+        # Its lines are from its beginning, 70 s before the loss, and its client had the answer 20 s before it.
+        c.load[early]["ended"] = FAULT + 80
+        c.edit["report.json"] = lambda r: {**r, "id": early}
+        self.no_result(c, "which it does not cover")
+
+    # Mutations that turn this red: take a count that is not there, or that is no number, as it is.
+    def test_an_answer_without_a_usable_count(self):
+        for old in (None, {"team-a": None}, {"team-a": "7"}, [7]):
+            with self.subTest(old=old):
+                c = Cell("store")
+                def change(watch, old=old):
+                    for w in watch:
+                        if "old" in w and w["t"] > RESTORED:
+                            w["old"] = old
+                    return watch
+                c.edit["watch.jsonl"] = change
+                self.no_result(c, "no usable count")
 
     def test_a_report_that_failed(self):
         c = Cell("healthy")

@@ -39,7 +39,8 @@ type LineGap struct {
 }
 
 func (g LineGap) String() string {
-	at := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+	// Two gaps can lie within one second, so the times keep their milliseconds.
+	at := func(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z07:00") }
 	switch {
 	case g.To.IsZero():
 		return fmt.Sprintf("gateway Pod %q has no stored line after %s and did not say that it ended, so anything it wrote since is missing", g.Pod, at(g.From))

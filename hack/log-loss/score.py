@@ -141,6 +141,13 @@ def stored(d, sent):
     return out
 
 
+def count(value):
+    """How many lines the store said it held of all tenants."""
+    if not isinstance(value, dict) or not all(type(n) in (int, float) and n >= 0 for n in value.values()):
+        raise NoResult("an answer of the store has no usable count")
+    return sum(value.values())
+
+
 def ended(watch):
     """The watch with the end of every question.
 
@@ -177,7 +184,7 @@ def happened(d, meta, cell, lines, watch):
     if kind == "store" and any("held" in w for w in inside):
         raise NoResult("the store answered while it was meant to be down")
     if kind == "collector":
-        counts = {sum(w["held"].values()) for w in inside if "held" in w}
+        counts = {count(w["held"]) for w in inside if "held" in w}
         if len(counts) != 1:
             raise NoResult("lines arrived while the collector was meant to be stopped")
     if kind == "collector-kill" and meta["collector_restarts"] < 1:
@@ -223,7 +230,7 @@ def catch_up(meta, lines, watch):
     for w in looks[first:]:
         if "old" not in w or w.get("cutoff", w["t"]) > w["t"] - FRESH_S + 0.001:
             raise NoResult("the watch did not count the old lines apart")
-        held, final = sum(w["old"].values()), sum(t < w["cutoff"] for t in times.values())
+        held, final = count(w["old"]), sum(t < w["cutoff"] for t in times.values())
         if held > final:
             raise NoResult("the store held lines that it no longer has in the end")
         # The answer can hold what came until it was complete, so its end and not its start is when the store held that much.
@@ -255,7 +262,8 @@ def told(d, meta, cell):
     for name, until in (("written", gone), ("newest", meta["end"]), ("missing", meta["end"]), ("silent", meta["end"]), ("checked", meta["end"])):
         at = sorted(v[0] for s in mine[name] for v in s["values"])
         # The first minute is for finding the Pod, and one scrape may fail from then on.
-        since = min(meta["begin"] + FOUND_S, until - SCRAPE_GAP_S)
+        # A node that is killed soon after that minute leaves little to read, and a scrape from before it says nothing of the time after.
+        since = meta["begin"] + FOUND_S
         inside = [t for t in at if since <= t <= until]
         seen = [since, *inside, until]
         if not inside or any(b - a > SCRAPE_GAP_S for a, b in zip(seen, seen[1:])):
@@ -265,7 +273,8 @@ def told(d, meta, cell):
     seen = [meta["begin"], *(t for t in ran if meta["begin"] < t <= meta["end"]), meta["end"]]
     if any(b - a > EVAL_GAP_S for a, b in zip(seen, seen[1:])):
         raise NoResult("Prometheus did not evaluate the log alerts for the whole cell, so their silence says nothing")
-    # The counter only grows, so a zero that was read after the end covers every evaluation before it.
+    # The counter only grows while its process lives, so a zero that was read after the end covers every evaluation before it.
+    # It was one process: its samples are in its container and go with it, and those from the start of the cell are there, as was seen above.
     failed = [v for s in series["failed"] for v in s["values"]]
     if any(float(v) > 0 for _, v in failed) or not any(t >= meta["end"] for t, _ in failed):
         raise NoResult("an evaluation of the log alerts failed or was not recorded")
@@ -286,29 +295,44 @@ def told(d, meta, cell):
     return alerts, int(float(missing)), [x for x in left if f'gateway Pod "{pod}"' in x], checked
 
 
+def exact(gap):
+    """Whether a report gives the times of a gap with their milliseconds."""
+    return all("." in t for t in re.findall(r" (\d{4}-\S+Z)", gap))
+
+
 def names(gap, since, until):
-    """Whether the time a report gives for a gap touches the one from since to until; it prints whole seconds."""
+    """Whether the time a report gives for a gap touches the one from since to until.
+
+    A report cuts its times to the millisecond, and one of the runs before 2026-12-31 to the second, so a gap can end that much later than it says.
+    """
     at = {word: seconds(t) for word, t in re.findall(r"\b(after|before|between|and) (\d{4}-\S+Z)", gap)}
+    cut = 0.001 if exact(gap) else 1
     start = at.get("after", at.get("between", float("-inf")))
     end = at.get("before", at.get("and", float("inf")))
-    return bool(at) and start <= until and since < end + 1
+    return bool(at) and start <= until and since < end + cut
 
 
-def of_the_loss(d, sent, sure, have, named):
+def of_the_loss(d, sent, sure, lines, named, missing):
     """The gaps in the report that hold the first loss, because another gap of the same Pod says nothing of it."""
+    have = {(r["request_id"], r["_msg"]) for r in lines}
     lost = [i for i in sure if any((i, w) not in have for w in WRITES)]
     if not lost:
         return named
     first = min(lost, key=lambda i: sent[i]["sent"])
     since, until = sent[first]["sent"], sure[first]
     held = [g for g in named if names(g, since, until)]
+    # Within one second a gap can begin after the loss, and only one that counts every missing line then holds it for certain.
+    if held and not any(exact(g) or int((re.match(r"\d+(?= lines )", g) or [0])[0]) >= max(missing, 1) for g in held):
+        raise NoResult("the report gives its times in whole seconds, which do not tell the gap of the loss from another one")
     if held:
         return held
-    # The report is at fault only if it was asked about a time that it then had to look at.
     asked = whole(os.path.join(d, "report.json"))["id"]
-    if not any((asked, w) in have for w in WRITES):
+    at = [seconds(r["_time"]) for r in lines if r["request_id"] == asked]
+    if not at:
         raise NoResult("the report was asked about a request without a stored line, so it had no time to look at")
-    apart = max(sent[asked]["sent"], since) - min(sure.get(asked, sent[asked]["sent"]), until)
+    # The report is at fault only if it had to look at the whole time in which the lost line can have been written.
+    # It looks around the stored lines of its request, and the client can have seen that request end much later than they say.
+    apart = max(until - max(at), min(at) - since)
     if apart > COVERS_S:
         raise NoResult(f"the report was asked about a time {apart:.0f} s from the first loss, which it does not cover")
     return []
@@ -368,7 +392,7 @@ def score(d, name):
         lost = sum(x not in have for x in want)
         tenants[t] = {"sent": len(want), "stored": len(want) - lost, "lost": lost, "twice": records[t] - len(distinct[t])}
     alerts, missing, named, checked = told(d, meta, cell)
-    named = of_the_loss(d, sent, sure, have, named)
+    named = of_the_loss(d, sent, sure, lines, named, missing)
     catch = None if cell["fault"] in (None, "node") else catch_up(meta, lines, watch)
     if catch is not None and checked < meta["restored"] + catch + SETTLE_S:
         raise NoResult("the log check had no answer after the store caught up, so its numbers are old")

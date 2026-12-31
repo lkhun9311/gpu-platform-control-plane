@@ -262,6 +262,8 @@ kind: Pod
 metadata: {name: prometheus, namespace: $CNS}
 spec:
   nodeName: $CP
+  # Its samples are in the container, so a second start would lose them with the failures they count, and score.py takes them for one process.
+  restartPolicy: Never
   serviceAccountName: prometheus
   containers:
     - name: prometheus
