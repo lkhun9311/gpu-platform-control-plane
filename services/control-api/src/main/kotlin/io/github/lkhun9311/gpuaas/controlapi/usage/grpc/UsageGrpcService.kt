@@ -3,6 +3,7 @@ package io.github.lkhun9311.gpuaas.controlapi.usage.grpc
 import io.github.lkhun9311.gpuaas.controlapi.grpc.CALLER
 import io.github.lkhun9311.gpuaas.controlapi.grpc.DomainCalls
 import io.github.lkhun9311.gpuaas.controlapi.grpc.toOffsetDateTime
+import io.github.lkhun9311.gpuaas.controlapi.grpc.toStatus
 import io.github.lkhun9311.gpuaas.controlapi.grpc.toTimestamp
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.GetTenantUsageRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.StreamPosition
@@ -17,6 +18,7 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.tenantUsage
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.usageRecord
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.usageSettlement
 import io.github.lkhun9311.gpuaas.controlapi.security.Access
+import io.github.lkhun9311.gpuaas.controlapi.usage.InvalidPositionException
 import io.github.lkhun9311.gpuaas.controlapi.usage.Settlement
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePosition
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageRecord as LedgerRow
@@ -137,7 +139,13 @@ private fun StreamPosition.toPosition(): UsagePosition {
     if (!hasEndedAt()) {
         throw StatusException(Status.INVALID_ARGUMENT.withDescription("after.ended_at is required when after is set"))
     }
-    return UsagePosition(endedAt.toOffsetDateTime("after.ended_at"), entryId)
+    val at = endedAt.toOffsetDateTime("after.ended_at")
+    return try {
+        UsagePosition(at, entryId)
+    } catch (e: InvalidPositionException) {
+        // It is made outside DomainCalls, because it needs no database, so nothing else maps its refusal.
+        throw StatusException(toStatus(e))
+    }
 }
 
 private fun Window.fromOrNull() = if (hasFrom()) from.toOffsetDateTime("window.from") else null

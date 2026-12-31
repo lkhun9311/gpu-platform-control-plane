@@ -3,9 +3,14 @@ package io.github.lkhun9311.gpuaas.controlapi.security;
 import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties;
 import java.util.HashMap;
 import java.util.Map;
+import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
+import org.springframework.boot.actuate.autoconfigure.web.server.ManagementPortType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.authorization.SingleResultAuthorizationManager;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -14,6 +19,7 @@ import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 
@@ -30,11 +36,21 @@ import org.springframework.security.web.authentication.www.BasicAuthenticationFi
 public class SecurityConfig {
 
     @Bean
-    SecurityFilterChain api(HttpSecurity http, TokenCallers tokens) throws Exception {
+    SecurityFilterChain api(HttpSecurity http, TokenCallers tokens, Environment env) throws Exception {
+        // Prometheus sends no credential here, so what it may read is bounded by the port and not by who asks.
+        // On one port with the API the metrics would be anyone's who reaches the API, so they are then nobody's.
+        AuthorizationManager<RequestAuthorizationContext> scrape = ManagementPortType.get(env) == ManagementPortType.DIFFERENT
+                ? SingleResultAuthorizationManager.permitAll()
+                : SingleResultAuthorizationManager.denyAll();
         http.csrf(c -> c.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(a -> a.requestMatchers("/actuator/health/**", "/v3/api-docs", "/v3/api-docs/**")
+                .authorizeHttpRequests(a -> a.requestMatchers("/livez", "/readyz", "/v3/api-docs", "/v3/api-docs/**")
                         .permitAll()
+                        // With a management port of its own these match on that port only, and the same paths elsewhere need a sign-in.
+                        .requestMatchers(EndpointRequest.to("health"))
+                        .permitAll()
+                        .requestMatchers(EndpointRequest.to("prometheus"))
+                        .access(scrape)
                         .anyRequest()
                         .authenticated())
                 .addFilterBefore(new PersonTokenFilter(tokens), BasicAuthenticationFilter.class)

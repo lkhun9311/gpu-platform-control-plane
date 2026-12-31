@@ -714,7 +714,7 @@ spec:
             - {name: http, containerPort: 8080}
             - {name: grpc, containerPort: 9090}
           readinessProbe:
-            httpGet: {path: /actuator/health/readiness, port: http}
+            httpGet: {path: /readyz, port: http}
             periodSeconds: 2
           volumeMounts:
             - {name: config, mountPath: /etc/control-api, readOnly: true}

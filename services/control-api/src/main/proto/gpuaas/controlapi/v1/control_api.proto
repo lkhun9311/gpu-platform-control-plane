@@ -47,7 +47,7 @@ service UsageService {
 }
 
 // An unset `to` is now and an unset `from` is a day before `to`, as in the REST API.
-// A window longer than 31 days is INVALID_ARGUMENT.
+// A window longer than 31 days is INVALID_ARGUMENT, and so is a bound finer than a microsecond, which the ledger would round.
 message Window {
   google.protobuf.Timestamp from = 1;
   google.protobuf.Timestamp to = 2;
@@ -125,7 +125,7 @@ message StreamUsageRecordsRequest {
 
 // A place in StreamUsageRecords' (ended_at, entry_id) order: the ended_at and entry_id of the last row read.
 message StreamPosition {
-  // Required when the position is set.
+  // Required when the position is set, and never finer than a microsecond.
   google.protobuf.Timestamp ended_at = 1;
   // An empty id sorts before every id, so it positions before every row that ended at ended_at.
   string entry_id = 2;

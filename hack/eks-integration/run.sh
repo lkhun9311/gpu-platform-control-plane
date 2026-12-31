@@ -651,7 +651,7 @@ COMMIT;" >>"$LOG" 2>&1 || { echo "could not seed the price and the rate"; return
       cx wget -q -O - -T 30 --header "Authorization: Basic $ADMIN_B64" "$API$2"
     fi
   }
-  wait_until 300 cx wget -q -O /dev/null -T 5 "$API/actuator/health/readiness" || { echo "the control API never answered ready"; return 1; }
+  wait_until 300 cx wget -q -O /dev/null -T 5 "$API/readyz" || { echo "the control API never answered ready"; return 1; }
   api POST /api/v1/tenants "{\"id\":\"$TENANT\",\"displayName\":\"EKS integration\"}" >>"$LOG" || return 1
   local KEY
   KEY=$(api POST "/api/v1/tenants/$TENANT/keys" '{"scopes":["inference"]}' | jq -r .secret) || return 1

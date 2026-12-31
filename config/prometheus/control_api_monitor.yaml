@@ -1,0 +1,29 @@
+# Prometheus scraping the control API's own meters: HTTP requests, the JVM, the connection pool and the timers.
+#
+# The metrics are on the management port, which the Service callers use does not name; a Service of their own does, in
+# services/control-api/deploy/kind.yaml.
+# The port asks for no credential, as the gateway's metrics port does not.
+# On a cluster without the control API this selects nothing.
+#
+# Billing has no monitor: it is deployed as a CronJob that opens no HTTP port, so there is nothing to scrape.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: control-api-metrics-monitor
+  namespace: system
+  labels:
+    app.kubernetes.io/name: gpu-platform-control-plane
+    app.kubernetes.io/component: control-api
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  namespaceSelector:
+    matchNames:
+      - control-api
+  selector:
+    matchLabels:
+      app: control-api
+      component: metrics
+  endpoints:
+    - path: /actuator/prometheus
+      port: management
+      interval: 15s
