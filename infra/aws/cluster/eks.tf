@@ -463,8 +463,10 @@ locals {
   # The two keys follow the add-on's documented configuration; read them back with
   # `aws eks describe-addon-configuration --addon-name vpc-cni --addon-version <pin>` before the first apply.
   # network_policy_strict = false drops the env key rather than naming standard mode, so only the documented value is ever sent.
+  # The policy agent of v1.22.4 leaves a Pod without any egress when its last egress policy is deleted and an ingress policy stays
+  # (aws-network-policy-agent#591), so removing one tenant rule could cut that tenant's Pods off from DNS; v1.23.0 is the first with the fix.
   vpc_cni_addon = merge(
-    { addon_version = "v1.22.4-eksbuild.3" },
+    { addon_version = "v1.23.4-eksbuild.3" },
     var.network_policy_enabled ? {
       configuration_values = jsonencode(merge(
         { enableNetworkPolicy = "true" },

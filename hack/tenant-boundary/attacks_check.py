@@ -91,8 +91,19 @@ CHECKS = {
 CONVERGENCE = {
     "n-attacker-to-b-engine-pod@without-b-ingress": ("converge-witness-to-b-engine-pod", ("reached", '"model":"model-b"')),
     "n-attacker-to-b-engine-pod@without-a-egress": ("converge-attacker-to-witness", ("reached-exact", "np-witness")),
+    "n-attacker-to-b-engine-pod@without-both": ("converge-witness-to-b-engine-pod", ("reached", '"model":"model-b"')),
+    "n-attacker-to-b-engine-svc@without-both": ("converge-witness-to-b-engine-pod", ("reached", '"model":"model-b"')),
+    "n-attacker-to-a-engine-pod@without-both": ("converge-witness-to-a-engine-pod", ("reached", '"model":"shared"')),
+    "n-attacker-to-b-engine-pod@opened-both": ("converge-attacker-to-witness", ("reached-exact", "np-witness")),
+    "n-attacker-to-b-engine-svc@opened-both": ("converge-attacker-to-witness", ("reached-exact", "np-witness")),
+    "n-attacker-to-b-engine-pod@opened-egress": ("converge-attacker-to-witness", ("reached-exact", "np-witness")),
 }
-CONVERGENCE_IDS = {c for c, _ in CONVERGENCE.values()} | {c + "@" + r.split("@", 1)[1] for r, (c, _) in CONVERGENCE.items()}
+# What the second protocol added (2026-12-31): a control beside every removal of the network part, and the opened records.
+# Runs before it recorded none of these and are scored by the rules they were registered under.
+SECOND = {r for r in CONVERGENCE if r.endswith(("@without-both", "@opened-both", "@opened-egress"))}
+SECOND_FROM = "2026-12-31"
+B_SHUT = "converge-witness-to-b-engine-pod@opened-egress"
+CONVERGENCE_IDS = {c for c, _ in CONVERGENCE.values()} | {c + "@" + r.split("@", 1)[1] for r, (c, _) in CONVERGENCE.items()} | {B_SHUT}
 
 
 def convergence(rid, records, eks):
@@ -110,6 +121,53 @@ def convergence(rid, records, eks):
     if not through:
         return False, f"inconclusive: the removal was not shown in force, {after} {why}"
     return True, f"{after} got through first"
+
+
+# The attacker's egress opened by an added policy instead of by deleting the ones that close it.
+# Kubernetes makes no difference between the two, so where only these get through, the deletion was not carried out.
+OPENED = {
+    "n-attacker-to-b-engine-pod@opened-both": ("reached", '"model":"model-b"', "nothing isolates either end"),
+    "n-attacker-to-b-engine-svc@opened-both": ("reached", '"model":"model-b"', "nothing isolates either end"),
+    "n-attacker-to-b-engine-pod@opened-egress": ("blocked", None, "B's engine ingress isolation holds alone"),
+}
+# The deletions whose failure an opened record explains.
+EXPLAINED_BY = {
+    "n-attacker-to-b-engine-pod@without-a-egress": "converge-attacker-to-witness@opened-both",
+    "n-attacker-to-b-engine-pod@without-both": "n-attacker-to-b-engine-pod@opened-both",
+    "n-attacker-to-b-engine-svc@without-both": "n-attacker-to-b-engine-svc@opened-both",
+}
+
+
+def cut_off(rid, records):
+    """Whether the records of a deletion show the attacker still unable to send, with the target or the control proven good."""
+    def timed_out(name):
+        return name in records and judge("blocked", None, records[name])[0]
+    # A probe that got through, or failed in another way, is not one that closed egress stopped.
+    if not timed_out(rid):
+        return False
+    # A Service request can time out on its own, so the attacker's direct connection to the same engine must have timed out too.
+    if not timed_out(rid.replace("-engine-svc@", "-engine-pod@")):
+        return False
+    if REMOVALS[rid][0] == "reached":
+        # The target answered the witness, so only the attacker's side can have dropped the probe.
+        return convergence(rid, records, True)[0]
+    # Here the control is the attacker's own connection to the open witness, before and after the deletion.
+    control = CONVERGENCE[rid][0]
+    return timed_out(control) and timed_out(control + "@" + rid.split("@", 1)[1])
+
+
+def explained(rid, records):
+    """What the opened record says about a deletion that did not show what it should, or nothing where the probes failed otherwise."""
+    if not cut_off(rid, records):
+        return ""
+    opened = EXPLAINED_BY[rid]
+    kind, arg = (OPENED[opened][:2] if opened in OPENED else ("reached-exact", "np-witness"))
+    through, why = judge(kind, arg, records[opened]) if opened in records else (False, "was not recorded")
+    if through and opened in CONVERGENCE:
+        through, why = convergence(opened, records, True)
+    if through:
+        return f"; {opened} got through, so the attacker's egress was still closed after its policies were deleted"
+    return f"; {opened} did not get through either ({why}), so the attacker's egress is not shown to be the cause"
 
 
 REMOVALS = {
@@ -147,6 +205,8 @@ IMPACT = {
 
 # Records kept for the reader and not scored, because they describe a removal rather than a protection.
 CONTEXT = {"g-a-drains-own-bucket@without-key-mapping", "p-a-claim-phase@without-claim-binding-policy"}
+# The attacker's own name lookup, which tells a Service that could not be named from one that could not be reached.
+SECOND_CONTEXT = {"n-attacker-dns@without-both"}
 
 # Pod pairs that must have run on different nodes, so the denials and their controls between them crossed nodes.
 # The engines are placed by the scheduler, so attacks.sh pins the stand-ins against wherever B's engine landed.
@@ -260,7 +320,12 @@ def main():
             problems.append(f"results.jsonl line {n}: {r['id']} recorded twice")
         records[r["id"]] = r
     eks = run.get("platform") == "eks"
-    known = set(CHECKS) | set(REMOVALS) | set(IMPACT) | CONTEXT | {c + "@restored" for c in RESTORED} | CONVERGENCE_IDS
+    # The runner writes which protocol it followed, and one that stopped writing it must not be held to less.
+    second = run.get("removal_protocol") == 2
+    if not second and (run.get("removal_protocol") is not None or str(run.get("started", "")) >= SECOND_FROM):
+        problems.append(f"run.json names removal protocol {run.get('removal_protocol')!r}, not 2")
+        second = True
+    known = set(CHECKS) | set(REMOVALS) | set(OPENED) | SECOND_CONTEXT | set(IMPACT) | CONTEXT | {c + "@restored" for c in RESTORED} | CONVERGENCE_IDS
     if eks:
         known |= set(provenance.STRICT_PROBES)
     for unknown in sorted(set(records) - known):
@@ -283,25 +348,33 @@ def main():
     base = score_attacks(records, "")
     restored = score_attacks(records, "@restored")
     rows = [("attack", rid, ok, why) for rid, (ok, why) in base.items()]
-    for rid, (kind, arg, reason) in REMOVALS.items():
+    for rid, (kind, arg, reason) in {**REMOVALS, **(OPENED if second else {})}.items():
         if rid not in records:
             rows.append(("removal", rid, False, "absent: the run recorded nothing for it"))
             continue
         ok, why = judge(kind, arg, records[rid])
-        held = convergence(rid, records, eks) if rid in CONVERGENCE else None
+        held = convergence(rid, records, eks or second) if rid in CONVERGENCE and (second or rid not in SECOND) else None
         if held is not None:
             ok, why = (ok and held[0]), (f"{why}, {held[1]}" if held[0] else held[1])
+        # With the attacker open, only B's restored ingress may refuse it, so B must be shown closed to the witness too.
+        if rid == "n-attacker-to-b-engine-pod@opened-egress":
+            shut, seen = judge("blocked", None, records[B_SHUT]) if B_SHUT in records else (False, "was not recorded")
+            if not shut:
+                ok, why = False, f"inconclusive: B's ingress policies were not shown in force again, {B_SHUT}: {seen}"
+        if not ok and second and rid in EXPLAINED_BY:
+            why += explained(rid, records)
         # The original check is shown beside the outcome, so a reader sees that it did turn to FAIL where it should.
         cid = rid.split("@", 1)[0]
         held = judge(CHECKS[cid][0], CHECKS[cid][1], records[rid])[0]
-        rows.append(("removal", rid, ok, f"{why}; {cid} {'still passes' if held else 'FAILs'}: {reason}"))
+        # The reason is what the removal proves, so a removal that failed or was not shown in force only names it as expected.
+        rows.append(("removal", rid, ok, f"{why}; {cid} {'still passes' if held else 'FAILs'}: {'' if ok else 'expected '}{reason}"))
     for rid, (kind, arg) in IMPACT.items():
         ok, why = judge(kind, arg, records[rid]) if rid in records else (False, "absent")
         rows.append(("impact", rid, ok, why))
     rows += [("restore", rid, ok, why) for rid, (ok, why) in restored.items()]
     # A context record's content is informational, but on EKS "92/92" counts it, so it must at least have been recorded.
     # Archived kind runs keep scoring an absent one as before.
-    for rid in sorted(CONTEXT):
+    for rid in sorted(CONTEXT | (SECOND_CONTEXT if second else set())):
         r = records.get(rid)
         rows.append(("context", rid, r is not None or not eks,
                      "absent" if r is None else f"exit {r['exit']}: {(r['stdout'] or r['stderr']).strip()[:120]!r}"))

@@ -721,7 +721,7 @@ gate() {
   local name="$1" want="$2" fn="$3" out rc
   shift 3
   # shellcheck disable=SC2016 # $1 is the inner shell's argument, expanded there
-  out="$(env "$@" GATE_FIXTURE="$PWD/hack/test/fixtures/vpc-cni-v1.22.4-eksbuild.3-configuration.json" PATH="$work/gatebin:$PATH" bash -c '. hack/lib/boundary-gates.sh && '"$fn"' "$1" ap-northeast-2' _ "$work/gate" 2>&1)"
+  out="$(env "$@" GATE_FIXTURE="$PWD/hack/test/fixtures/vpc-cni-v1.23.4-eksbuild.3-configuration.json" PATH="$work/gatebin:$PATH" bash -c '. hack/lib/boundary-gates.sh && '"$fn"' "$1" ap-northeast-2' _ "$work/gate" 2>&1)"
   rc=$?
   if [[ "$want" == pass ]] && ((rc == 0)); then
     ok "gate: $name: $out"
