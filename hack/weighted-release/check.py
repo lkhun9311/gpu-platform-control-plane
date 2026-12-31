@@ -101,16 +101,23 @@ def judge(scenario, d):
     ended = load(d + "/loadgen.exit")
     c.add("the client sent until it was told to stop", ended == 0, ended)
 
-    def covered(what, start, end):
-        gap = silence(rows, start, end)
-        c.add("the client was never silent for more than %d seconds %s" % (MAX_SILENCE_S, what), start < end and gap <= MAX_SILENCE_S, gap)
+    # One rule for the whole run, so that no part of a scenario is left out: every figure below counts requests that had to be there.
+    # Neither end comes from the client's rows, because a client that fell silent would move it.
+    # The weight watch is another process that runs until the client is told to stop.
+    if scenario == "unproven":
+        down = load(d + "/down.json")
+        # The client starts once the old revision has gone; a run from before that time was recorded is held to the stop itself.
+        begin = down.get("loadAt", down["downAt"])
+    else:
+        begin = stamp(load(d + "/start.json")["record"]["stepSince"])
+    end = max((t["at"] for t in timeline), default=begin)
+    gap = silence(rows, begin, end)
+    c.add("the client was never silent for more than %d seconds from the start of the release to the last look at its weight" % MAX_SILENCE_S,
+          begin < end and gap <= MAX_SILENCE_S, gap)
 
-    def answers_after(what):
-        """The answers from three seconds after the last transition, which the client has to have asked for until the end of the run.
-        The weight watch is another process that runs until the client is told to stop, so its last look bounds a client that fell silent."""
-        start = stamp(rec["since"]) + 3
-        covered(what, start, max([t["at"] for t in timeline] + [r["sent"] for r in rows], default=start))
-        return window(rows, start, math.inf)
+    def answers_after():
+        """The answers from three seconds after the last transition."""
+        return window(rows, stamp(rec["since"]) + 3, math.inf)
 
     if scenario in ("good", "resume"):
         c.add("the release completed", rec["phase"] == "completed", rec["phase"])
@@ -119,7 +126,7 @@ def judge(scenario, d):
               [[v["step"], v["epoch"], v["verdict"]] for v in rec.get("verdicts", [])])
         c.add("no decision was written twice", once, figures["decisionsWritten"])
         c.add("no request of the candidate was touched by a failure", final["affected"] == 0, final["affected"])
-        after = answers_after("after completion")
+        after = answers_after()
         s, n = share(after, lambda r: r["said"] == "candidate")
         figures["candidateShareAfterCompletion"] = {"share": s, "of": n}
         c.add("after completion every answer is the candidate's", n > 0 and s == 1.0, figures["candidateShareAfterCompletion"])
@@ -134,7 +141,6 @@ def judge(scenario, d):
             if not at:
                 shares.append({"weight": step["weight"], "share": None, "of": 0})
                 continue
-            covered("while weight %d was measured" % step["weight"], min(at) + 2, max(at) - 1)
             s, n = share(window(rows, min(at) + 2, max(at) - 1), lambda r: r["said"] == "candidate")
             shares.append({"weight": step["weight"], "share": s, "of": n})
         figures["candidateShareByStep"] = shares
@@ -146,8 +152,10 @@ def judge(scenario, d):
         figures["driverKilled"] = kill
         c.add("the driver was killed inside a step, and another process finished the release",
               kill["phaseAtKill"] == "observing" and kill["podBefore"] != kill["podAfter"] and kill["stepAtKill"] < steps - 1, kill)
-        procs = sorted({e["process"] for e in events})
-        c.add("decisions were written by both driver processes", len({e["process"] for e in events if e.get("action") != "wait"}) == 2, procs)
+        # A write that the API server refused decided nothing.
+        writers = sorted({e["process"] for e in events if e.get("action") not in ("wait", None) and not e.get("error")})
+        c.add("the killed driver and its replacement each wrote a decision, and nobody else did",
+              writers == sorted([kill["podBefore"], kill["podAfter"]]), writers)
 
     if scenario == "failing":
         v = rec.get("verdicts", [])
@@ -156,7 +164,6 @@ def judge(scenario, d):
               [[x["step"], x["verdict"], x.get("reason", "")] for x in v])
         c.add("the weight never went above the first step", all(int(w.split("/")[0]) in (10, 0) for w in weights), sorted(set(weights)))
         start, back = stamp(rec["stepSince"]), stamp(rec["since"])
-        covered("before the rollback", start, back)
         inside = window(rows, start, back)
         s, n = share(inside, lambda r: r["status"] >= 500)
         bad = [r for r in inside if r["status"] >= 500]
@@ -174,7 +181,7 @@ def judge(scenario, d):
         figures["secondsFromFirstFailureToRollback"] = took
         c.add("the weight was seen at 0 within %d seconds of the first failed answer" % ROLLBACK_BOUND_S,
               took is not None and took <= ROLLBACK_BOUND_S, took)
-        late = answers_after("after the rollback")
+        late = answers_after()
         s2, n2 = share(late, lambda r: r["status"] != 200 or r["said"] != "stable")
         figures["requestsNotStableAfterRollback"] = {"share": s2, "of": n2}
         c.add("from three seconds after the rollback every answer is the old revision's", n2 >= 50 and s2 == 0.0, figures["requestsNotStableAfterRollback"])
@@ -183,7 +190,7 @@ def judge(scenario, d):
         c.add("the record's count of touched requests is the client's count of failed answers", failed == final["affected"], [failed, final["affected"]])
 
     def stable_again():
-        after = answers_after("after the rollback")
+        after = answers_after()
         s, n = share(after, lambda r: r["status"] != 200 or r["said"] != "stable")
         figures["requestsNotStableAfterRollback"] = {"share": s, "of": n}
         c.add("from three seconds after the rollback every answer is the old revision's", n >= 20 and s == 0.0, figures["requestsNotStableAfterRollback"])
@@ -203,7 +210,6 @@ def judge(scenario, d):
         c.add("no pass and no failure was recorded", all(x["verdict"] == "not-enough-evidence" for x in v), [x["verdict"] for x in v])
         bad = [r for r in rows if r["status"] >= 500]
         figures["failedRequests"] = len(bad)
-        covered("from the replacement until the hold ended", kill["at"], frozen["heldUntil"])
         # What ended the freeze is a person's abort, which is the one way out the command offers.
         c.add("an abort then rolled the candidate back", rec["phase"] == "rolled-back" and rec.get("cause") == "aborted", [rec["phase"], rec.get("cause")])
 
@@ -213,7 +219,7 @@ def judge(scenario, d):
         blocked = load(d + "/status-blocked.json")
         b = blocked["record"]
         figures["blocked"] = {k: b.get(k) for k in ("phase", "reason", "rollbackDue", "cause")}
-        figures["stableDown"] = load(d + "/down.json")
+        figures["stableDown"] = down
         c.add("the candidate's step failed", any(x["verdict"] == "fail" for x in b.get("verdicts", [])), [x["verdict"] for x in b.get("verdicts", [])])
         c.add("the rollback is owed and not done", b["phase"] == "frozen" and b.get("rollbackDue") is True and blocked["weight"] == 10,
               [b["phase"], b.get("rollbackDue"), blocked["weight"]])
@@ -228,7 +234,6 @@ def judge(scenario, d):
         bad = [r for r in early if r["status"] >= 500]
         figures["failedBeforeFreeze"] = {"failed": len(bad), "of": len(early)}
         c.add("a client request failed after the old revision was stopped and before the release froze", len(bad) > 0, [len(bad), len(early)])
-        covered("from its first request until the hold ended", min((r["sent"] for r in early), default=math.inf), blocked["heldUntil"])
         c.add("once the old revision served again the rollback was done", rec["phase"] == "rolled-back" and final["weight"] == 0, [rec["phase"], final["weight"]])
         c.add("the rollback came after the old revision was back", stamp(rec["since"]) >= figures["stableDown"]["restoredAt"],
               [rec["since"], figures["stableDown"]["restoredAt"]])

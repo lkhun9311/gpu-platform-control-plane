@@ -309,7 +309,7 @@ watch_weight() {
 }
 
 scenario() {
-  local name=$1 dir=$OUT/$1 model=m-$1 stable=m-$1 cand=m-$1-c curi st st2 pod pod2 gwpod gone blocked at ok=0
+  local name=$1 dir=$OUT/$1 model=m-$1 stable=m-$1 cand=m-$1-c curi st st2 pod pod2 gwpod gone blocked load_at at ok=0
   mkdir -p "$dir"
   log "== scenario $name"
   curi="stub://profile/$model/r2?tokens=2&ttft-ms=5&itl-ms=2&say=candidate"
@@ -385,6 +385,7 @@ scenario() {
           [ "$(date +%s)" -ge $(( ${at%.*} + 15 )) ] && { log "  the old revision still answers"; ok=1; break; }
           sleep 0.5
         done
+        load_at=$(now)
         start_load
         st=$(await_record "$cand" '.record.phase == "frozen" and .record.rollbackDue == true' $((STEP_S + GRACE_S + 120))) || ok=1
         blocked=$(now)
@@ -392,7 +393,7 @@ scenario() {
         status "$cand" | jq --argjson at "$blocked" --argjson until "$(now)" '. + {at: $at, heldUntil: $until}' >"$dir/status-blocked.json"
         run k -n "$NS" scale "$OPDEP" --replicas=1
         run k -n "$SERVING_NS" scale deploy "$stable" --replicas=1
-        jq -n --argjson down "$at" --argjson up "$(now)" '{downAt: $down, restoredAt: $up}' >"$dir/down.json"
+        jq -n --argjson down "$at" --argjson load "$load_at" --argjson up "$(now)" '{downAt: $down, loadAt: $load, restoredAt: $up}' >"$dir/down.json"
         st=$(await_record "$cand" '.record.phase == "rolled-back"' 180) || ok=1
         sleep 5 ;;
     esac

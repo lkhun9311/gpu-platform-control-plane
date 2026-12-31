@@ -43,18 +43,19 @@ def failing_run(d, failed_every=10, late_failures=0, weight=0, phase="rolled-bac
               "verdicts": [{"step": 0, "epoch": "failing.1", "verdict": "fail", "reason": "error-rate"}]}
     write(d, "status-final.json", {"weight": weight, "affected": failed if affected is None else affected, "record": record})
     write(d, "rows.jsonl", rows)
-    write(d, "timeline.jsonl", [{"at": T0 + 1, "weight": "10/d/failing.1"}] +
-          ([{"at": T0 + rollback_at + write_took, "weight": "0/d/failing.2"}] if seen_at_zero else []))
+    write(d, "start.json", {"record": {"stepSince": at(0)}})
+    after = "0/d/failing.2" if seen_at_zero else "10/d/failing.1"
+    write(d, "timeline.jsonl", [{"at": T0 + 1, "weight": "10/d/failing.1"}, {"at": T0 + rollback_at + write_took, "weight": after}, {"at": T0 + 39, "weight": after}])
     write(d, "driver-events.jsonl", [{"action": "roll-back", "epoch": "failing.2", "process": "a"}])
     if client_exit is not None:
         write(d, "loadgen.exit", client_exit)
 
 
-def frozen_run(d, silent_from=99, last=30, silent=(0, 0)):
+def frozen_run(d, last=30, silent=(0, 0)):
     """A release that froze at 5 seconds after a gateway was replaced, was held until 20, and was then aborted."""
     failing_run(d, failed_every=10**9)
     rows = [{"sent": T0 + i * 0.05, "ended": T0 + i * 0.05 + 0.01, "status": 200, "said": "stable"} for i in range(600)]
-    rows = [r for r in rows if not T0 + silent_from <= r["sent"] < T0 + 20 and not T0 + silent[0] <= r["sent"] < T0 + silent[1]]
+    rows = [r for r in rows if not T0 + silent[0] <= r["sent"] < T0 + silent[1]]
     write(d, "rows.jsonl", [r for r in rows if r["sent"] < T0 + last])
     verdicts = [{"step": 0, "epoch": "evidence.1", "verdict": "not-enough-evidence"}]
     final = check.load(d + "/status-final.json")
@@ -73,7 +74,7 @@ def unproven_run(d, silent=(0, 0), failing=True):
     write(d, "timeline.jsonl", [{"at": T0 + i, "weight": "10/d/unproven.1" if i < 26 else "0/d/unproven.2"} for i in range(36)])
     write(d, "driver-events.jsonl", [{"action": "freeze", "reason": "rollback-target-unproven", "process": "p"}])
     write(d, "loadgen.exit", 0)
-    write(d, "down.json", {"downAt": T0, "restoredAt": T0 + 24})
+    write(d, "down.json", {"downAt": T0 - 5, "loadAt": T0 + 1, "restoredAt": T0 + 24})
     verdicts = [{"step": 0, "epoch": "unproven.1", "verdict": "fail"}]
     write(d, "status-blocked.json", {"weight": 10, "at": T0 + 3.5, "heldUntil": T0 + 23, "record": {
         "phase": "frozen", "reason": "rollback-target-unproven", "rollbackDue": True, "since": at(3), "verdicts": verdicts}})
@@ -93,10 +94,22 @@ def good_run(d, silent=(0, 0)):
     write(d, "rows.jsonl", rows)
     write(d, "timeline.jsonl", [{"at": T0 + s, "weight": "%d/d/good.%d" % (steps[min(s // 25, 2)]["weight"], 2 * min(s // 25, 2) + 1)} for s in range(90)])
     write(d, "driver-events.jsonl", [])
+    write(d, "start.json", {"record": {"stepSince": at(0)}})
     write(d, "loadgen.exit", 0)
     write(d, "status-final.json", {"weight": 100, "affected": 0, "record": {
         "plan": {"steps": steps}, "phase": "completed", "since": at(75),
         "verdicts": [{"step": i, "epoch": "good.%d" % (2 * i + 1), "verdict": "pass"} for i in range(3)]}})
+
+
+def resume_run(d, silent=(0, 0), writers=("a", "b"), refused=()):
+    """The good run with its driver "a" killed inside the second step and replaced by "b"."""
+    good_run(d, silent)
+    write(d, "kill.json", {"podBefore": "a", "podAfter": "b", "phaseAtKill": "observing", "stepAtKill": 1})
+    write(d, "driver-events.jsonl", [{"action": "wait", "process": p} for p in ("a", "b")] + [
+        {"action": "advance", "epoch": "good.%d" % i, "process": w, **({"error": "conflict"} if w in refused else {})} for i, w in enumerate(writers)])
+
+
+QUIET = "the client was never silent for more than 2 seconds from the start of the release to the last look at its weight"
 
 
 class CheckTest(unittest.TestCase):
@@ -121,43 +134,42 @@ class CheckTest(unittest.TestCase):
         with self.assertRaises(OSError):
             self.judge("failing", client_exit=None)
 
-    # Mutation that turns this red: drop covered from the evidence scenario.
-    def test_a_silent_client_during_the_freeze_fails(self):
-        for silent_from, failed in ((99, 0), (17, 1), (5, 1)):
+    # Mutations that turn this red: drop the check of silence; begin it at the first row; end it at the last one.
+    def test_a_client_that_was_silent_anywhere_fails(self):
+        for run, scenario, spans in ((good_run, "good", ((-1, 3), (8, 18), (24, 27), (60, 63), (79, 82), (86, 99))),
+                                     (resume_run, "resume", ((-1, 3), (30, 33), (86, 99))),
+                                     (failing_run, "failing", ((-1, 3), (3, 6), (13, 16), (36, 99))),
+                                     (frozen_run, "evidence", ((-1, 3), (1, 4.5), (5, 20), (17, 20), (24.5, 27), (26.5, 99))),
+                                     (unproven_run, "unproven", ((0, 3.4), (1.2, 3.4), (10, 13), (30, 33), (32, 99)))):
             with tempfile.TemporaryDirectory() as d:
-                frozen_run(d, silent_from)
-                self.assertEqual(len(self.failed(check.judge("evidence", d))), failed, silent_from)
+                run(d)
+                self.assertEqual(self.failed(check.judge(scenario, d)), [], scenario)
+            for silent in spans:
+                with self.subTest(scenario=scenario, silent=silent), tempfile.TemporaryDirectory() as d:
+                    run(d, silent=silent)
+                    self.assertIn(QUIET, self.failed(check.judge(scenario, d)))
 
-    # Mutation that turns this red: start covered at blocked["at"] in the unproven scenario, or drop the check of a failed request.
-    def test_an_owed_rollback_needs_the_failing_requests_before_the_freeze(self):
-        failed = "a client request failed after the old revision was stopped and before the release froze"
-        quiet = "the client was never silent for more than 2 seconds from its first request until the hold ended"
-        for kw, want in (({}, []), ({"silent": (0, 3.5)}, [failed, quiet]), ({"failing": False}, [failed]),
-                         ({"silent": (1.2, 3.4)}, [quiet]), ({"silent": (10, 13)}, [quiet])):
+    # Mutations that turn this red: count a refused write; count the processes and do not name them.
+    def test_both_drivers_have_to_have_written(self):
+        name = "the killed driver and its replacement each wrote a decision, and nobody else did"
+        for kw in ({"writers": ("b", "b")}, {"writers": ("a", "a")}, {"writers": ("a", "c")}, {"writers": ("a", "b", "c")}, {"refused": ("a",)}):
             with self.subTest(**kw), tempfile.TemporaryDirectory() as d:
-                unproven_run(d, **kw)
-                self.assertEqual(self.failed(check.judge("unproven", d)), want)
+                resume_run(d, **kw)
+                self.assertEqual(self.failed(check.judge("resume", d)), [name])
+
+    # Mutation that turns this red: drop the check of a failed request.
+    def test_an_owed_rollback_needs_a_failed_request_before_the_freeze(self):
+        with tempfile.TemporaryDirectory() as d:
+            unproven_run(d, failing=False)
+            self.assertEqual(self.failed(check.judge("unproven", d)), ["a client request failed after the old revision was stopped and before the release froze"])
 
     # Mutation that turns this red: drop stable_again from the evidence scenario.
     def test_a_frozen_release_without_traffic_after_its_rollback_fails(self):
         with tempfile.TemporaryDirectory() as d:
             frozen_run(d, last=21)
             self.assertEqual(self.failed(check.judge("evidence", d)), [
-                "the client was never silent for more than 2 seconds after the rollback",
+                QUIET,
                 "from three seconds after the rollback every answer is the old revision's"])
-
-    # Mutation that turns this red: drop covered from answers_after, or end its window at the client's own last request.
-    def test_a_silent_client_after_the_last_transition_fails(self):
-        for run, scenario, silent, what in ((good_run, "good", (79, 82), "after completion"), (good_run, "good", (86, 99), "after completion"),
-                                            (failing_run, "failing", (13, 16), "after the rollback"), (frozen_run, "evidence", (24.5, 27), "after the rollback"),
-                                            (frozen_run, "evidence", (26.5, 99), "after the rollback")):
-            with self.subTest(scenario=scenario, silent=silent), tempfile.TemporaryDirectory() as d:
-                run(d, silent=silent)
-                self.assertIn("the client was never silent for more than 2 seconds " + what, self.failed(check.judge(scenario, d)))
-
-    # Mutation that turns this red: drop covered from the failing scenario.
-    def test_a_silent_client_before_the_rollback_fails(self):
-        self.assertEqual(self.failed(self.judge("failing", silent=(3, 6))), ["the client was never silent for more than 2 seconds before the rollback"])
 
     # Mutation that turns this red: leave the exception in the worker's thread.
     def test_a_crashed_worker_fails_the_load(self):
@@ -201,13 +213,6 @@ class CheckTest(unittest.TestCase):
             self.assertLess(sent[39] - sent[0], 2)
             with open(d + "/rows") as rows:
                 self.assertEqual(len(rows.readlines()), len(sent))
-
-    # Mutation that turns this red: drop covered from the loop over the steps.
-    def test_a_silent_client_inside_a_measured_step_fails(self):
-        for silent, failed in (((0, 0), []), ((8, 18), ["while weight 10 was measured"]), ((60, 63), ["while weight 100 was measured"])):
-            with tempfile.TemporaryDirectory() as d:
-                good_run(d, silent)
-                self.assertEqual([c.split("seconds ", 1)[-1] for c in self.failed(check.judge("good", d))], failed)
 
     def test_a_larger_share_than_the_weight_allows_fails(self):
         name = "before the rollback the client's failed answers are at most the first weight's share of its requests, and one for each gateway process"
