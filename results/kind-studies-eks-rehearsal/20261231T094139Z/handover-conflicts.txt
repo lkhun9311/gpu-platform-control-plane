@@ -1,0 +1,44 @@
+== config/crd of 9afa2b57ed3884781eca25f15888b3f6ff820fb6, server-side without --force-conflicts, dry run
+Apply failed with 1 conflict: conflict with "argocd-controller": .spec.versions
+Please review the fields above--they currently have other managers. Here
+are the ways you can resolve this warning:
+* If you intend to manage all of these fields, please re-run the apply
+  command with the `--force-conflicts` flag.
+* If you do not intend to manage all of the fields, please edit your
+  manifest to remove references to the fields that should keep their
+  current managers.
+* You may co-own fields by updating your manifest to match the existing
+  value; in this case, you'll become the manager if the other manager(s)
+  stop managing the field (remove it from their configuration).
+See https://kubernetes.io/docs/reference/using-api/server-side-apply/#conflicts
+Apply failed with 1 conflict: conflict with "argocd-controller": .spec.versions
+Please review the fields above--they currently have other managers. Here
+are the ways you can resolve this warning:
+* If you intend to manage all of these fields, please re-run the apply
+  command with the `--force-conflicts` flag.
+* If you do not intend to manage all of the fields, please edit your
+  manifest to remove references to the fields that should keep their
+  current managers.
+* You may co-own fields by updating your manifest to match the existing
+  value; in this case, you'll become the manager if the other manager(s)
+  stop managing the field (remove it from their configuration).
+See https://kubernetes.io/docs/reference/using-api/server-side-apply/#conflicts
+== config/kueue-controller of 9afa2b57ed3884781eca25f15888b3f6ff820fb6, server-side without --force-conflicts, dry run
+[resource mapping not found for name: "gpu" namespace: "" from "/tmp/tmp.7Yv6Cgt95S/own-kueue-controller.yaml": no matches for kind "ResourceFlavor" in version "kueue.x-k8s.io/v1beta1"
+ensure CRDs are installed first, resource mapping not found for name: "gpu-a10g" namespace: "" from "/tmp/tmp.7Yv6Cgt95S/own-kueue-controller.yaml": no matches for kind "ResourceFlavor" in version "kueue.x-k8s.io/v1beta1"
+ensure CRDs are installed first, resource mapping not found for name: "gpu-l40s" namespace: "" from "/tmp/tmp.7Yv6Cgt95S/own-kueue-controller.yaml": no matches for kind "ResourceFlavor" in version "kueue.x-k8s.io/v1beta1"
+ensure CRDs are installed first, resource mapping not found for name: "gpu-t4" namespace: "" from "/tmp/tmp.7Yv6Cgt95S/own-kueue-controller.yaml": no matches for kind "ResourceFlavor" in version "kueue.x-k8s.io/v1beta1"
+ensure CRDs are installed first]
+Error from server (NotFound): namespaces "kueue-system" not found
+Error from server (NotFound): namespaces "kueue-system" not found
+Error from server (NotFound): namespaces "kueue-system" not found
+Error from server (NotFound): namespaces "kueue-system" not found
+Error from server (NotFound): namespaces "kueue-system" not found
+Error from server (NotFound): namespaces "kueue-system" not found
+Error from server (NotFound): namespaces "kueue-system" not found
+Error from server (NotFound): namespaces "kueue-system" not found
+Error from server (NotFound): namespaces "kueue-system" not found
+Error from server (NotFound): namespaces "kueue-system" not found
+Error from server (NotFound): namespaces "kueue-system" not found
+Error from server (NotFound): namespaces "kueue-system" not found
+Error from server (NotFound): namespaces "kueue-system" not found

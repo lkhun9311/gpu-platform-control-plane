@@ -1,0 +1,41 @@
+{
+  "nodes": [
+    {
+      "name": "studies-eks-control-plane",
+      "zone": null,
+      "type": null
+    },
+    {
+      "name": "studies-eks-worker",
+      "zone": null,
+      "type": null
+    }
+  ],
+  "volumes": [
+    {
+      "volume": "pvc-016fc176-9716-45ce-ab83-604e6cc648f1",
+      "claim": "usage-gateway-0",
+      "zones": []
+    },
+    {
+      "volume": "pvc-53c20105-55dd-4135-8430-87dafbee6d77",
+      "claim": "billing-postgres",
+      "zones": []
+    },
+    {
+      "volume": "pvc-7b93526a-8ddb-4884-855d-339a98188181",
+      "claim": "postgres",
+      "zones": []
+    },
+    {
+      "volume": "pvc-8ffd6be8-cafb-45e8-aad4-70bc31d24ac5",
+      "claim": "usage-gateway-1",
+      "zones": []
+    },
+    {
+      "volume": "pvc-ed7ac54c-b3bf-4f75-981e-4bc2cb97b0bf",
+      "claim": "usage-gateway-2",
+      "zones": []
+    }
+  ]
+}
