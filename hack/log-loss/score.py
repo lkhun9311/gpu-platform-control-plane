@@ -141,6 +141,16 @@ def stored(d, sent):
     return out
 
 
+def ended(watch):
+    """The watch with the end of every question.
+
+    A failed question of an older record has none.
+    The next one was asked only after it, so it had ended by then, and nothing bounds the last one.
+    """
+    after = [*(w["t"] for w in watch[1:]), float("inf")]
+    return [{"until": t, **w} for w, t in zip(watch, after)]
+
+
 def unwatched(since, looks, until):
     """The longest time between since and until of which no look says anything.
 
@@ -148,7 +158,7 @@ def unwatched(since, looks, until):
     So what it leaves open runs from its question to the end of the next one, and to the end of the time after the last.
     """
     starts = [since, *(w["t"] for w in looks)]
-    ends = [*(w.get("until", w["t"]) for w in looks), until]
+    ends = [*(w["until"] for w in looks), until]
     return max(b - a for a, b in zip(starts, ends))
 
 
@@ -157,12 +167,12 @@ def happened(d, meta, cell, lines, watch):
     fault, restored = meta["fault"], meta["restored"]
     kind = cell["fault"]
     # An answer that came after the restoration can hold what the store or the collector did then, so it says nothing of the fault.
-    inside = [w for w in watch if fault + 10 <= w["t"] <= restored and w.get("until", w["t"]) <= restored]
+    inside = [w for w in watch if fault <= w["t"] and w["until"] <= restored]
     if kind in ("store", "collector"):
         if restored - fault < FAULT_S:
             raise NoResult(f"the fault lasted {restored - fault:.0f} s and not {FAULT_S}")
         # The store says nothing while it is down, so there a failed question is the observation, and elsewhere an answer is.
-        if unwatched(fault + 10, [w for w in inside if kind == "store" or "held" in w], restored) > WATCH_GAP_S:
+        if unwatched(fault, [w for w in inside if kind == "store" or "held" in w], restored) > WATCH_GAP_S:
             raise NoResult("the store was not asked often enough during the fault")
     if kind == "store" and any("held" in w for w in inside):
         raise NoResult("the store answered while it was meant to be down")
@@ -315,7 +325,7 @@ def score(d, name):
     sent = requests(d, meta, cell)
     sure, unsettled = written(d, meta, cell, sent)
     lines = stored(d, sent)
-    watch = rows(os.path.join(d, "watch.jsonl"))
+    watch = ended(rows(os.path.join(d, "watch.jsonl")))
     happened(d, meta, cell, lines, watch)
     have, records = set(), {t: 0 for t in TENANTS}
     distinct = {t: set() for t in TENANTS}

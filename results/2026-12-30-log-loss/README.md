@@ -9,6 +9,6 @@ The request rows, ledgers and stored lines are left out because they hold 2.6 GB
 `SHA256SUMS` lists all of them.
 
 The scorer was made stricter after the run: once the store has answered, a question that fails no longer counts as watching it.
-The 15 s that may pass between two looks at the store also run to the end of the next answer now, and not to its question.
+The 15 s that may pass between two looks at the store also run to the end of the next one now, and not to its start, and they count from the start of a fault instead of its tenth second.
 The run was scored again from the same evidence, and every verdict stayed the same.
 `score.txt` came out the same to the byte.

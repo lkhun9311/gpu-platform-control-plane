@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
 import unittest.mock
@@ -518,7 +519,7 @@ class Refuses(unittest.TestCase):
         c.edit["watch.jsonl"] = lambda watch: [w | {"until": w["t"] + 0.14} if "until" in w else w for w in watch]
         with tempfile.TemporaryDirectory() as d:
             c.write(d)
-            lines, watch = s.rows(d + "/stored.jsonl"), s.rows(d + "/watch.jsonl")
+            lines, watch = s.rows(d + "/stored.jsonl"), s.ended(s.rows(d + "/watch.jsonl"))
         got = s.catch_up(c.meta, lines, watch)
         self.assertAlmostEqual(got * 100 % 10, 4, places=3)
         self.assertEqual(c.score()["catch_up_s"], round(got, 1))
@@ -584,6 +585,18 @@ class Refuses(unittest.TestCase):
         got = c.score()
         self.assertGreater(got["unsettled_requests"], sum(r["sent"] > FAULT for r in c.load.values()) - 1)
 
+    def test_a_failed_question_says_when_it_ended(self):
+        with tempfile.TemporaryDirectory() as d:
+            def refuse(query, timeout):
+                open(d + "/stop", "w").close()
+                time.sleep(0.05)
+                raise OSError("refused")
+            with unittest.mock.patch.object(client, "store", refuse):
+                client.watch(types.SimpleNamespace(out=d + "/watch", stop=d + "/stop", cell="p", flood=False))
+            [look] = s.rows(d + "/watch")
+        self.assertIn("refused", look["error"])
+        self.assertGreaterEqual(look["until"], look["t"] + 0.05)
+
     def test_a_fault_that_did_not_happen(self):
         def answers(watch):
             return [{"t": w["t"], "held": {"team-a": i}, "cutoff": w["t"] - s.FRESH_S, "old": {"team-a": i}} for i, w in enumerate(watch)]
@@ -602,6 +615,20 @@ class Refuses(unittest.TestCase):
         c = Cell("collector")
         c.edit["watch.jsonl"] = lambda w: [{"t": x["t"], "error": "timeout"} if FAULT + 60 <= x["t"] <= FAULT + 90 else x for x in w]
         self.no_result(c, "not asked often enough during the fault")
+        # An answer in the first seconds of the fault counts like one in the middle.
+        c = Cell("store")
+        first = min(w["t"] for w in c.watch() if w["t"] >= FAULT)
+        c.edit["watch.jsonl"] = lambda w: [{"t": x["t"], "until": x["t"] + 0.1, "cutoff": x["t"] - s.FRESH_S, "held": {"team-a": 1}, "old": {"team-a": 1}} if x["t"] == first else x for x in w]
+        self.no_result(c, "answered while")
+        # A failed question leaves as much open as an answer that took as long, and the next question ends one that names no end.
+        for end in ({"until": 9}, {}):
+            def slow(watch, end=end):
+                down = [x for x in watch if FAULT <= x["t"] <= RESTORED]
+                kept = [x | {k: x["t"] + v for k, v in end.items()} for x in down[::5]]
+                return sorted([*kept, *(x for x in watch if not FAULT <= x["t"] <= RESTORED)], key=lambda x: x["t"])
+            c = Cell("store")
+            c.edit["watch.jsonl"] = slow
+            self.no_result(c, "not asked often enough during the fault")
         c = Cell("collector-kill")
         c.meta["collector_restarts"] = 0
         self.no_result(c, "was not killed")
