@@ -118,5 +118,5 @@ One kind run on 2026-12-28 at 11f652444 passed all seven cells.
 - The client does not learn which replica answered, so a lost request is tied to the lost volume by its time and not by name.
 - kind runs the three replicas on one node with a CPU stub engine, so a lost node, a volume bound to one zone and a real
   engine are not covered.
-  A move to another node with its volume is [registered for EKS](2026-12-28-kind-studies-eks-registration.md) and has not run.
+  A move to another node with its volume ran on EKS on 2026-12-31 and is [a result of its own](../../../results/2026-12-31-metered-replicas-eks/README.md).
 - `hack/meter-replicas` reuses the setup of `hack/billing-e2e-kind.sh`, so its prices and rates are rehearsal values.
