@@ -457,7 +457,12 @@ var _ = Describe("sending an unanswered request again", func() {
 	for _, header := range []bool{false, true} {
 		It(fmt.Sprintf("leaves the first attempt alone when the budget is empty (header sent: %t)", header), func() {
 			wake := make(chan struct{})
-			first := newStandIn("first", 5, frozen(wake, header))
+			var once sync.Once
+			first := newStandIn("first", 5, func(w http.ResponseWriter, r *http.Request) bool {
+				// The clock starts when the engine has the request, because one started before the request can run out first on a slow machine.
+				once.Do(func() { time.AfterFunc(3*resendSoon, func() { close(wake) }) })
+				return frozen(wake, header)(w, r)
+			})
 			second := newStandIn("second", 7, nil)
 			gw := serve(ResendConfig{After: resendSoon, Share: 0.001, Burst: 1}, nil, first.URL, second.URL)
 			s.resends.left[resendKey{testTenantNS, testModel, true}] = 0
@@ -466,7 +471,6 @@ var _ = Describe("sending an unanswered request again", func() {
 				phase = phaseNoContent
 			}
 			before := resends(phase, resendNoBudget)
-			time.AfterFunc(3*resendSoon, func() { close(wake) })
 			code, got, err := post(context.Background(), gw, resendStream)
 			answeredOnce(code, got, err, first)
 			Expect(got).To(HaveSuffix("data: [DONE]\n\n"))
