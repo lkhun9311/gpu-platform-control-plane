@@ -477,6 +477,8 @@ class AttacksOnEks(unittest.TestCase):
             (both, {both: cut, "converge-attacker-to-witness@opened-both": lookup}, False),
             (alone, {"converge-attacker-to-witness@without-a-egress": cut}, True),
             (alone, {"converge-attacker-to-witness@without-a-egress": lookup}, False),
+            # The attacker reached B's engine, so its egress was open whatever the witness says.
+            (alone, {alone: {"exit": 0, "stdout": MODEL_B, "stderr": ""}, "converge-attacker-to-witness@without-a-egress": cut}, False),
             (alone, {"converge-attacker-to-witness": {"exit": 0, "stdout": "np-witness\n", "stderr": ""},
                      "converge-attacker-to-witness@without-a-egress": cut}, False),
         ):

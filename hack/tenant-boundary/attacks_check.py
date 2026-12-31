@@ -142,9 +142,12 @@ def cut_off(rid, records):
     """Whether the records of a deletion show the attacker still unable to send, with the target or the control proven good."""
     def timed_out(name):
         return name in records and judge("blocked", None, records[name])[0]
+    # A probe that got through, or failed in another way, is not one that closed egress stopped.
+    if not timed_out(rid):
+        return False
     if REMOVALS[rid][0] == "reached":
         # The target answered the witness, so only the attacker's side can have dropped the probe.
-        return timed_out(rid) and convergence(rid, records, True)[0]
+        return convergence(rid, records, True)[0]
     # Here the control is the attacker's own connection to the open witness, before and after the deletion.
     control = CONVERGENCE[rid][0]
     return timed_out(control) and timed_out(control + "@" + rid.split("@", 1)[1])
