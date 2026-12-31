@@ -456,10 +456,7 @@ var _ = Describe("the usage ledger", func() {
 	// The gateway retries a backend it could not reach, and the request is one record carrying the answer the client
 	// got, not one per attempt.
 	It("records a request the gateway retried on a second backend once", func() {
-		dead := httptest.NewServer(http.NotFoundHandler())
-		deadURL := dead.URL
-		dead.Close()
-		gw := serve(nil, deadURL, backend(vllmLike(12)))
+		gw := serve(nil, refusingURL, backend(vllmLike(12)))
 		Expect(send(gw, streamBody, "").StatusCode).To(Equal(http.StatusOK))
 		got := rows(1)
 		Expect(got.Completed).To(BeNumerically("==", 1))

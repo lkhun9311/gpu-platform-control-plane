@@ -347,10 +347,8 @@ var _ = Describe("sending an unanswered request again", func() {
 	}
 
 	It("falls back from a refused connection as before, without the budget", func() {
-		gone := httptest.NewServer(nil)
-		gone.Close()
 		second := newStandIn("second", 7, nil)
-		gw := serve(ResendConfig{After: resendNever, Share: 0.001, Burst: 1}, nil, gone.URL, second.URL)
+		gw := serve(ResendConfig{After: resendNever, Share: 0.001, Burst: 1}, nil, refusingURL, second.URL)
 		code, got, err := post(context.Background(), gw, resendStream)
 		answeredOnce(code, got, err, second)
 		Expect(s.resends.left).To(HaveEach(wholeResend))
