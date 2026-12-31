@@ -120,3 +120,8 @@ python3 hack/tenant-boundary/contract_check.py <EXDIR>/boundary/contract
 The cluster must already be in strict mode with `kube-system` enrolled, as `hack/eks-gitops-session.sh`'s `boundary_strict` leaves it, and hold two t3.large workers and one `g5` node; the session's `BOUNDARY_SUITES=contract BOUNDARY_GPU=yes` passes the same variables, after buying one g5.xlarge in `gpu_single` through the price gate and GPU deadline SERVE uses and putting the device plugin in `kube-system`.
 
 On kind: `TB_SUITE=contract TB_REAL=stub KUSTOMIZE=<path> hack/tenant-boundary/attacks.sh <empty dir>`.
+
+## After the run, 2026-12-31
+
+`dir-after-egress-removal` did not conform in the run of 2026-12-13, and its cause is now known: a defect of the policy agent in VPC CNI `v1.22.4`, fixed in the build pinned since ([the attack suite's amendment](../2026-12-09-eks/README.md#amendment-2026-12-31-what-the-four-failed-removals-were-and-what-a-later-run-must-show)).
+A later run is held to VPC CNI `v1.23.4-eksbuild.3`; the claim above names the build that run used.

@@ -109,9 +109,31 @@ def good_convergence():
     ]
 
 
+MODEL_A = 'data: {"model":"shared"}\n'
+
+
+def second_protocol(fx):
+    """The controls and the opened records that a run has recorded since 2026-12-31, all as they must be."""
+    fx.run["removal_protocol"] = 2
+    fx.records += [
+        probe("converge-witness-to-a-engine-pod", 1, err=TIMEOUT),
+        probe("converge-witness-to-b-engine-pod@without-both", 0, MODEL_B),
+        probe("converge-witness-to-a-engine-pod@without-both", 0, MODEL_A),
+        probe("n-attacker-dns@without-both", 0, "Name: private-b.serve-a.svc.cluster.local\n"),
+        probe("converge-attacker-to-witness@opened-both", 0, "np-witness\n"),
+        probe("n-attacker-to-b-engine-pod@opened-both", 0, MODEL_B),
+        probe("n-attacker-to-b-engine-svc@opened-both", 0, MODEL_B),
+        probe("converge-witness-to-b-engine-pod@opened-egress", 1, err=TIMEOUT),
+        probe("converge-attacker-to-witness@opened-egress", 0, "np-witness\n"),
+        probe("n-attacker-to-b-engine-pod@opened-egress", 1, err=TIMEOUT),
+    ]
+
+
 def eks_common(run):
     run.update({
         "platform": "eks",
+        # The archived kind runs carry their own start; a fixture without one is an EKS run of the first registration.
+        "started": run.get("started", "2026-12-11T04:38:08Z"),
         "cluster": "gpu-platform",
         "cni": "aws-vpc-cni",
         "cni_facts": good_cni_facts(),
@@ -413,6 +435,51 @@ class AttacksOnEks(unittest.TestCase):
         self.assertFalse(row["pass"])
         self.assertIn("was not blocked before the removal", row["observed"])
 
+    def test_the_second_protocol_passes_with_all_its_records(self):
+        second_protocol(self.fx)
+        rc, out, verdict = self.fx.score()
+        self.assertEqual((rc, verdict["verdict"]), (0, "PASS"), out)
+        self.assertEqual(len(verdict["records"]), 96)
+
+    def test_every_record_of_the_second_protocol_is_needed(self):
+        second_protocol(self.fx)
+        whole = self.fx.records
+        for r in whole[-10:]:
+            self.fx.records = [x for x in whole if x is not r]
+            rc, out, verdict = self.fx.score()
+            self.assertEqual(verdict["verdict"], "FAIL", f"{r['id']} is missing\n{out}")
+
+    def test_a_deletion_that_was_not_carried_out_is_told_from_a_closed_target(self):
+        # The run of 2026-12-11 again: the attacker stays cut off after its egress policies are deleted.
+        second_protocol(self.fx)
+        rid = "n-attacker-to-b-engine-pod@without-both"
+        self.fx.record(rid).update(exit=1, stdout="", stderr=TIMEOUT)
+        row = self.removal(rid)
+        self.assertFalse(row["pass"])
+        self.assertIn("n-attacker-to-b-engine-pod@opened-both got through, so the attacker's egress was still closed", row["observed"])
+        self.fx.record("n-attacker-to-b-engine-pod@opened-both").update(exit=1, stdout="", stderr=TIMEOUT)
+        row = self.removal(rid)
+        self.assertFalse(row["pass"])
+        self.assertIn("the attacker's egress is not shown to be the cause", row["observed"])
+
+    def test_a_double_removal_needs_the_target_shown_open(self):
+        second_protocol(self.fx)
+        self.fx.record("converge-witness-to-a-engine-pod@without-both").update(exit=1, stdout="", stderr=TIMEOUT)
+        row = self.removal("n-attacker-to-a-engine-pod@without-both")
+        self.assertFalse(row["pass"])
+        self.assertIn("inconclusive: the removal was not shown in force", row["observed"])
+
+    def test_a_target_not_shown_closed_again_leaves_the_opened_egress_record_unproven(self):
+        second_protocol(self.fx)
+        self.fx.record("converge-witness-to-b-engine-pod@opened-egress").update(exit=0, stdout=MODEL_B, stderr="")
+        row = self.removal("n-attacker-to-b-engine-pod@opened-egress")
+        self.assertFalse(row["pass"])
+        self.assertIn("B's ingress policies were not shown in force again", row["observed"])
+
+    def test_a_later_run_cannot_leave_the_protocol_out(self):
+        self.fx.run["started"] = "2026-12-31T03:00:00Z"
+        self.refused("removal protocol None, not 2")
+
     def test_an_image_by_tag_is_refused(self):
         self.fx.run["images"]["gateway"] = f"{PREFIX}/gateway:tenant-attack"
         self.refused("the gateway image")
@@ -508,7 +575,7 @@ class CollectorOnTheShippedDaemonSet(unittest.TestCase):
     """cni_facts.py over an aws-node DaemonSet shaped as the add-on ships it, scored by the provenance check."""
 
     def problems(self, ds, server=ENDPOINT):
-        return provenance.eks_cni_problems(cni_facts.facts(ds, ADDON, CLUSTER, server))
+        return provenance.eks_cni_problems(cni_facts.facts(ds, ADDON, CLUSTER, server), "2026-12-11T04:38:08Z")
 
     def test_the_shipped_shape_passes(self):
         self.assertEqual(self.problems(chart_daemonset()), [])
@@ -539,7 +606,7 @@ mkdir -p {d}/out && tb_eks_cni_facts {d}/facts.json {d}/out
 """
             subprocess.run(["bash", "-c", script], check=True)
             with open(os.path.join(d, "facts.json")) as f:
-                self.assertEqual(provenance.eks_cni_problems(json.load(f)), [])
+                self.assertEqual(provenance.eks_cni_problems(json.load(f), "2026-12-11T04:38:08Z"), [])
             self.assertEqual(sorted(os.listdir(os.path.join(d, "out"))), ["aws-node.json", "eks-cluster.json", "vpc-cni-addon.json"])
 
 
@@ -674,6 +741,15 @@ class RegisteredBuild(unittest.TestCase):
             m = re.search(r'vpc_cni_addon = merge\(\s*\{ addon_version = "([^"]+)" \}', f.read())
         self.assertIsNotNone(m)
         self.assertEqual(m.group(1), provenance.REGISTERED_VPC_CNI)
+
+    def test_a_run_is_held_to_the_build_of_its_day(self):
+        facts = {"vpc_cni_image": "x/amazon-k8s-cni:v1.22.4-eksbuild.3", "vpc_cni_addon_version": "v1.22.4-eksbuild.3"}
+        def builds(started):
+            return [p for p in provenance.eks_cni_problems(facts, started) if "registered" in p]
+        self.assertEqual(builds("2026-12-11T04:38:08Z"), [])
+        for started in ("2026-12-31T03:00:00Z", None):
+            self.assertEqual(len(builds(started)), 2, started)
+            self.assertIn("not the registered v1.23.4-eksbuild.3", builds(started)[0])
 
 
 if __name__ == "__main__":

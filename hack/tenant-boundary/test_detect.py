@@ -645,11 +645,13 @@ class Protections(unittest.TestCase):
 def archived():
     with open(os.path.join(HERE, "2026-12-04-attacks", "results.jsonl")) as f:
         records = {r["id"]: r for r in map(json.loads, f)}
-    # That run predates the two controls that show a one-sided removal in force.
+    # That run predates the controls that show a removal in force.
     timeout, answer = records["n-attacker-to-b-engine-pod"], records["n-probe-to-b-engine-pod"]
     peer = dict(records["n-attacker-to-peer"], stdout="np-witness\n")
     for rid, r in (("converge-witness-to-b-engine-pod", timeout), ("converge-witness-to-b-engine-pod@without-b-ingress", answer),
-                   ("converge-attacker-to-witness", timeout), ("converge-attacker-to-witness@without-a-egress", peer)):
+                   ("converge-attacker-to-witness", timeout), ("converge-attacker-to-witness@without-a-egress", peer),
+                   ("converge-witness-to-b-engine-pod@without-both", answer), ("converge-witness-to-a-engine-pod", timeout),
+                   ("converge-witness-to-a-engine-pod@without-both", records["n-probe-to-a-engine-pod"])):
         records[rid] = dict(r, id=rid)
     return records
 

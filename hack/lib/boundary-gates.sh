@@ -14,7 +14,7 @@ BOUNDARY_REGION=ap-northeast-2
 BOUNDARY_PRICE_CEILING=0.15
 BOUNDARY_MAX_T3_LARGE="${BOUNDARY_MAX_T3_LARGE:-$BOUNDARY_PRICE_CEILING}"
 # The add-on build infra/aws/cluster/eks.tf pins; check-train-session-refusals.sh holds the two equal.
-BOUNDARY_VPC_CNI_VERSION=v1.22.4-eksbuild.3
+BOUNDARY_VPC_CNI_VERSION=v1.23.4-eksbuild.3
 
 # boundary_price_gate <dir>: refuses unless exactly one On-Demand Linux t3.large price in Seoul is read and it is at most
 # BOUNDARY_MAX_T3_LARGE, itself at most the registered ceiling.
