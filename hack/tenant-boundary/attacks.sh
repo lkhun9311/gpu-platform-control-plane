@@ -694,6 +694,7 @@ closed() { # closed <command...>: waits until the command fails, or the bound pa
 # cni_state <label>: what the VPC CNI holds for the attacker, so a later reader can tell its state from a guess.
 # The agent keeps one map of allowed peers and one state per Pod and direction, and only the node's agent can show them.
 # It is evidence beside the records and decides none of them, so a failed read is written down and stops nothing.
+# The agent joins a Pod's name and namespace with an at sign, and older agents did it with a hyphen.
 cni_state() {
   local dir="$OUT/cni" label=$1 agent id
   [ "$TB_PLATFORM" = eks ] || return 0
@@ -708,10 +709,11 @@ cni_state() {
   na loaded-ebpfdata >"$WORK/ebpf" 2>&1 || echo "cni_state $label: could not list the agent's programs" >>"$LOG"
   {
     echo "taken $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    for id in $(awk '/^PinPath:/ { mine = /\/attacker-train-a_handle_egress$/ } mine && /^Map ID:/ { print $3 }' "$WORK/ebpf"); do
+    for id in $(awk '/^PinPath:/ { mine = /\/attacker[@-]train-a_handle_egress$/ } mine && /^Map ID:/ { print $3 }' "$WORK/ebpf"); do
       echo "== map $id"
       na dump-maps "$id"
     done
+    [ -n "$id" ] || echo "no map found for the attacker's egress"
   } >"$dir/$label-attacker-egress.txt" 2>&1 || echo "cni_state $label: could not dump the attacker's maps" >>"$LOG"
 }
 # Taking a policy away and allowing everything are the same thing to Kubernetes, and need not be to a CNI.
