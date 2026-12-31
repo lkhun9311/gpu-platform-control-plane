@@ -1,0 +1,32 @@
+PASS      steady
+            524 of 524 requests completed, 524 rows {'gateway-0': 197, 'gateway-1': 166, 'gateway-2': 161}, invoice RECONCILED
+PASS      move-1
+            767 of 767 requests completed, 767 rows {'gateway-0': 315, 'gateway-1': 134, 'gateway-2': 318}, invoice RECONCILED
+            ready_s 29, created_s 2, scheduled_s 2, started_s 17, reader_delay_s 0.1, detached_seen_s 14, attached_seen_s 16.2
+PASS      move-2
+            746 of 746 requests completed, 746 rows {'gateway-0': 284, 'gateway-1': 172, 'gateway-2': 290}, invoice RECONCILED
+            ready_s 26, created_s 2, scheduled_s 2, started_s 14, reader_delay_s 0.5, detached_seen_s 11, attached_seen_s 13
+PASS      move-3
+            772 of 772 requests completed, 772 rows {'gateway-0': 322, 'gateway-1': 161, 'gateway-2': 289}, invoice RECONCILED
+            ready_s 27, created_s 3, scheduled_s 3, started_s 16, reader_delay_s 0.9, detached_seen_s 12.8, attached_seen_s 15.2
+PASS      kill
+            616 of 623 requests completed, 616 rows {'gateway-0': 213, 'gateway-1': 175, 'gateway-2': 228}, invoice SETTLED
+            unaccounted: 4 cut when the process died, before the gateway could record them
+            unaccounted: 3 no answer at all, so nothing shows that a gateway served them
+PASS      replace
+            703 of 703 requests completed, 703 rows {'gateway-0': 278, 'gateway-1': 141, 'gateway-2': 284}, invoice RECONCILED
+PASS      volume-lost
+            1100 of 1100 requests completed, 1047 rows {'gateway-0': 419, 'gateway-1': 409, 'gateway-2': 219}, invoice OPEN
+            unaccounted: 53 recorded on a volume that nobody can read
+PASS      roll
+            1740 of 1740 requests completed, 1740 rows {'gateway-0': 564, 'gateway-1': 617, 'gateway-2': 559}, invoice RECONCILED
+PASS      scale-down
+            1407 of 1407 requests completed, 1346 rows {'gateway-0': 560, 'gateway-1': 561, 'gateway-2': 225}, invoice SETTLED
+            unaccounted: 61 recorded on a volume that nobody can read
+PASS      after
+            528 of 528 requests completed, 528 rows {'gateway-0': 260, 'gateway-1': 268}, invoice RECONCILED
+prediction 1: holds: a replaced replica gets its ledger volume back on another node
+prediction 2: holds: it is ready within 120 s of the deletion each time
+prediction 3: holds: every completed request whose row was not lost on purpose is on exactly one invoice
+prediction 4: holds: the seven cells of the kind run end as they did on kind
+PASS

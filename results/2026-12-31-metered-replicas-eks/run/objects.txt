@@ -1,0 +1,43 @@
+NAMESPACE                           NAME                                                                 READY   STATUS      RESTARTS   AGE     IP            NODE                                             NOMINATED NODE   READINESS GATES
+argocd                              pod/argo-cd-argocd-application-controller-0                          1/1     Running     0          30m     <ip>   node-2   <none>           <none>
+argocd                              pod/argo-cd-argocd-applicationset-controller-6dc58c5644-j6dzr        1/1     Running     0          30m     <ip>    node-1   <none>           <none>
+argocd                              pod/argo-cd-argocd-dex-server-59ff845f96-nfncv                       1/1     Running     0          30m     <ip>    node-2   <none>           <none>
+argocd                              pod/argo-cd-argocd-notifications-controller-557877dc4c-bf8g9         1/1     Running     0          30m     <ip>    node-1   <none>           <none>
+argocd                              pod/argo-cd-argocd-redis-5f8648658c-tdtrk                            1/1     Running     0          30m     <ip>   node-1   <none>           <none>
+argocd                              pod/argo-cd-argocd-repo-server-9c65c9fbc-xghff                       1/1     Running     0          30m     <ip>   node-1   <none>           <none>
+argocd                              pod/argo-cd-argocd-server-c6c4cd8bf-xmkzs                            1/1     Running     0          30m     <ip>   node-1   <none>           <none>
+billing-e2e-client                  pod/client                                                           1/1     Running     0          23m     <ip>   node-2   <none>           <none>
+billing-e2e-client                  pod/killer                                                           1/1     Running     0          14m     <ip>   node-2   <none>           <none>
+billing                             pod/billing-postgres-59b74bd7c8-5mgfm                                1/1     Running     0          24m     <ip>   node-1   <none>           <none>
+billing                             pod/mr-99f14217-after-1-nr5np                                        0/1     Completed   0          30s     <ip>   node-1   <none>           <none>
+billing                             pod/mr-99f14217-kill-1-c9xtv                                         0/1     Error       0          13m     <ip>   node-1   <none>           <none>
+billing                             pod/mr-99f14217-roll-1-tgr68                                         0/1     Completed   0          5m22s   <ip>   node-1   <none>           <none>
+billing                             pod/mr-99f14217-scale-down-1-pcj6b                                   0/1     Error       0          2m29s   <ip>    node-1   <none>           <none>
+billing                             pod/mr-99f14217-scale-down-2-cj7fg                                   0/1     Completed   0          2m4s    <ip>    node-1   <none>           <none>
+billing                             pod/mr-99f14217-volume-lost-1-kfl4r                                  0/1     Error       0          8m41s   <ip>   node-1   <none>           <none>
+control-api                         pod/control-api-58464c6fb8-9v6ww                                     1/1     Running     0          3m26s   <ip>   node-2   <none>           <none>
+control-api                         pod/postgres-5f59f66fcc-4hxm7                                        1/1     Running     0          25m     <ip>    node-1   <none>           <none>
+gpu-platform-control-plane-system   pod/gateway-0                                                        1/1     Running     0          6m54s   <ip>    node-1   <none>           <none>
+gpu-platform-control-plane-system   pod/gateway-1                                                        1/1     Running     0          7m12s   <ip>   node-1   <none>           <none>
+gpu-platform-control-plane-system   pod/gateway-redis-5b94646587-m9tmg                                   1/1     Running     0          23m     <ip>   node-1   <none>           <none>
+gpu-platform-control-plane-system   pod/gpu-platform-control-plane-controller-manager-7b54755ff4-6xdfd   1/1     Running     0          25m     <ip>   node-1   <none>           <none>
+kube-system                         pod/aws-node-2ck4k                                                   2/2     Running     0          31m     <ip>   node-1   <none>           <none>
+kube-system                         pod/aws-node-z7cq8                                                   2/2     Running     0          31m     <ip>   node-2   <none>           <none>
+kube-system                         pod/coredns-c9b8d9647-5x4ln                                          1/1     Running     0          31m     <ip>     node-2   <none>           <none>
+kube-system                         pod/coredns-c9b8d9647-vx9qm                                          1/1     Running     0          31m     <ip>    node-2   <none>           <none>
+kube-system                         pod/ebs-csi-controller-8568b5fbcd-lzbgp                              6/6     Running     0          31m     <ip>   node-2   <none>           <none>
+kube-system                         pod/ebs-csi-controller-8568b5fbcd-qznm4                              6/6     Running     0          31m     <ip>   node-1   <none>           <none>
+kube-system                         pod/ebs-csi-node-llmhd                                               3/3     Running     0          31m     <ip>   node-2   <none>           <none>
+kube-system                         pod/ebs-csi-node-rblnn                                               3/3     Running     0          31m     <ip>    node-1   <none>           <none>
+kube-system                         pod/kube-proxy-9q76s                                                 1/1     Running     0          31m     <ip>   node-1   <none>           <none>
+kube-system                         pod/kube-proxy-b87jr                                                 1/1     Running     0          31m     <ip>   node-2   <none>           <none>
+kueue-system                        pod/kueue-controller-manager-5759644bd8-4md28                        1/1     Running     0          26m     <ip>   node-2   <none>           <none>
+load-ns                             pod/qwen-billing-7cd5c657bc-pcltm                                    1/1     Running     0          25m     <ip>   node-1   <none>           <none>
+load-ns                             pod/qwen-long-6cff85c647-gktqt                                       1/1     Running     0          25m     <ip>   node-1   <none>           <none>
+
+NAMESPACE                           NAME                                     STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE   VOLUMEMODE
+billing                             persistentvolumeclaim/billing-postgres   Bound    pvc-86cd7e57-e825-4ad1-a751-bc6188d150e6   1Gi        RWO            studies-gp3    <unset>                 24m   Filesystem
+control-api                         persistentvolumeclaim/postgres           Bound    pvc-2e73d65a-613d-4aba-87e3-9f4f7b58662e   1Gi        RWO            studies-gp3    <unset>                 25m   Filesystem
+gpu-platform-control-plane-system   persistentvolumeclaim/usage-gateway-0    Bound    pvc-0863185b-2f59-497a-b6fb-f22dfc0c5346   10Gi       RWO            studies-gp3    <unset>                 23m   Filesystem
+gpu-platform-control-plane-system   persistentvolumeclaim/usage-gateway-1    Bound    pvc-d5c74fd8-e545-4a51-acda-a90b9898b6d8   10Gi       RWO            studies-gp3    <unset>                 23m   Filesystem
+gpu-platform-control-plane-system   persistentvolumeclaim/usage-gateway-2    Bound    pvc-c3b46e50-121d-48e6-8de5-c6af1102f635   10Gi       RWO            studies-gp3    <unset>                 10m   Filesystem

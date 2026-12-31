@@ -267,8 +267,9 @@ var _ = Describe("a response the gateway ends while its client is not reading", 
 		start := time.Now()
 		var got bytes.Buffer
 		buf := make([]byte, 64<<10)
-		Expect(conn.SetReadDeadline(time.Now().Add(60 * time.Second))).To(Succeed())
 		for !bytes.HasSuffix(got.Bytes(), []byte("0\r\n\r\n")) {
+			// The deadline is for one read: a loaded runner has needed more than a minute for the whole answer while bytes kept arriving.
+			Expect(conn.SetReadDeadline(time.Now().Add(60 * time.Second))).To(Succeed())
 			n, err := conn.Read(buf)
 			got.Write(buf[:n])
 			if err != nil {

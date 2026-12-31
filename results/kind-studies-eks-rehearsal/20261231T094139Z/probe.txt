@@ -1,0 +1,133 @@
+Name:          probe
+Namespace:     studies-probe
+StorageClass:  standard
+Status:        Bound
+Volume:        pvc-0c8e876f-9a5a-4ac9-9fb5-f0e1836ddf20
+Labels:        <none>
+Annotations:   pv.kubernetes.io/bind-completed: yes
+               pv.kubernetes.io/bound-by-controller: yes
+               volume.beta.kubernetes.io/storage-provisioner: rancher.io/local-path
+               volume.kubernetes.io/selected-node: studies-eks-worker
+               volume.kubernetes.io/storage-provisioner: rancher.io/local-path
+Finalizers:    [kubernetes.io/pvc-protection]
+Capacity:      1Gi
+Access Modes:  RWO
+VolumeMode:    Filesystem
+Used By:       read
+               write
+
+
+Name:             read
+Namespace:        studies-probe
+Priority:         0
+Service Account:  default
+Node:             studies-eks-control-plane/<ip>
+Start Time:       Thu, 31 Dec 2026 18:15:12 +0900
+Labels:           <none>
+Annotations:      <none>
+Status:           Succeeded
+IP:               <ip>
+IPs:
+  IP:  <ip>
+Containers:
+  probe:
+    Container ID:  containerd://66f3841d3512a9feb3f20234622a909a47bfa031e83a9b9e98549b0385923022
+    Image:         busybox:1.37.0
+    Image ID:      docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+    Port:          <none>
+    Host Port:     <none>
+    Command:
+      sh
+      -c
+      grep -qx ok /v/ok
+    State:          Terminated
+      Reason:       Completed
+      Exit Code:    0
+      Started:      Thu, 31 Dec 2026 18:15:18 +0900
+      Finished:     Thu, 31 Dec 2026 18:15:18 +0900
+    Ready:          False
+    Restart Count:  0
+    Environment:    <none>
+    Mounts:
+      /v from v (rw)
+      /var/run/secrets/kubernetes.io/serviceaccount from kube-api-access-sdd5f (ro)
+Conditions:
+  Type                        Status
+  PodReadyToStartContainers   False 
+  Initialized                 True 
+  Ready                       False 
+  ContainersReady             False 
+  PodScheduled                True 
+Volumes:
+  v:
+    Type:       PersistentVolumeClaim (a reference to a PersistentVolumeClaim in the same namespace)
+    ClaimName:  probe
+    ReadOnly:   false
+  kube-api-access-sdd5f:
+    Type:                    Projected (a volume that contains injected data from multiple sources)
+    TokenExpirationSeconds:  3607
+    ConfigMapName:           kube-root-ca.crt
+    Optional:                false
+    DownwardAPI:             true
+QoS Class:                   BestEffort
+Node-Selectors:              kubernetes.io/hostname=studies-eks-control-plane
+Tolerations:                 node.kubernetes.io/not-ready:NoExecute op=Exists for 300s
+                             node.kubernetes.io/unreachable:NoExecute op=Exists for 300s
+
+
+Name:             write
+Namespace:        studies-probe
+Priority:         0
+Service Account:  default
+Node:             studies-eks-worker/<ip>
+Start Time:       Thu, 31 Dec 2026 18:15:00 +0900
+Labels:           <none>
+Annotations:      <none>
+Status:           Succeeded
+IP:               <ip>
+IPs:
+  IP:  <ip>
+Containers:
+  probe:
+    Container ID:  containerd://edee3d699d1fff9252dcfb971b8044fdf31334b181e3ce6d111edc322f36fedf
+    Image:         busybox:1.37.0
+    Image ID:      docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+    Port:          <none>
+    Host Port:     <none>
+    Command:
+      sh
+      -c
+      echo ok >/v/ok && sync
+    State:          Terminated
+      Reason:       Completed
+      Exit Code:    0
+      Started:      Thu, 31 Dec 2026 18:15:07 +0900
+      Finished:     Thu, 31 Dec 2026 18:15:07 +0900
+    Ready:          False
+    Restart Count:  0
+    Environment:    <none>
+    Mounts:
+      /v from v (rw)
+      /var/run/secrets/kubernetes.io/serviceaccount from kube-api-access-8n259 (ro)
+Conditions:
+  Type                        Status
+  PodReadyToStartContainers   False 
+  Initialized                 True 
+  Ready                       False 
+  ContainersReady             False 
+  PodScheduled                True 
+Volumes:
+  v:
+    Type:       PersistentVolumeClaim (a reference to a PersistentVolumeClaim in the same namespace)
+    ClaimName:  probe
+    ReadOnly:   false
+  kube-api-access-8n259:
+    Type:                    Projected (a volume that contains injected data from multiple sources)
+    TokenExpirationSeconds:  3607
+    ConfigMapName:           kube-root-ca.crt
+    Optional:                false
+    DownwardAPI:             true
+QoS Class:                   BestEffort
+Node-Selectors:              kubernetes.io/hostname=studies-eks-worker
+Tolerations:                 node.kubernetes.io/not-ready:NoExecute op=Exists for 300s
+                             node.kubernetes.io/unreachable:NoExecute op=Exists for 300s
