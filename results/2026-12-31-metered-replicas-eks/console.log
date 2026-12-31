@@ -1,0 +1,87 @@
+
+===== 0. provenance (11:04:19) =====
+
+===== 3. Kueue, the CRDs and the operator (11:04:19) =====
+
+===== 4. the gateway with its usage ledger, and a key Secret that starts empty (11:05:11) =====
+
+===== 5. the tenant's policy and the stub engine (11:05:31) =====
+
+===== 6. the control API and its Postgres, with an admin account and billing's token binding (11:05:36) =====
+
+===== 7. billing's namespace, Postgres and CronJob, from the shipped manifest (11:06:24) =====
+2026-12-31T11:07:00.137Z billing schema migrated; the migrate Job ended as 1/ (succeeded/failed)
+
+===== 8. the client Pod, the tenant and its key, issued through the control API (11:07:02) =====
+
+===== 9. smoke until the gateway serves the key, then open the window (11:07:06) =====
+2026-12-31T11:07:06.624Z smoke: served on try 1
+
+===== m1. Redis, the metered replicas, and the control API pointed at each of them (11:07:06) =====
+
+===== m2. the cells: steady move-1 move-2 move-3 kill replace volume-lost roll scale-down after (11:08:15) =====
+
+===== cell steady: 0 requests of qwen-long-stub at concurrency 8 (11:08:15) =====
+2026-12-31T11:09:40.662Z steady: rating Job mr-99f14217-steady-1: 1/ (succeeded/failed)
+
+===== cell move-1: 0 requests of qwen-long-stub at concurrency 8 (11:09:51) =====
+2026-12-31T11:11:37.463Z move-1: rating Job mr-99f14217-move-1-1: 1/ (succeeded/failed)
+
+===== cell move-2: 0 requests of qwen-long-stub at concurrency 8 (11:11:48) =====
+2026-12-31T11:13:45.496Z move-2: rating Job mr-99f14217-move-2-1: 1/ (succeeded/failed)
+
+===== cell move-3: 0 requests of qwen-long-stub at concurrency 8 (11:13:56) =====
+2026-12-31T11:15:43.570Z move-3: rating Job mr-99f14217-move-3-1: 1/ (succeeded/failed)
+
+===== cell kill: 0 requests of qwen-long-stub at concurrency 8 (11:16:04) =====
+2026-12-31T11:17:39.406Z kill: rating Job mr-99f14217-kill-1: /1 (succeeded/failed)
+2026-12-31T11:18:02.869Z kill: rating Job mr-99f14217-kill-2: 1/ (succeeded/failed)
+
+===== cell replace: 0 requests of qwen-long-stub at concurrency 8 (11:18:09) =====
+2026-12-31T11:19:50.521Z replace: rating Job mr-99f14217-replace-1: 1/ (succeeded/failed)
+
+===== cell volume-lost: 0 requests of qwen-long-stub at concurrency 8 (11:20:02) =====
+2026-12-31T11:22:16.839Z volume-lost: rating Job mr-99f14217-volume-lost-1: /1 (succeeded/failed)
+
+===== cell roll: 0 requests of qwen-long-stub at concurrency 8 (11:22:28) =====
+2026-12-31T11:25:35.825Z roll: rating Job mr-99f14217-roll-1: 1/ (succeeded/failed)
+
+===== cell scale-down: 0 requests of qwen-long-stub at concurrency 8 (11:25:47) =====
+2026-12-31T11:28:28.991Z scale-down: rating Job mr-99f14217-scale-down-1: /1 (succeeded/failed)
+2026-12-31T11:28:53.912Z scale-down: rating Job mr-99f14217-scale-down-2: 1/ (succeeded/failed)
+
+===== cell after: 0 requests of qwen-long-stub at concurrency 8 (11:29:02) =====
+2026-12-31T11:30:28.424Z after: rating Job mr-99f14217-after-1: 1/ (succeeded/failed)
+2026-12-31T11:30:41.372Z record: <home>/workspace/temp/runs/meter-rehearsal/ex/eks-session-20261231T104815Z/studies/1145/run
+PASS      steady
+            524 of 524 requests completed, 524 rows {'gateway-0': 197, 'gateway-1': 166, 'gateway-2': 161}, invoice RECONCILED
+PASS      move-1
+            767 of 767 requests completed, 767 rows {'gateway-0': 315, 'gateway-1': 134, 'gateway-2': 318}, invoice RECONCILED
+            ready_s 29, created_s 2, scheduled_s 2, started_s 17, reader_delay_s 0.1, detached_seen_s 14, attached_seen_s 16.2
+PASS      move-2
+            746 of 746 requests completed, 746 rows {'gateway-0': 284, 'gateway-1': 172, 'gateway-2': 290}, invoice RECONCILED
+            ready_s 26, created_s 2, scheduled_s 2, started_s 14, reader_delay_s 0.5, detached_seen_s 11, attached_seen_s 13
+PASS      move-3
+            772 of 772 requests completed, 772 rows {'gateway-0': 322, 'gateway-1': 161, 'gateway-2': 289}, invoice RECONCILED
+            ready_s 27, created_s 3, scheduled_s 3, started_s 16, reader_delay_s 0.9, detached_seen_s 12.8, attached_seen_s 15.2
+PASS      kill
+            616 of 623 requests completed, 616 rows {'gateway-0': 213, 'gateway-1': 175, 'gateway-2': 228}, invoice SETTLED
+            unaccounted: 4 cut when the process died, before the gateway could record them
+            unaccounted: 3 no answer at all, so nothing shows that a gateway served them
+PASS      replace
+            703 of 703 requests completed, 703 rows {'gateway-0': 278, 'gateway-1': 141, 'gateway-2': 284}, invoice RECONCILED
+PASS      volume-lost
+            1100 of 1100 requests completed, 1047 rows {'gateway-0': 419, 'gateway-1': 409, 'gateway-2': 219}, invoice OPEN
+            unaccounted: 53 recorded on a volume that nobody can read
+PASS      roll
+            1740 of 1740 requests completed, 1740 rows {'gateway-0': 564, 'gateway-1': 617, 'gateway-2': 559}, invoice RECONCILED
+PASS      scale-down
+            1407 of 1407 requests completed, 1346 rows {'gateway-0': 560, 'gateway-1': 561, 'gateway-2': 225}, invoice SETTLED
+            unaccounted: 61 recorded on a volume that nobody can read
+PASS      after
+            528 of 528 requests completed, 528 rows {'gateway-0': 260, 'gateway-1': 268}, invoice RECONCILED
+prediction 1: holds: a replaced replica gets its ledger volume back on another node
+prediction 2: holds: it is ready within 120 s of the deletion each time
+prediction 3: holds: every completed request whose row was not lost on purpose is on exactly one invoice
+prediction 4: holds: the seven cells of the kind run end as they did on kind
+PASS

@@ -1,8 +1,8 @@
 # The studies that ran only on kind, repeated on EKS: registration
 
 Issue #1158, starting with the metering of three gateway replicas from #1145.
-Status: **registered, and no cell has run on EKS.**
-One paid session on 2026-12-29 ended before the first cell; [the runs](#runs) say why.
+Status: **run on EKS on 2026-12-31, and all four predictions held**; [the result](../../../results/2026-12-31-metered-replicas-eks/README.md).
+A paid session on 2026-12-29 had ended before the first cell; [the runs](#runs) say why.
 It was changed once on 2026-12-28, before any cell ran on EKS, after a code review; [the last section](#what-changed-before-any-run) says what and why.
 Any change to a prediction, a bound, a rule or the order after the first paid cell is an amendment and is written as one.
 
@@ -143,13 +143,14 @@ What stands in for EKS:
 A pass says that the study runs from the handover and that every cell can be a result.
 It is not a result, and it says nothing about how long EBS takes.
 
-Three records of 2026-12-29 and 2026-12-30 are kept under `results/kind-studies-eks-rehearsal`.
+Four records of 2026-12-29 to 2026-12-31 are kept under `results/kind-studies-eks-rehearsal`.
 
 | Record | Code | Outcome |
 |---|---|---|
 | `20261229T153518Z` | this branch with the three changes below taken out | FAIL: the study ended at the definitions after 25 s, with the conflict of run 1 |
 | `20261229T202926Z` | this branch, before its last three fixes | PASS: ten cells ran in 1336 s, each a result, and the four predictions held |
 | `20261230T003331Z` | this branch at `7385fc2c5` | PASS: ten cells ran in 1432 s, each a result, and the four predictions held |
+| `20261231T094139Z` | `dev` at `9afa2b57e` | PASS: ten cells ran, each a result, and the four predictions held; the paid run 2 started from it |
 
 The logs of a record have this machine's paths and the cluster's addresses replaced before it is sealed.
 The raw files of the cells are packed into one `cells.tar.xz` beside the verdict, and the seal covers that archive.
@@ -160,6 +161,7 @@ A cell's own seal was made before the replacement, so a record cannot be scored 
 | # | Date | Commit | Nodes | Outcome |
 |---|---|---|---|---|
 | 1 | 2026-12-29 | `d7f58e8d4` | two On-Demand `t3.large` | **no result: no cell ran** |
+| 2 | 2026-12-31 | `d98898342` | two Spot `t3.large` | **PASS**: ten cells ran and the four predictions held; [the result](../../../results/2026-12-31-metered-replicas-eks/README.md) |
 
 **Run 1 ended in the study's setup, 25 s after the study started.**
 The session's log gives the start as 12:30:58 UTC and the failure as 12:31:23 UTC.
@@ -198,7 +200,7 @@ Each joins only after its own kind run has a result on `dev`, with its own secti
 - No zone is lost, and no node outside the volumes' zone exists.
 - The engine is a stub, so nothing here is about a real model's answers or speed.
 - One replica is moved three times under one light load, so the times describe this case and are no distribution.
-- The moves have never been rehearsed, because kind cannot move a volume; the runner's steps for them were checked only against stand-ins.
+- Before run 2 the moves had never been rehearsed on EBS, because kind cannot move such a volume; the runner's steps for them were checked only against stand-ins.
 
 ## What changed before any run
 

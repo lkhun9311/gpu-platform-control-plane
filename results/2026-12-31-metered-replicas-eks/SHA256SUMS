@@ -1,0 +1,16 @@
+fcf33dfbe13c2354bf0e1b063f9fb422747a46cee00b7420bceff2b81457b345  ./billing-after-destroy.txt
+4342cbda1f581c8cf165e2029e33ddf9c726a4de7043ad2adbfd7ed8ec78ccd0  ./console.log
+1756900fe51b36da5458cf056a0a3b16a14a39e0cc812d37f85eed31b26d7677  ./run/cells.tar.xz
+ad96d6b32e6c0ec77a6c78b6a03cb0e5a8938622f3cb511f09d31149f35c5a85  ./run/cells.tsv
+b8745ed62bbb0d96a52a68485d3b1f44a2d6a93dc04ea2d6859c6664dbe155be  ./run/control-api.log
+9d9c8093aa29a42afd238da66f8aceda78cf8ab7ec3348dc024218aca5fa9dde  ./run/gateway.log
+80ff69679849760d3dab8b32a1a40893a4524f5b92c700844b5f5185a2f0123d  ./run/images.tsv
+e75d8ab4f975e5816390f189896520d7f2819c44b6ca110aea26ae87c2ab31b8  ./run/log.txt
+f5bbe59b8d7b8bb008667f03fc8c92c14728d3b047ef0cba145f0b45eef18e53  ./run/objects.txt
+51f4ab71a275d696c83c0bba5899cb1c92e8f8b40fcae8868f9f1b56bc2f3b6c  ./run/placement.json
+5e73ceff0b396152ad76f1b5fce6f184b76390d0912506cae2a031a4c5044bd4  ./run/provenance.txt
+a65a08a567d6ee21933e5eac87599d72b3c0eaf2000d29d2184045dc20c465e8  ./run/verdict.json
+9084676ee25d2d4000fbc06b9b3c393622fef8cc85d6d630f66328c2dfa3de80  ./run/verdict.txt
+50c8d3843a68d31011ccf8a4224c8265e302a1aa1d6560182d4facb9be2b3afb  ./run/volumes.tsv
+c31c441be942980ca161c6afaa157cc3efcb27d07a8edbace3ba5683df654cc5  ./session.log
+bb59b1df8be519cdba8ae8be13fbd1d8920f9c4cb86407eb293546bb2424c5e8  ./tool-versions.txt

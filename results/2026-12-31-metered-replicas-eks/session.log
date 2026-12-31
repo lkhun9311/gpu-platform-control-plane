@@ -1,0 +1,65 @@
+10:48:15Z  [session] API endpoint will admit this machine's address only (/32)
+10:48:16Z  [session] the nightly destroy workflow is disabled_manually, so its 18:00 UTC window is not enforced
+10:48:19Z  [session] STUDY=kindstudies: 1145 on 2 x t3.large (SPOT) and no GPU; bounded cost $2.4954, cap $3
+10:48:20Z  [session] STUDY=kindstudies: the rehearsal in results/kind-studies-eks-rehearsal/20261231T094139Z passed for this source (2dff14e7d001b693f7a0a86ee0a35cb7514eebe09f49d6dcb50de2449883c6ef) and from what Argo CD leaves now (925f497248cc50671ada314a7ca4932bc53f33b9906243eea41dc1e4b5e5e4f4)
+10:48:21Z  [session] the credential expires in 646 minutes, at least the 336 the session needs
+10:48:22Z  [session] t3.large Spot at most $0.0398 an hour over every zone, ceiling $0.10 (ap-northeast-2a $0.0398, ap-northeast-2b $0.0314, ap-northeast-2c $0.0357, ap-northeast-2d $0.0168)
+10:48:22Z  [session] terraform variables for every apply and destroy: -var=cpu_node_count=2 -var=node_instance_type=t3.large -var=cpu_capacity_type=SPOT
+10:48:22Z  [session] the credential expires in 646 minutes, at least the 336 the session needs; that credential is now the session's, in its environment and no profile
+10:49:02Z  [session] STUDY=kindstudies: the images of d9889834237c10f5c65b27e1ac2151854c3f9976 are in the registry
+10:49:07Z  [session] session lease armed: /gpu-platform/session-lease/eks-session-20261231T104815Z-20261231T104904Z, reaped from 2026-12-31T16:40:04Z if nothing tears down first
+10:49:07Z  [session] TTL kill switch armed: PID 4163712, fires in 296m, log <home>/workspace/temp/runs/meter-rehearsal/ex/eks-session-20261231T104815Z/ttl-kill-switch.log
+10:49:07Z  [session] terraform init (cluster)
+10:49:29Z  [session] terraform apply (cluster) -- this is where the billing starts
+10:59:45Z  [session] cluster up in 616s
+10:59:50Z  [session] terraform init + apply (argo-bootstrap): the pinned argo-cd chart, installed by its own root
+   ok   Argo CD installed by its own Terraform root
+11:00:57Z  [session] runbook: apply
+2026-12-31T11:00:57.145Z  context: gpu-platform
+2026-12-31T11:00:57.579Z  applying config/argocd/root.yaml -- the step that was missing
+   ok   all 13 Applications this repository declares exist, 13 of them created by this run
+2026-12-31T11:01:52.995Z  waiting for the automated Applications to reach Synced/Healthy
+   ok   every automated Application is Synced/Healthy, and every declared Application is still present
+2026-12-31T11:02:25.235Z  root resolved revision: 7772e79d08cdecbc5cb5477b95ceb53589ba2685 (targetRevision is the mutable branch main)
+2026-12-31T11:02:26.525Z  gpu-platform-root deploys 7772e79d08cdecbc5cb5477b95ceb53589ba2685; its history includes main's 7772e79d08cdecbc5cb5477b95ceb53589ba2685
+2026-12-31T11:02:27.377Z  gpu-platform-operator deploys a0c33e0cd73f280281ef784ba9652092a50ad543; its history includes main's 7772e79d08cdecbc5cb5477b95ceb53589ba2685
+2026-12-31T11:02:28.200Z  gpu-platform-gateway deploys a0c33e0cd73f280281ef784ba9652092a50ad543; its history includes main's 7772e79d08cdecbc5cb5477b95ceb53589ba2685
+2026-12-31T11:02:28.203Z  not waited on because they carry no automated syncPolicy, by design: gpu-platform-device-plugin gpu-platform-observability gpu-platform-samples gpu-platform-serving gpu-platform-training 
+   ok   runbook apply
+11:02:28Z  [session] runbook: seed-key
+2026-12-31T11:02:28.230Z  context: gpu-platform
+   ok   created gateway-api-keys with one key for tenant-a (recorded in seeded-key.txt)
+   ok   runbook seed-key
+11:02:29Z  [session] runbook: verify
+2026-12-31T11:02:29.537Z  context: gpu-platform
+2026-12-31T11:02:29.960Z  probing gateway-c6764f4d5-dnk75 through a port-forward (the image is distroless, so exec cannot help)
+2026-12-31T11:02:30.490Z     forwarding 127.0.0.1:36737 -> 8080 and 127.0.0.1:32977 -> 8081
+2026-12-31T11:02:31.294Z     readyz=200  bad-key request=401  real-key request=403
+   ok   a bad key is refused with 401
+   ok   a key from the Secret is accepted and refused by tenant policy (403): authentication reached the key store. Not proof of serving
+   ok   runbook verify
+11:02:32Z  [session] kindstudies: 2 Ready nodes with the EBS driver share a zone
+   ok   kindstudies: a claim that names no class got a volume from studies-gp3, and a Pod wrote to it
+   ok   kindstudies: what Argo CD deployed is gone, and the studies install their own
+11:04:19Z  [session] study 1145: at most 10320 s
+   ok   study 1145: PASS; 4 predictions held
+   ok   study 1145: volume <volume-id> of the claim in gpu-platform-control-plane-system control-api billing load-ns billing-e2e-client deleted
+   ok   study 1145: volume <volume-id> of the claim in gpu-platform-control-plane-system control-api billing load-ns billing-e2e-client deleted
+   ok   study 1145: volume <volume-id> of the claim in gpu-platform-control-plane-system control-api billing load-ns billing-e2e-client deleted
+   ok   study 1145: volume <volume-id> of the claim in gpu-platform-control-plane-system control-api billing load-ns billing-e2e-client deleted
+   ok   study 1145: volume <volume-id> of the claim in gpu-platform-control-plane-system control-api billing load-ns billing-e2e-client deleted
+   ok   study 1145: volume <volume-id> of the claim in gpu-platform-control-plane-system control-api billing load-ns billing-e2e-client deleted
+   ok   study 1145: volume <volume-id> of the claim in gpu-platform-control-plane-system control-api billing load-ns billing-e2e-client deleted
+   ok   kindstudies: volume <volume-id> of the claim in studies-probe gpu-platform-control-plane-system control-api billing load-ns billing-e2e-client deleted
+   ok   kindstudies: volume <volume-id> of the claim in studies-probe gpu-platform-control-plane-system control-api billing load-ns billing-e2e-client deleted
+   ok   kindstudies: volume <volume-id> of the claim in studies-probe gpu-platform-control-plane-system control-api billing load-ns billing-e2e-client deleted
+   ok   kindstudies: volume <volume-id> of the claim in studies-probe gpu-platform-control-plane-system control-api billing load-ns billing-e2e-client deleted
+   ok   kindstudies: volume <volume-id> of the claim in studies-probe gpu-platform-control-plane-system control-api billing load-ns billing-e2e-client deleted
+   ok   kindstudies: volume <volume-id> of the claim in studies-probe gpu-platform-control-plane-system control-api billing load-ns billing-e2e-client deleted
+   ok   kindstudies: volume <volume-id> of the claim in studies-probe gpu-platform-control-plane-system control-api billing load-ns billing-e2e-client deleted
+11:32:59Z  [session] destroy: argo-bootstrap, then cluster
+   ok   kindstudies: no volume of the studies' claims is left
+   ok   nothing of this session's that charges remains: no EKS cluster, instance, NAT gateway, EIP, volume, ASG, load balancer, cluster log group, GPU deadline schedule or EFS file system
+11:44:43Z  [session] session lease removed
+11:44:43Z  [session] kill switch disarmed: destroy returned zero, every residue query was answered, and none found this session's resources
+11:44:43Z  [session] evidence in <home>/workspace/temp/runs/meter-rehearsal/ex/eks-session-20261231T104815Z
