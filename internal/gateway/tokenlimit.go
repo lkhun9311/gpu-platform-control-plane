@@ -218,17 +218,20 @@ func tokenKey(prefix, tenant string) string {
 // Budget implements TokenLimiter on the shared store, and by the failure policy while Redis cannot answer.
 func (l *redisLimiter) Budget(ctx context.Context, tenant string, rate TokenRate) (bool, time.Duration, error) {
 	res, err := l.runDecision(ctx, tokenBudgetScript, tokenKey(l.prefix, tenant), int64(rate.PerMinute), 0, rate.Policy, rate.Edit)
-	switch {
-	case err != nil:
+	if err != nil {
 		return false, 0, err
-	case res != nil:
+	}
+	allowed, wait, err := false, time.Duration(0), ErrRateLimitUnavailable
+	if l.policy == RedisFailureLocal {
+		// Asked also when Redis decides, because an edit has to reach this budget when it is made.
+		// An outage long after a cut would otherwise find it refilled at the old rate for all of that time.
+		allowed, wait, err = l.localTokens.Budget(ctx, tenant, rate)
+	}
+	if res != nil {
 		return res[0] == 1, time.Duration(res[1]) * time.Microsecond, nil
 	}
 	redisDegraded.WithLabelValues(string(l.policy)).Inc()
-	if l.policy == RedisFailureLocal {
-		return l.localTokens.Budget(ctx, tenant, rate)
-	}
-	return false, 0, ErrRateLimitUnavailable
+	return allowed, wait, err
 }
 
 // Charge implements TokenLimiter on the shared store.

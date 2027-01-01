@@ -745,6 +745,23 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 		Expect(allowed).To(BeFalse(), "the budget that decides in the outage never saw the 1200 tokens")
 	})
 
+	// Mutation that turns this red: ask the replica's own budget only when Redis did not answer.
+	It("refills the replica's own budget at the rate of an edit that Redis was asked about", func() {
+		p := newSwitchProxy(redisAddr)
+		l := newTestRedisLimiter(p.addr(), uniquePrefix(), RedisFailureLocal, 500*time.Millisecond)
+		now := time.Now()
+		l.localTokens.now = func() time.Time { return now }
+		old, cut := TokenRate{PerMinute: 600, Policy: "p", Edit: 1}, TokenRate{PerMinute: 60, Policy: "p", Edit: 2}
+		Expect(l.Charge(ctx, "a", old, 1200)).To(Succeed())
+		_, _, err := l.Budget(ctx, "a", cut)
+		Expect(err).NotTo(HaveOccurred())
+		now = now.Add(2 * time.Minute)
+		p.setCut(true)
+		allowed, _, err := l.Budget(ctx, "a", cut)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(allowed).To(BeFalse(), "a debt of 600 takes ten minutes at 60 and would be paid after one at 600")
+	})
+
 	It("gives a tenant one full minute again when Redis lost its data", func() {
 		e := newTokenEngine(0)
 		f := newFleet(e.url, redisAddr, RedisFailureClosed, nil)
