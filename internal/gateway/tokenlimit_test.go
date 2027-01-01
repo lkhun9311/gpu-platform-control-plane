@@ -283,6 +283,23 @@ var _ = Describe("the policy's token rate in one process", func() {
 		Expect(held).To(Equal([]bool{true, true}))
 	})
 
+	// The store forgets a budget that is full again, so a charge that comes after a pause makes a new one.
+	// Mutation that turns this red: charge at the rate the request arrived under.
+	It("starts a forgotten budget at the rate in force when a request from before the edit ends", func() {
+		e := newTokenEngine(0)
+		s, url := serve(e, 600, 0)
+		m := newTokenBudgets()
+		now := time.Now()
+		m.now = func() time.Time { return now }
+		s.tokens = hookedTokens{TokenLimiter: m,
+			onBudget: func() { setTokenPolicy(s, "vision-policy", 60, 0, 0) },
+			onCharge: func() { now = now.Add(2 * idleSweepEvery) },
+		}
+		Expect(ask(url, tokenBody("hi", 100, true)).code).To(Equal(http.StatusOK))
+		s.tokens = m
+		Expect(ask(url, tokenBody("hi", 100, true)).limited()).To(BeTrue(), "100 tokens are more than the minute of 60 that the edit left")
+	})
+
 	// Mutation that turns this red: keep the slot of a request the budget refused.
 	It("gives the slot of a refused request back", func() {
 		e := newTokenEngine(0)

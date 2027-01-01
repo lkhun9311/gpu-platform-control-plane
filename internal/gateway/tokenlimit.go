@@ -133,7 +133,7 @@ func (t *tokenBudgets) Budget(_ context.Context, tenant string, perMinute int32)
 }
 
 // Charge implements TokenLimiter.
-// It leaves the rate alone, because the request may have arrived under a policy that has been edited since.
+// It leaves the rate of a budget it finds alone, because only a question puts an edited rate into force.
 func (t *tokenBudgets) Charge(_ context.Context, tenant string, perMinute int32, tokens int64) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -144,7 +144,7 @@ func (t *tokenBudgets) Charge(_ context.Context, tenant string, perMinute int32,
 // tokenBudgetScript is tokenBudgets in one step that Redis runs to completion, on Redis's own clock, for the reasons tokenBucketScript gives.
 //
 // A call that asks writes only when it puts an edited rate into force, so asking costs Redis a read.
-// A call that charges keeps the stored rate, because its request may have arrived under a policy that has been edited since.
+// A call that charges keeps the stored rate and names one only for a key that has expired.
 // The key expires once the debt is paid and the minute is full, and a missing key reads as full, so expiry forgives nothing.
 //
 // KEYS[1] is the tenant's hash; ARGV[1] is the rate per minute and ARGV[2] the tokens to charge, or 0 to ask.
@@ -286,6 +286,18 @@ func (u *usageTrace) metered(policy *platformv1.GPUQuotaPolicy) *usageTrace {
 	return u
 }
 
+// tokenRateNow is the rate the tenant's policy sets at this moment, or the one the request arrived under when there is none to read.
+//
+// A store that has forgotten a full budget makes a new one at the rate a charge names.
+// Under the rate from before an edit, a lowered limit would start with the old minute's tokens.
+func (s *Server) tokenRateNow(ctx context.Context, tenant string, arrived int32) int32 {
+	policy, err := s.policyForTenant(ctx, tenant)
+	if err != nil || policy.Spec.TokensPerMinute <= 0 {
+		return arrived
+	}
+	return policy.Spec.TokensPerMinute
+}
+
 // chargeTokens charges the request that just ended with the engine's count, the one its usage row holds.
 //
 // It must run before the request's slot is given back, which is what bounds the overshoot.
@@ -302,7 +314,8 @@ func (s *Server) chargeTokens(ctx context.Context, u *usageTrace, tenant string,
 		result = "charged"
 		// A count of nothing is charged already, and the store reads zero as a question.
 		if tokens := r.InputTokens + r.OutputTokens; tokens > 0 {
-			if err := s.tokens.Charge(context.WithoutCancel(ctx), tenant, perMinute, tokens); err != nil {
+			ctx := context.WithoutCancel(ctx)
+			if err := s.tokens.Charge(ctx, tenant, s.tokenRateNow(ctx, tenant, perMinute), tokens); err != nil {
 				result = "lost"
 				log.FromContext(ctx).Error(err, "the shared token budget was not charged for a served request", "tokens", tokens)
 			}
