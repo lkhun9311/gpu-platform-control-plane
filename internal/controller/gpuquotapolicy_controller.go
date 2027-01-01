@@ -420,6 +420,7 @@ func (r *GPUQuotaPolicyReconciler) admittingCondition(ctx context.Context, polic
 func reportServingCaps(status *platformv1.GPUQuotaPolicyStatus, policy *platformv1.GPUQuotaPolicy) {
 	status.MaxOutputTokens = policy.Spec.MaxOutputTokens
 	status.MaxOpenRequests = policy.Spec.MaxOpenRequests
+	status.TokensPerMinute = policy.Spec.TokensPerMinute
 }
 
 // setQuotaPhase updates the phase and bumps lastTransitionTime only when the phase changes.

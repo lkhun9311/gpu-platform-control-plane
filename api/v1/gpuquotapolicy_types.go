@@ -112,6 +112,23 @@ type GPUQuotaPolicySpec struct {
 	// +optional
 	MaxOpenRequests int32 `json:"maxOpenRequests,omitempty"`
 
+	// tokensPerMinute is the rate at which this tenant may use tokens, prompt and output together, over every gateway replica that shares a store.
+	//
+	// It is a budget of one minute's tokens that refills at this rate.
+	// A request is served while the budget is above zero and is charged when it ends, with the engine's own count, which is also what its usage record holds.
+	// So the requests that are open when the budget runs out take it below zero, and the tenant waits until that is refilled too.
+	// Set maxOpenRequests and maxOutputTokens beside it, because together with the longest prompt they bound how far below zero it goes.
+	//
+	// The gateway answers one more with a 429, the code token_limited and a Retry-After that says when the budget is above zero again.
+	// A response for which the engine gave no count is charged nothing, as its usage record holds no tokens.
+	//
+	// While the shared store does not answer, the gateway's --rate-limit-redis-failure-policy decides, as it does for rateLimit.
+	//
+	// It is optional: without it no tokens are counted against the tenant.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	TokensPerMinute int32 `json:"tokensPerMinute,omitempty"`
+
 	// trainingQuota, when true, also publishes this tenant's GPU ceiling as a Kueue ClusterQueue for training admission.
 	//
 	// Training GPU quota then lives in Kueue rather than the namespace ResourceQuota, so the same GPUs are not counted twice.
@@ -209,6 +226,10 @@ type GPUQuotaPolicyStatus struct {
 	// A smaller --tenant-max-inflight on the gateway still holds, and the controller cannot see that flag.
 	// +optional
 	MaxOpenRequests int32 `json:"maxOpenRequests,omitempty"`
+
+	// tokensPerMinute is the token rate of the generation in observedGeneration, and absent when it sets none.
+	// +optional
+	TokensPerMinute int32 `json:"tokensPerMinute,omitempty"`
 
 	// conditions represent the current state of the GPUQuotaPolicy resource.
 	//

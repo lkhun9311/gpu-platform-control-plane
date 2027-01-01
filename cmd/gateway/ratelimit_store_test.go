@@ -84,8 +84,11 @@ func TestInstallRateLimiterRefusesWhatItCannotMean(t *testing.T) {
 	badPolicy.redis.FailurePolicy = "open"
 	noTimeout := redisFlags()
 	noTimeout.redis.Timeout = 0
+	noColon := redisFlags()
+	noColon.redis.KeyPrefix = "app"
 	for name, f := range map[string]rateLimitFlags{
-		"unknown store": unknown, "no address": noAddr, "unknown policy": badPolicy, "zero timeout": noTimeout,
+		"key prefix without its colon": noColon,
+		"unknown store":                unknown, "no address": noAddr, "unknown policy": badPolicy, "zero timeout": noTimeout,
 	} {
 		if _, err := installRateLimiter(&gateway.Server{}, f, gateway.AdmissionOff); err == nil {
 			t.Errorf("%s: the gateway would have started", name)

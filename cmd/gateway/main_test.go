@@ -120,7 +120,7 @@ func TestNewAdmitterFixedSpacing(t *testing.T) {
 }
 
 // Two deployments on one Redis must not share in-flight slots, and the in-flight keys must not overlap the rate limit's.
-// Mutations that turn this red: drop the default-prefix refusal, or the overlap refusal.
+// Mutations that turn this red: drop the default-prefix refusal, the overlap refusal, or the token budgets' keys from it.
 func TestCheckInflightKeyPrefix(t *testing.T) {
 	for _, c := range []struct {
 		name, rateLimit, inflight string
@@ -131,6 +131,10 @@ func TestCheckInflightKeyPrefix(t *testing.T) {
 		{"rate limit moved, in-flight left at its default", "team-a:ratelimit:", gateway.DefaultInflightKeyPrefix, false},
 		{"in-flight prefix begins the rate limit's", "team-a:ratelimit:", "team-a:", false},
 		{"rate limit prefix begins the in-flight one", gateway.DefaultRedisKeyPrefix, gateway.DefaultRedisKeyPrefix + "inflight:", false},
+		{"in-flight prefix is the token budgets'", "app:", "app.tokens:", false},
+		{"in-flight prefix begins the token budgets'", "app:", "app.", false},
+		{"token budgets' prefix begins the in-flight one", "app:", "app.tokens:inflight:", false},
+		{"in-flight prefix beside the token budgets'", "app:", "app.inflight:", true},
 		{"empty", gateway.DefaultRedisKeyPrefix, "", false},
 	} {
 		if err := checkInflightKeyPrefix(c.rateLimit, c.inflight); (err == nil) != c.ok {
