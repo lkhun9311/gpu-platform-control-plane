@@ -730,42 +730,20 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 		Expect(left(f, testTenant)).To(BeNumerically("==", 100_000-60), "the first charge met the outage and the second did not")
 	})
 
-	// The replica's own budget decides from the failure until Redis has answered a decision, so that budget must see every charge too.
-	// A cooldown of zero is the other half of an outage: Redis is asked again, and has not answered yet.
-	// Mutations that turn this red: charge the replica's own budget only when Redis failed, only inside the cooldown, or always.
-	DescribeTable("charges the budget that decides during an outage, also when Redis takes the charge",
-		func(cooldown time.Duration) {
-			p := newSwitchProxy(redisAddr)
-			l := newTestRedisLimiter(p.addr(), uniquePrefix(), RedisFailureLocal, 500*time.Millisecond)
-			l.cooldown = cooldown
-			allowed := func() bool {
-				GinkgoHelper()
-				ok, _, err := l.Budget(ctx, "a", aMinute(600))
-				Expect(err).NotTo(HaveOccurred())
-				return ok
-			}
-			p.setCut(true)
-			Expect(allowed()).To(BeTrue(), "the replica's own budget is full")
-			p.setCut(false)
-			Expect(l.Charge(ctx, "a", aMinute(600), 1200)).To(Succeed())
-			Expect(admin.HGet(ctx, tokenKey(l.prefix, "a"), "tokens").Float64()).To(BeNumerically("==", -600), "charged once")
-			p.setCut(true)
-			Expect(allowed()).To(BeFalse(), "the budget that decides never saw the 1200 tokens")
-			Expect(l.localTokens.budgets["a"].tokens).To(BeNumerically("~", -600, 50), "charged once")
-
-			// Redis decides again, and from then on it alone is charged.
-			p.setCut(false)
-			l.mu.Lock()
-			l.openUntil = time.Time{}
-			l.mu.Unlock()
-			Expect(allowed()).To(BeFalse(), "Redis holds the same debt")
-			Expect(l.down.Load()).To(BeFalse())
-			Expect(l.Charge(ctx, "a", aMinute(600), 6000)).To(Succeed())
-			Expect(l.localTokens.budgets["a"].tokens).To(BeNumerically("~", -600, 50), "a charge after the outage went to both")
-		},
-		Entry("inside the cooldown", time.Hour),
-		Entry("after the cooldown, before Redis has answered a decision", time.Duration(0)),
-	)
+	// A request can be let in by the replica's own budget while the breaker says that Redis is well, when its failure comes after the recovery.
+	// Mutations that turn this red: charge the replica's own budget only when Redis failed, or only while the breaker says so.
+	It("charges the replica's own budget also when Redis is well and takes the charge", func() {
+		p := newSwitchProxy(redisAddr)
+		l := newTestRedisLimiter(p.addr(), uniquePrefix(), RedisFailureLocal, 500*time.Millisecond)
+		Expect(l.Charge(ctx, "a", aMinute(600), 1200)).To(Succeed())
+		Expect(l.down.Load()).To(BeFalse())
+		Expect(admin.HGet(ctx, tokenKey(l.prefix, "a"), "tokens").Float64()).To(BeNumerically("==", -600), "charged once")
+		Expect(l.localTokens.budgets["a"].tokens).To(BeNumerically("~", -600, 50), "charged once")
+		p.setCut(true)
+		allowed, _, err := l.Budget(ctx, "a", aMinute(600))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(allowed).To(BeFalse(), "the budget that decides in the outage never saw the 1200 tokens")
+	})
 
 	It("gives a tenant one full minute again when Redis lost its data", func() {
 		e := newTokenEngine(0)

@@ -238,10 +238,10 @@ func (l *redisLimiter) Budget(ctx context.Context, tenant string, rate TokenRate
 // It does not move the breaker either way, so an outage begins and ends with a decision, as the gauge says.
 // It is not tried again, because a call that timed out may have been charged.
 //
-// Under the local policy this replica's own budget decides from a failure until Redis has answered a decision.
-// So it is charged for the whole of that time, also when Redis took the charge, and a charge Redis did not take goes there at any time.
+// Under the local policy this replica's own budget is charged as well, whether Redis took the charge or not.
+// A request can be let in by either budget, and a failure that comes late does not show in the breaker, so nothing here could tell which one it was.
 // Each budget sees a request once.
-// The replica's own keeps its debt when the outage ends, and pays it with time like any other, so a second outage soon after does not start with a full minute.
+// The replica's own sees only what this replica served, so it holds no tenant back before a shared one that kept its data would, and an outage starts with what was used.
 func (l *redisLimiter) Charge(ctx context.Context, tenant string, rate TokenRate, tokens int64) error {
 	callCtx, cancel := context.WithTimeout(ctx, l.timeout)
 	defer cancel()
@@ -251,9 +251,7 @@ func (l *redisLimiter) Charge(ctx context.Context, tenant string, rate TokenRate
 	if err != nil {
 		redisErrors.Inc()
 	}
-	// down is read after the call, so an outage that began during it counts.
-	// It is not the breaker's cooldown, because decisions are still local after that until Redis has answered one.
-	if l.policy == RedisFailureLocal && (err != nil || l.down.Load()) {
+	if l.policy == RedisFailureLocal {
 		_ = l.localTokens.Charge(ctx, tenant, rate, tokens)
 	}
 	return err
