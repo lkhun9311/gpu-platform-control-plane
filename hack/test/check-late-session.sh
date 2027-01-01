@@ -69,7 +69,7 @@ session() {
   : >"$calls"
   rm -rf "$work/ex/run"
   out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" LAB_ACCOUNT=111122223333 STATE_BUCKET=stub-state STATE_KMS=stub-key \
-    GPUAAS_LAB_ENV=/nonexistent SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=late LATE_CONFIRM=2xg5.xlarge TTL_MINUTES=655 EXDIR="$work/ex/run" "$@" \
+    GPUAAS_LAB_ENV=/nonexistent SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=late LATE_CONFIRM=2xg5.xlarge TTL_MINUTES=661 EXDIR="$work/ex/run" "$@" \
     timeout 60 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
   watchdog="$(cat "$work/ex/run/ttl.pid" 2>/dev/null || true)"
@@ -90,7 +90,7 @@ session() {
 session "without the session's confirmation" "SESSION_CONFIRM=yes is required" SESSION_CONFIRM=
 session "without the study's confirmation" "STUDY=late needs LATE_CONFIRM=2xg5.xlarge" LATE_CONFIRM=
 session "with a yes that names no purchase" "STUDY=late needs LATE_CONFIRM=2xg5.xlarge" LATE_CONFIRM=yes
-session "with a short TTL" "needs TTL_MINUTES of at least 655" TTL_MINUTES=654
+session "with a short TTL" "needs TTL_MINUTES of at least 661" TTL_MINUTES=660
 session "with KEEP_UP" "refuses KEEP_UP=yes" KEEP_UP=yes
 session "with SERVE" "would buy GPUs twice" SERVE=yes TTL_MINUTES=700
 session "with a higher price ceiling" "is not a lower price" LATE_MAX_PRICE=0.69

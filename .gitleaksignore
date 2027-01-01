@@ -20,3 +20,9 @@
 # Not a secret: the kind rehearsal of the pool study creates the gateway's key Secret with the literal placeholder=nobody.
 # The rule matches the Secret's name, gateway-api-keys, followed by that word.
 931a725a94589f61752e715cefc21c67a877381a:hack/eks-serve/pool-study/rehearse-kind.sh:generic-api-key:123
+
+# The wrong answers run on two A10Gs (2027-01-01): the public tokenizer files' sha256.
+d881b8486ee7fc57804f13e437f0f54212626495:results/2027-01-01-wrong-answers-eks/run/files-wrong-cal.json:generic-api-key:7
+d881b8486ee7fc57804f13e437f0f54212626495:results/2027-01-01-wrong-answers-eks/run/files-wrong-cal.json:generic-api-key:8
+d881b8486ee7fc57804f13e437f0f54212626495:results/2027-01-01-wrong-answers-eks/run/files-wrong.json:generic-api-key:7
+d881b8486ee7fc57804f13e437f0f54212626495:results/2027-01-01-wrong-answers-eks/run/files-wrong.json:generic-api-key:8
