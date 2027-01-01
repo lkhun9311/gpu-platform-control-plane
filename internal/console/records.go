@@ -58,6 +58,7 @@ func (s *Server) recordRoutes() map[string]http.HandlerFunc {
 		tenantsPath + "/{tenant}/training-jobs": s.record(ofTenant(s.passOn("training-jobs"))),
 		tenantsPath + "/{tenant}/queues":        s.record(ofTenant(s.passOn("queues"))),
 		tenantsPath + "/{tenant}/quota":         s.record(ofTenant(s.passOn("quota"))),
+		tenantsPath + "/{tenant}/usage/panel":   s.record(ofTenant(s.usagePanel)),
 	}
 }
 
