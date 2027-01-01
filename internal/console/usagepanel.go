@@ -219,10 +219,20 @@ func (s *Server) usagePanel(ctx context.Context, sess session, _ caller, r *http
 // requestRate is how many requests a minute the rate limit let through, counted when it did.
 // The gateway's count of all requests would miss a stream that is still open and hold requests that never reached the limit.
 // The tenant's name passed tenantName, so it cannot end the label's value.
+//
+// A tenant's first request creates its series, and a rate over a series that was never seen at 0 misses what it began with.
+// So a series that is younger than the window counts with its whole value.
+// Young means that its replica was scraped before the window without it, or started inside the window.
+// A replica that was only not scraped for a while keeps an old series, whose value is the traffic of its whole life.
 func (s *Server) requestRate(ctx context.Context, tenant string) (*panelRate, error) {
 	window := "[" + strconv.Itoa(int(rateWindow/time.Second)) + "s]"
 	out := panelRate{WindowSeconds: int(rateWindow / time.Second)}
-	admitted, err := s.instant(ctx, `60 * sum(rate(gpuaas_gateway_rate_admitted_total{tenant="`+tenant+`"}`+window+`))`)
+	before := " offset " + strings.Trim(window, "[]")
+	count := `gpuaas_gateway_rate_admitted_total{tenant="` + tenant + `"}`
+	young := `last_over_time(` + count + window + `) unless ` + count + before +
+		` and ignoring(tenant) (gpuaas_gateway_ratelimit_redis_available` + before +
+		` or last_over_time(process_start_time_seconds` + window + `) > time() - ` + strconv.Itoa(out.WindowSeconds) + `)`
+	admitted, err := s.instant(ctx, `60 * sum((`+young+`) / `+strconv.Itoa(out.WindowSeconds)+` or rate(`+count+window+`))`)
 	if err != nil {
 		return nil, err
 	}

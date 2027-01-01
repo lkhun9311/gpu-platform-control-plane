@@ -85,7 +85,7 @@ func recordRig(t *testing.T) (*rig, *recordSources) {
 		"/invoices/team-a/charged": says(`{"tenant":"team-a","chargedUsd":"401.20","invoices":24,"notCounted":1,"through":"2026-12-25T00:00:00Z","surprise":"` + hidden + `"}`),
 		prometheusQueryPath: func(w http.ResponseWriter, r *http.Request) {
 			one := `{"metric":{},"value":[1,"42.5"]}`
-			if strings.Contains(r.FormValue("query"), "redis_available") {
+			if strings.Contains(r.FormValue("query"), "min_over_time") {
 				one = "" // The gateway replicas share one count.
 			}
 			says(`{"status":"success","data":{"resultType":"vector","result":[`+one+`]}}`)(w, r)

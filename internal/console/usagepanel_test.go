@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -73,8 +74,14 @@ func TestTheUsagePanelHoldsEachSourcesFigures(t *testing.T) {
 		}
 	}
 	query, _ := url.QueryUnescape(asked)
-	if one := `60 * sum(rate(gpuaas_gateway_rate_admitted_total{tenant="team-a"}[120s]))`; !strings.Contains(query, one) {
-		t.Errorf("the rate's query is not %s: %s", one, query)
+	// What the query answers is tested by promtool, so the file it reads must hold the query that is asked.
+	rules, err := os.ReadFile("../../config/prometheus/gateway_rules_test.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, one, _ := strings.Cut(string(rules), "expr: &requestRate '")
+	if one, _, _ = strings.Cut(one, "'"); one == "" || !strings.Contains(query, one) {
+		t.Errorf("the rate's query is not the tested %q: %s", one, query)
 	}
 }
 
@@ -166,7 +173,7 @@ func TestARateOfReplicasThatCountApartSaysSo(t *testing.T) {
 	} {
 		var asked string
 		s.answers[prometheusQueryPath] = func(w http.ResponseWriter, req *http.Request) {
-			if q := req.FormValue("query"); strings.Contains(q, "redis_available") {
+			if q := req.FormValue("query"); strings.Contains(q, "min_over_time") {
 				asked = q
 				c.apart(w, req)
 				return
