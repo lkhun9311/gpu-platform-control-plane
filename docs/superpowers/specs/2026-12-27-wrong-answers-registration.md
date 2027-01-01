@@ -297,10 +297,10 @@ The table is for Spot; what On-Demand changes is under the fourth attempt.
 | Engine starts | 14, of which two are for the answer set |
 | GPU minutes expected, for each of the two nodes | 90 |
 | GPU minutes at every bound | 307 |
-| Smallest `TTL_MINUTES` | 494 |
+| Smallest `TTL_MINUTES` | 493 |
 | NAT traffic | 51 GB, $3.01 |
 | Cost expected, with three hours of cluster | $5.97 |
-| Cost with every bound reached at the ceiling | $13.95 |
+| Cost with every bound reached at the ceiling | $13.94 |
 | Cap | $14 |
 
 An engine start is expected to take 140 s, as in the pool study with a larger model.
@@ -329,7 +329,7 @@ The gateway of the paid run comes from the deploy branch, so this change is prom
 The paid run, after the owner's approval of that run:
 
 ```sh
-AWS_PROFILE=<the lab profile> SESSION_CONFIRM=yes STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge-ondemand TTL_MINUTES=494 hack/eks-gitops-session.sh
+AWS_PROFILE=<the lab profile> SESSION_CONFIRM=yes STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge-ondemand TTL_MINUTES=493 hack/eks-gitops-session.sh
 ```
 
 ## The first attempt, 2026-12-28
@@ -411,5 +411,5 @@ The next attempt starts again from the first repetition, and no cell of this one
 It ended before a GPU was bought, in the check of what the cluster shows without one.
 The engine's Pod existed, and the tenant's quota still counted no GPU 8 s later, where the five earlier sessions whose records are kept had read one.
 The check read the quota once, so it could not tell a late count from a missing one.
-It now waits up to 330 s for the count and refuses the session when it does not come, which raises the smallest `TTL_MINUTES` from 488 to 494.
+It now waits up to 330 s for the count and refuses the session when it does not come, which raises the smallest `TTL_MINUTES` from 488 to 493.
 No cell ran, so nothing the predictions rest on was seen.
