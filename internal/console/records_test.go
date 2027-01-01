@@ -92,6 +92,7 @@ func recordRig(t *testing.T) (*rig, *recordSources) {
 			}
 			says(`{"status":"success","data":{"resultType":"matrix","result":[`+strings.Join([]string{
 				series(`"__name__":"gpuaas_gateway_rate_admitted_total","tenant":"team-a"`, "900", "985"),
+				series(`"__name__":"gpuaas_gateway_rate_admitted_total"`, "0", "0"),
 				series(`"__name__":"gpuaas_gateway_ratelimit_redis_available"`, "1", "1"), series(`"__name__":"process_start_time_seconds"`, "1000", "1000"),
 			}, ",")+`]}}`)(w, r)
 		},

@@ -36,7 +36,7 @@ func every(started float64, counts ...float64) []scrape {
 	var out []scrape
 	for i, count := range counts {
 		if !math.IsNaN(count) {
-			out = append(out, scrape{at: float64(600 - 30*(len(counts)-1-i)), started: started, admitted: count, counted: true, shared: 1})
+			out = append(out, scrape{at: float64(600 - 30*(len(counts)-1-i)), started: started, admitted: count, counted: true, counts: true, shared: 1})
 		}
 	}
 	return out
@@ -52,7 +52,8 @@ func changed(scrapes []scrape, change func(i int, one *scrape)) []scrape {
 // The window is 480 to 600.
 //
 // Mutations that turn it red: leave out a start as a point; take a lower start difference, or any, for a restart; let the count alone say what a restart is;
-// take an old count whole; divide by the window although the count rose over longer; call a count with nothing to compare with 0.
+// take an old count whole; divide by the window although the count rose over longer; call a count with nothing to compare with 0;
+// take a gateway that does not count for one that let nothing through.
 func TestARateFollowsTheCountFromOneKnownPointToTheNext(t *testing.T) {
 	restart := func(at int, started float64) func(int, *scrape) {
 		return func(i int, one *scrape) {
@@ -61,6 +62,7 @@ func TestARateFollowsTheCountFromOneKnownPointToTheNext(t *testing.T) {
 			}
 		}
 	}
+	older := func(_ int, one *scrape) { one.counted, one.counts = false, false }
 	for name, c := range map[string]struct {
 		replicas [][]scrape
 		want     float64 // NaN is a rate that is not known.
@@ -102,6 +104,9 @@ func TestARateFollowsTheCountFromOneKnownPointToTheNext(t *testing.T) {
 		"the same before the window":                  {[][]scrape{changed(every(385, 60, 60, 60, 60, 60, 60, 60, 60), restart(1, 390))}, 0},
 		"a last scrape as the window began":           {[][]scrape{every(0, 5, nan, nan, nan, nan)}, nan},
 		"no replica":                                  {nil, nan},
+		// An upgrade is under way, and nobody knows what the old replica let through.
+		"a replica from before the counter":       {[][]scrape{every(0, 10, 25, 40, 55, 70), changed(every(0, 0, 0, 0, nan, nan), older)}, nan},
+		"a replica from before the counter, gone": {[][]scrape{every(0, 10, 25, 40, 55, 70), changed(every(0, 0, 0, nan, nan, nan, nan, nan, nan), older)}, 30},
 	} {
 		got := nan
 		if p := rateOf(c.replicas, 480).PerMinute; p != nil {
@@ -265,7 +270,7 @@ func TestTheScrapesOfAReplicaAreJoinedByTheirMoment(t *testing.T) {
 		s.answers[prometheusQueryPath] = says(`{"status":"success","data":{"resultType":"matrix","result":[` + series + `]}}`)
 	}
 	answer(g(sharedMetric, "a", "", `[1,"1"],[2,"0"]`) + "," + g(startMetric, "a", "", `[1,"0.5"],[2,"0.5"]`) + "," +
-		g(admittedMetric, "a", `,"tenant":"team-a"`, `[2,"7"]`) + "," + g(aloneMetric, "a", `,"policy":"local"`, `[2,"3"]`) + "," +
+		g(admittedMetric, "a", `,"tenant":"team-a"`, `[2,"7"]`) + "," + g(admittedMetric, "a", "", `[2,"0"]`) + "," + g(aloneMetric, "a", `,"policy":"local"`, `[2,"3"]`) + "," +
 		g(sharedMetric, "b", "", `[1,"0"],[2,"0"]`) + "," + g(aloneMetric, "b", `,"policy":"closed"`, `[1,"9"]`) + "," +
 		// The second scrape of b has no start time, and billing is no gateway.
 		g(startMetric, "b", "", `[1,"0"]`) + "," + g(startMetric, "billing", "", `[1,"0"]`))
@@ -277,7 +282,7 @@ func TestTheScrapesOfAReplicaAreJoinedByTheirMoment(t *testing.T) {
 	if len(got) != 2 || len(got[0]) != 2 || len(got[1]) != 1 {
 		t.Fatalf("the scrapes are %+v", got)
 	}
-	if one := got[0][1]; one != (scrape{at: 2, started: 0.5, admitted: 7, counted: true, shared: 0, alone: 3}) {
+	if one := got[0][1]; one != (scrape{at: 2, started: 0.5, admitted: 7, counted: true, counts: true, shared: 0, alone: 3}) {
 		t.Errorf("the second scrape of a is %+v", one)
 	}
 	if one := got[0][0]; one != (scrape{at: 1, started: 0.5, shared: 1}) {
@@ -319,7 +324,7 @@ func TestTheRateIsNotKnownWhileAGatewayDoesNotAnswer(t *testing.T) {
 	gateway := func(pod string, last, tried int) string {
 		const job = "gateway"
 		return strings.Join([]string{line(sharedMetric, pod, job, "", "1", 405, last), line(startMetric, pod, job, "", "1000", 405, last),
-			line(admittedMetric, pod, job, `,"tenant":"team-a"`, "7", 405, last), line(triedMetric, pod, job, "", "1", 405, tried)}, ",")
+			line(admittedMetric, pod, job, "", "0", 405, last), line(admittedMetric, pod, job, `,"tenant":"team-a"`, "7", 405, last), line(triedMetric, pod, job, "", "1", 405, tried)}, ",")
 	}
 	for name, c := range map[string]struct {
 		series string
@@ -365,7 +370,7 @@ func TestALateScrapeDoesNotLowerTheRate(t *testing.T) {
 			return fmt.Sprintf(`{"metric":{"__name__":"%s","pod":"a"%s},"values":[%s]}`, name, extra, strings.Join(values, ","))
 		}
 		s.answers[prometheusQueryPath] = says(`{"status":"success","data":{"resultType":"matrix","result":[` + series(sharedMetric, "", ones) + "," +
-			series(startMetric, "", starts) + "," + series(admittedMetric, `,"tenant":"team-a"`, counts) + `]}}`)
+			series(startMetric, "", starts) + "," + series(admittedMetric, "", ones) + "," + series(admittedMetric, `,"tenant":"team-a"`, counts) + `]}}`)
 		if p := get[usagePanel](r, panelPath).Rate.Value; p == nil || p.PerMinute == nil || math.Abs(*p.PerMinute-60) > 0.01 {
 			t.Errorf("%v s late: the rate is %+v, want 60", late, p)
 		}

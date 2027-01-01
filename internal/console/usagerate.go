@@ -58,6 +58,8 @@ type scrape struct {
 	// admitted is the tenant's requests the limit let through since the process started, and counted whether it has such a count yet.
 	admitted float64
 	counted  bool
+	// counts is whether the gateway counts such requests at all, which one from before the counter does not.
+	counts bool
 	// shared is 0 on a replica that counts in its own memory, by its settings or while Redis is away.
 	shared float64
 	// alone is how often the replica decided by itself because Redis was away.
@@ -142,6 +144,8 @@ func (s *Server) gatewayScrapes(ctx context.Context, tenant string, now time.Tim
 				byReplica[key][at] = one
 			}
 			switch {
+			case name == admittedMetric && series.Metric["tenant"] == "":
+				one.counts = true
 			case name == admittedMetric:
 				one.admitted, one.counted = value, true
 			case name == startMetric:
@@ -217,6 +221,7 @@ func rateOf(replicas [][]scrape, from float64) panelRate {
 		alone = alone || decided > 0 || !sure
 		for _, one := range inside {
 			counted = counted || one.counted
+			known = known && one.counts
 			alone = alone || one.shared < 1 && !one.closed
 		}
 		// A process that restarted had a full bucket of its own too.

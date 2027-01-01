@@ -241,6 +241,10 @@ var (
 		[]string{"tenant"},
 	)
 
+	// An idle gateway has no series of a tenant, and neither has one from before this counter, whose requests nobody counts here.
+	// The series without a tenant is there from the start and stays 0, so a reader can tell the two apart while an upgrade replaces the replicas.
+	_ = rateAdmitted.WithLabelValues("")
+
 	// redisSeconds is one shared-limiter script call's latency, failures included, because a timeout is the latency an outage adds.
 	redisSeconds = promauto.With(metrics.Registry).NewHistogram(
 		prometheus.HistogramOpts{
