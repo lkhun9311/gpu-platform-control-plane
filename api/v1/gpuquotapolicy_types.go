@@ -80,6 +80,38 @@ type GPUQuotaPolicySpec struct {
 	// +optional
 	RateLimit *GPUQuotaRateLimit `json:"rateLimit,omitempty"`
 
+	// maxOutputTokens is the most output tokens one request of this tenant may ask for, over all the completions it asks for.
+	//
+	// The gateway refuses a request that asks for more with a 400 that names the cap, and no engine sees it.
+	// It reads max_tokens and max_completion_tokens, and a request that sends both is held to the larger.
+	// A limit that is not a whole number of at least 1 is refused too, because an engine may read it as another number than the gateway does.
+	//
+	// A request that sends no limit, or null, is not refused: the gateway writes the cap into it as max_tokens.
+	// Without that, leaving the field out would ask for as much as the engine allows.
+	//
+	// The request's n multiplies its output, so each completion may ask for the cap divided by n, rounded down.
+	//
+	// It is optional: without it the gateway passes a request's own limit on untouched.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	MaxOutputTokens int32 `json:"maxOutputTokens,omitempty"`
+
+	// maxOpenRequests is the most requests of this tenant that may be at an engine at once, over every gateway replica that shares a store.
+	//
+	// The gateway answers one more with a 429 and the code inflight_limited.
+	// When the gateway's --tenant-max-inflight flag also caps the tenant, the smaller of the two holds.
+	//
+	// Lowering it ends no request: new ones are refused until fewer than the new cap are open.
+	// A request that was sent while the tenant had no cap at all is not counted, so the first cap holds fully once those have ended.
+	// On the shared store a tenant's first cap can also be answered 503 for one lease, as after a restart of the store that lost its data.
+	//
+	// While the gateway cannot count, because its store does not answer or cannot hold a cap, a tenant with this cap is refused with a 503 and never served uncounted.
+	//
+	// It is optional: without it only the flag applies.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	MaxOpenRequests int32 `json:"maxOpenRequests,omitempty"`
+
 	// trainingQuota, when true, also publishes this tenant's GPU ceiling as a Kueue ClusterQueue for training admission.
 	//
 	// Training GPU quota then lives in Kueue rather than the namespace ResourceQuota, so the same GPUs are not counted twice.
@@ -165,6 +197,18 @@ type GPUQuotaPolicyStatus struct {
 	// lastTransitionTime is the time the phase last changed.
 	// +optional
 	LastTransitionTime *metav1.Time `json:"lastTransitionTime,omitempty"`
+
+	// maxOutputTokens is the output cap of the generation in observedGeneration, and absent when it sets none.
+	//
+	// The gateway applies the caps of the tenant's oldest policy, in any phase, so those of a second policy for the tenant are reported here and not applied.
+	// +optional
+	MaxOutputTokens int32 `json:"maxOutputTokens,omitempty"`
+
+	// maxOpenRequests is the cap on open requests of the generation in observedGeneration, and absent when it sets none.
+	//
+	// A smaller --tenant-max-inflight on the gateway still holds, and the controller cannot see that flag.
+	// +optional
+	MaxOpenRequests int32 `json:"maxOpenRequests,omitempty"`
 
 	// conditions represent the current state of the GPUQuotaPolicy resource.
 	//
