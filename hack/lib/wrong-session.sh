@@ -7,7 +7,7 @@
 # The session holds only the calls; what they do is here, so that hack/test/check-wrong-session.sh can run it against stubs.
 # It uses the session's die, log, ok and bad, its lease and deadlines, and the training session's gates and scale-down.
 #
-#   WRONG_CONFIRM    2xg5.xlarge: SESSION_CONFIRM says that money may be spent, and this says on what
+#   WRONG_CONFIRM    2xg5.xlarge-spot or 2xg5.xlarge-ondemand: SESSION_CONFIRM says that money may be spent, and this says on what and how it is bought
 #   WRONG_MAX_PRICE  lowers the registered ceiling of a node's hour, and never raises it
 #   WRONG_COST_CAP   lowers the registered ceiling of the session's bounded cost, and never raises it
 
@@ -29,7 +29,16 @@ wrong_below() { awk -v p="$1" -v c="$2" 'BEGIN { exit !(p ~ /^[0-9]+(\.[0-9]+)?$
 # wrong_settings: the budgets and the ceilings, from cells.py's own bounds.
 wrong_settings() {
   local plan
-  WRONG_TYPE=g5.xlarge WRONG_PRICE_CEILING=0.75 WRONG_CAP=14
+  # Each way of buying has its own ceiling and cap, so an approval of one never covers the price of the other.
+  WRONG_TYPE=g5.xlarge
+  case "${WRONG_CONFIRM:-}" in
+    "2x$WRONG_TYPE-spot") WRONG_CAPACITY=SPOT WRONG_PRICE_CEILING=0.75 WRONG_CAP=14 ;;
+    "2x$WRONG_TYPE-ondemand") WRONG_CAPACITY=ON_DEMAND WRONG_PRICE_CEILING=1.24 WRONG_CAP=19 ;;
+    *)
+      echo "needs WRONG_CONFIRM=2x$WRONG_TYPE-spot or 2x$WRONG_TYPE-ondemand, which names the two nodes and how they are bought; it is '${WRONG_CONFIRM:-}'"
+      return 1
+      ;;
+  esac
   plan="$(python3 -B hack/wrong-answers/cells.py budget 2>&1)" && [[ "$plan" =~ ^[0-9]+\ [0-9]+$ ]] || {
     echo "could not read the cells' bounds: ${plan:0:200}"
     return 1
@@ -56,11 +65,19 @@ wrong_expected_minutes() { echo $(((WRONG_EXPECTED_S + 59) / 60 + 12)); }
 # wrong_money WHEN: the price now and the quota's room now, each refusing what it cannot read.
 wrong_money() {
   local price quota vcpu
-  price="$(train_spot_price_gate "$REGION" "$WRONG_TYPE" "$WRONG_MAX_PRICE")" || { echo "$price"; return 1; }
+  if [[ "$WRONG_CAPACITY" == SPOT ]]; then
+    price="$(train_spot_price_gate "$REGION" "$WRONG_TYPE" "$WRONG_MAX_PRICE")" || { echo "$price"; return 1; }
+  else
+    price="$(train_price_gate "$REGION" "$WRONG_TYPE" "$WRONG_MAX_PRICE")" || { echo "$price"; return 1; }
+  fi
   vcpu="$(aws ec2 describe-instance-types --region "$REGION" --instance-types "$WRONG_TYPE" \
     --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text 2>&1)"
   [[ "$vcpu" =~ ^[1-9][0-9]*$ ]] || { echo "could not read $WRONG_TYPE's default vCPU: ${vcpu:0:200}"; return 1; }
-  quota="$(train_spot_quota_gate "$REGION" $((vcpu * 2)))" || { echo "$quota"; return 1; }
+  if [[ "$WRONG_CAPACITY" == SPOT ]]; then
+    quota="$(train_spot_quota_gate "$REGION" $((vcpu * 2)))" || { echo "$quota"; return 1; }
+  else
+    quota="$(train_quota_gate "$REGION" $((vcpu * 2)))" || { echo "$quota"; return 1; }
+  fi
   printf '%s: %s; %s\n' "$1" "$price" "$quota" | tee -a "$EXDIR/wrong-price.txt"
 }
 
@@ -72,8 +89,6 @@ wrong_gates() {
   why="$(wrong_settings)" || die "STUDY=wronganswers: $why"
   # Called again in this shell, because the substitution above kept what it set.
   wrong_settings
-  [[ "${WRONG_CONFIRM:-}" == 2xg5.xlarge ]] ||
-    die "STUDY=wronganswers needs WRONG_CONFIRM=2xg5.xlarge, which names the two Spot nodes it buys; it is '${WRONG_CONFIRM:-}'"
   [[ -z "${SERVE:-}${TRAIN:-}" ]] || die "STUDY=wronganswers with SERVE or TRAIN would buy GPUs twice under one deadline; run one"
   [[ "${KEEP_UP:-}" != yes ]] || die "STUDY=wronganswers refuses KEEP_UP=yes: a cluster left up is one a later session would find"
   for v in WRONG_REHEARSAL WRONG_REHEARSAL_REPS WRONG_STUB_IMAGE WRONG_CLIENT_IMAGE; do
@@ -92,7 +107,7 @@ wrong_gates() {
   total="$(wrong_cost "$WRONG_MAX_PRICE" "$WRONG_GPU_MIN" $((TTL_MINUTES + KILL_DESTROY_MINUTES)))"
   wrong_below "$total" "$WRONG_COST_CAP" ||
     die "STUDY=wronganswers: every deadline at the ceiling costs \$$total, above the cap of \$$WRONG_COST_CAP; lower TTL_MINUTES or WRONG_MAX_PRICE"
-  log "STUDY=wronganswers: 2 x $WRONG_TYPE on Spot for at most $WRONG_GPU_MIN min; bounded cost \$$total, cap \$$WRONG_COST_CAP; about $(wrong_expected_minutes) min of GPUs are expected"
+  log "STUDY=wronganswers: 2 x $WRONG_TYPE as $WRONG_CAPACITY for at most $WRONG_GPU_MIN min; bounded cost \$$total, cap \$$WRONG_COST_CAP; about $(wrong_expected_minutes) min of GPUs are expected"
   for t in python3 git timeout gh java docker jq openssl tar; do
     command -v "$t" >/dev/null 2>&1 || die "STUDY=wronganswers needs $t"
   done
@@ -125,7 +140,7 @@ wrong_gates() {
   git archive "$head" "${WRONG_SOURCE[@]}" | tar -x -C "$src" || die "STUDY=wronganswers could not stage its source from $head"
   WRONG_COMMIT="$head"
   # Passed to every apply and destroy of the cluster root, the watchdog's included, so each plans the same groups.
-  TF_TRAIN_VARS="-var=cpu_node_count=2 -var=gpu_node_instance_type=$WRONG_TYPE -var=gpu_max_nodes=2 -var=gpu_capacity_type=SPOT"
+  TF_TRAIN_VARS="-var=cpu_node_count=2 -var=gpu_node_instance_type=$WRONG_TYPE -var=gpu_max_nodes=2 -var=gpu_capacity_type=$WRONG_CAPACITY"
   # train_down releases the group these name.
   TRAIN_GROUP=gpu
   TRAIN_INSTANCE_TYPE="$WRONG_TYPE"
@@ -181,11 +196,14 @@ wrong_run() {
     bad "wronganswers: the watchdog fires in ${left_min} min and the GPUs need $WRONG_GPU_MIN and ten to spare; raise TTL_MINUTES"
     return 1
   fi
-  # A recommendation to move would replace a node in the middle of a cell (hack/lib/capacity-rebalance.sh).
-  # shellcheck source=hack/lib/capacity-rebalance.sh
-  . hack/lib/capacity-rebalance.sh
-  why="$(rebalance_off "$CLUSTER" "$TRAIN_GROUP" "$EXDIR/capacity-rebalance.txt")" || { bad "wronganswers: $why; nothing is bought"; return 1; }
-  ok "$why"
+  # A recommendation to move would replace a Spot node in the middle of a cell (hack/lib/capacity-rebalance.sh).
+  # On-Demand has nothing to rebalance.
+  if [[ "$WRONG_CAPACITY" == SPOT ]]; then
+    # shellcheck source=hack/lib/capacity-rebalance.sh
+    . hack/lib/capacity-rebalance.sh
+    why="$(rebalance_off "$CLUSTER" "$TRAIN_GROUP" "$EXDIR/capacity-rebalance.txt")" || { bad "wronganswers: $why; nothing is bought"; return 1; }
+    ok "$why"
+  fi
   TTL_ROLE_ARN="${TTL_ROLE_ARN:-$(ttl_role_from_state)}"
   export TTL_ROLE_ARN
   # shellcheck source=hack/lib/gpu-ttl.sh
@@ -216,7 +234,7 @@ wrong_run() {
     return 1
   }
   awk '{print $2}' <<<"$ids" >>"$GPU_INSTANCES_FILE"
-  # A Spot node can be taken back and replaced within minutes, so the runner holds every cell to these two machines.
+  # A node can be taken back or fail and be replaced within minutes, so the runner holds every cell to these two machines.
   # shellcheck disable=SC2046 # one argument per node
   WRONG_NODES="$(paid_phase node-uids $(($(phase_mono) + SESSION_CALL)) wrong_node_uids $(awk '{print $1}' <<<"$ids"))" || {
     bad "S0: $WRONG_NODES; nothing is measured and the nodes are released now"

@@ -15,7 +15,7 @@ A real engine could name the expected revision and hold other weights, and nobod
 
 ## Setting
 
-- Two `g5.xlarge` on Spot, one A10G each, in one EKS cluster, with the repository's own operator, gateway and control API.
+- Two `g5.xlarge`, on Spot until 2027-01-01 and On-Demand since (see the fourth attempt), one A10G each, in one EKS cluster, with the repository's own operator, gateway and control API.
 - One tenant, one deployment with one replica under one served name, vLLM 0.27.1 as the operator renders it with `rollout: Surge`.
 - The tenant's quota is two GPUs, one for each card.
 - Every release and rollback goes through `ModelReleaseService`, as the tenant's own admin.
@@ -224,7 +224,7 @@ The share of wrong answers is of the answers, and a failed request is none.
 - The runner stops at the first cell that is no result and buys no further cell.
 - A refuted cell is a result, and the study goes on.
 - A repetition starts only when the time left holds all its bounds.
-- A Spot node that is taken back or replaced ends the study before the next cell, and nothing is bought On-Demand in its place.
+- A node that is taken back or replaced ends the study before the next cell, and nothing is bought in its place.
 
 ## What the outside review asked for
 
@@ -288,6 +288,7 @@ May not be claimed:
 
 From `cells.py budget` and `hack/lib/wrong-session.sh`.
 The expected case takes $0.6211 an hour for a node, the quote recorded on 2026-12-26, and the worst case the registered ceiling.
+The table is for Spot; what On-Demand changes is under the fourth attempt.
 
 | | Value |
 |---|---|
@@ -328,7 +329,7 @@ The gateway of the paid run comes from the deploy branch, so this change is prom
 The paid run, after the owner's approval of that run:
 
 ```sh
-AWS_PROFILE=<the lab profile> SESSION_CONFIRM=yes STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge TTL_MINUTES=488 hack/eks-gitops-session.sh
+AWS_PROFILE=<the lab profile> SESSION_CONFIRM=yes STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge-ondemand TTL_MINUTES=488 hack/eks-gitops-session.sh
 ```
 
 ## The first attempt, 2026-12-28
@@ -375,3 +376,32 @@ Spot for a g5.xlarge was $0.7014 an hour in the dearest zone, above the ceiling 
 The ceiling is now $0.75, approved by the owner before the next attempt, and the cap of $14 stays.
 At $0.70 an hour the expected case costs about $6.2.
 The ceiling limits what is spent and takes part in no verdict, so the cells, the predictions and the scorer are unchanged.
+
+## The fourth attempt, 2027-01-01
+
+It bought two g5.xlarge Spot nodes and ran 13 of the 24 cells before one node was taken back during `r2-clean-rollback`, 45 minutes after the scale-up.
+The study stopped there, as registered.
+
+| Cell | First repetition | Second repetition |
+|---|---|---|
+| `stale` | holds | holds |
+| `cut` | holds | holds |
+| `rollback` | holds | holds |
+| `stale-acted` | holds | holds |
+| `clean-release` | holds | holds |
+| `rollback-acted` | holds | holds |
+| `clean-rollback` | holds | no result: a node was taken back |
+
+None of the seven predictions is decided by it, because each needs its three repetitions.
+
+The owner approved On-Demand for the next attempt, before it started and after these 13 verdicts were seen.
+The way the nodes are bought takes part in no verdict, so the cells, the predictions and the scorer are unchanged.
+The next attempt starts again from the first repetition, and no cell of this one is added to it.
+
+| | On-Demand |
+|---|---|
+| List price of a node's hour, read on 2027-01-01 | $1.237 |
+| Ceiling of a node's hour | $1.24 |
+| Cost expected, with three hours of cluster | $7.82 |
+| Cost with every bound reached at the ceiling | $18.94 |
+| Cap | $19 |
