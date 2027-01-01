@@ -18,6 +18,12 @@ public class JdbcTenantBudgets implements TenantBudgets {
         this.jdbc = jdbc;
     }
 
+    /** The tenant's own row, because a budget that is not there has none to lock; rows that refer to the tenant can still be added. */
+    @Override
+    public void hold(String tenant) {
+        jdbc.sql("SELECT 1 FROM tenants WHERE id = ? FOR NO KEY UPDATE").param(tenant).query(Integer.class).optional();
+    }
+
     @Override
     public Optional<TenantBudgetUseCase.Budget> find(String tenant) {
         return jdbc.sql("SELECT tenant_id, monthly_usd, set_at FROM tenant_budgets WHERE tenant_id = ?")

@@ -113,6 +113,7 @@ func recordRig(t *testing.T) (*rig, *recordSources) {
 	t.Cleanup(s.prometheus.Close)
 	r := newRig(t, func(c *Config) {
 		c.PrometheusURL = s.prometheus.URL
+		c.Evidence.GatewayNamespace = "gw"
 		c.Evidence.Billing = incident.Endpoint{URL: s.billing.URL, Authorization: "Bearer " + billingToken}
 	})
 	rest := r.api.Config.Handler

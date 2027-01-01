@@ -4,7 +4,7 @@ import type { CacheUse, UsagePanel as Panel } from "../api/compute-types";
 import type { RequestRecord } from "../api/types";
 import { fmtUsdText } from "../money";
 import { fmtDay, fmtShortWhen } from "../time";
-import { LEVEL_TONE, cacheOf, fmtShare, hitRate, levelOf, shareOf, type Level } from "../usage-panel";
+import { LEVEL_TONE, cacheOf, fmtShare, hitRate, levelOf, shareOf, shareOfText, type Level } from "../usage-panel";
 import { usePoll } from "../usePoll";
 import { ErrorState, Facts, LoadingState, NotKnown, SourceLine, StatusPill, Term, Updated, answered, fmtInt } from "./common";
 
@@ -141,13 +141,14 @@ function budgetRow(p: Panel): Row {
   const charged = p.charged.value;
   const amount = charged?.chargedUsd ?? null;
   const limit = budget?.monthlyUsd ?? null;
-  const spent = amount === null ? (charged === null ? "charge not known" : "nothing charged yet") : `${fmtUsdText(amount)}${limit === null ? " charged" : ""}`;
+  // An invoice that is not final, or that reaches into another month, may hold a charge of this one.
+  const none = charged === null ? "charge not known" : charged.notCounted > 0 ? `no final amount yet, ${invoices(charged.notCounted)} not counted` : "nothing charged yet";
+  const spent = amount === null ? none : `${fmtUsdText(amount)}${limit === null ? " charged" : ""}`;
   const of = limit === null ? (budget === null ? ", budget not known" : `. ${NO_LIMIT}`) : amount === null ? `, budget ${fmtUsdText(limit)}` : ` of ${fmtUsdText(limit)}`;
   return {
     name: "Budget of this month",
     value: `${spent}${of}`,
-    // The numbers are for the bar and its state only, and the amounts stay the text they came as.
-    share: amount === null || limit === null ? null : shareOf(Number(amount), Number(limit)),
+    share: shareOfText(amount, limit),
     words: BUDGET_WORDS,
     hint: `Starts anew on ${fmtShortWhen(p.to)} UTC. No request is refused or slowed by it.`,
     missing: (
@@ -230,12 +231,13 @@ export function UsagePanel({ api, tenant }: { api: ConsoleApi; tenant: string })
 
 // UsageBrief is the same in one line for each figure, for beside a chat.
 // replies holds the usage records of each ended reply, and undefined for a reply whose record has not come.
-export function UsageBrief({ api, tenant, replies }: { api: ConsoleApi; tenant: string; replies: (RequestRecord[] | undefined)[] }) {
+// lost counts the replies that ended before their id came, so a record of them can exist and cannot be asked for.
+export function UsageBrief({ api, tenant, replies, lost = 0 }: { api: ConsoleApi; tenant: string; replies: (RequestRecord[] | undefined)[]; lost?: number }) {
   const poll = usePoll((signal) => api.getUsagePanel(tenant, signal), PANEL_POLL_MS, `usage-panel:${tenant}`);
   const p = poll.data?.data;
   return (
     <aside className="usage-brief" aria-label="Usage">
-      <Session replies={replies} />
+      <Session replies={replies} lost={lost} />
       {/* The chat works without these, so a failure is one line here and never stands in its way. */}
       {poll.error && <p className="sub">The limits and the budget are not known now.</p>}
       {p && (
@@ -263,7 +265,7 @@ const sumTold = (records: RequestRecord[], f: (r: RequestRecord) => number | nul
     return a === null || v === null ? null : a + v;
   }, 0);
 
-function Session({ replies }: { replies: (RequestRecord[] | undefined)[] }) {
+function Session({ replies, lost }: { replies: (RequestRecord[] | undefined)[]; lost: number }) {
   const records = replies.flatMap((r) => r ?? []);
   const waiting = replies.filter((r) => r === undefined).length;
   const cache = cacheOf(records);
@@ -285,6 +287,11 @@ function Session({ replies }: { replies: (RequestRecord[] | undefined)[] }) {
       {waiting > 0 && (
         <p className="sub">
           {fmtInt(waiting)} {waiting === 1 ? "reply has" : "replies have"} no usage record yet and {waiting === 1 ? "is" : "are"} not in these.
+        </p>
+      )}
+      {lost > 0 && (
+        <p className="sub">
+          {fmtInt(lost)} {lost === 1 ? "message" : "messages"} ended before the gateway answered. {lost === 1 ? "It" : "They"} may have used tokens that are not in these.
         </p>
       )}
     </>

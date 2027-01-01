@@ -74,7 +74,7 @@ type Config struct {
 	ControlAPIURL string
 	// ControlAPIPlaintext accepts http to a control API that is not on this machine.
 	ControlAPIPlaintext bool
-	// KubernetesURL and PrometheusURL are read for platform administrators only; empty leaves the screen without a source.
+	// KubernetesURL and PrometheusURL are read for platform administrators only, except for a tenant's own request rate; empty leaves the screen without a source.
 	KubernetesURL string
 	PrometheusURL string
 	// GatewayURL is where the playground's chats go; empty leaves the playground out.

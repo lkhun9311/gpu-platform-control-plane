@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.deser.std.NumberDeserializers;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
 import io.github.lkhun9311.gpuaas.controlapi.tenant.port.TenantBudgetUseCase;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.io.IOException;
 import java.math.BigDecimal;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -26,7 +27,7 @@ public class TenantBudgetController {
      * @param monthlyUsd null takes the budget away, so it is required: a missing or misspelled field must not be read as that null
      */
     public record SetBudget(
-            @JsonProperty(required = true) @JsonDeserialize(using = Amount.class) BigDecimal monthlyUsd) {}
+            @Schema(types = {"number", "null"}) @JsonProperty(required = true) @JsonDeserialize(using = Amount.class) BigDecimal monthlyUsd) {}
 
     /** Jackson reads a blank string and the text "null" as null, and either would then take the budget away. */
     static final class Amount extends StdDeserializer<BigDecimal> {

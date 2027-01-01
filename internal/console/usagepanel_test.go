@@ -74,14 +74,8 @@ func TestTheUsagePanelHoldsEachSourcesFigures(t *testing.T) {
 		}
 	}
 	query, _ := url.QueryUnescape(asked)
-	// What the query answers is tested by promtool, so the file it reads must hold the query that is asked.
-	rules, err := os.ReadFile("../../config/prometheus/gateway_rules_test.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, one, _ := strings.Cut(string(rules), "expr: &requestRate '")
-	if one, _, _ = strings.Cut(one, "'"); one == "" || !strings.Contains(query, one) {
-		t.Errorf("the rate's query is not the tested %q: %s", one, query)
+	if one := rateQuery("gw", "team-a"); !strings.Contains(query, one) {
+		t.Errorf("the rate's query is not %s: %s", one, query)
 	}
 }
 
@@ -184,10 +178,21 @@ func TestARateOfReplicasThatCountApartSaysSo(t *testing.T) {
 		if state := [2]bool{got.Value != nil, got.Value != nil && got.Value.CountedApart}; state != c.want {
 			t.Errorf("%s: has a value and counts apart %v, want %v", name, state, c.want)
 		}
-		alone := `sum(increase(gpuaas_gateway_ratelimit_degraded_decisions_total{policy="local"}[120s])) > 0`
-		over := "min_over_time(gpuaas_gateway_ratelimit_redis_available[120s])"
-		if want := "count(" + over + ") > 1 and (min(" + over + ") < 1 or " + alone + ")"; asked != want {
+		if want := apartQuery("gw"); asked != want {
 			t.Errorf("%s: asked %q, want %q", name, asked, want)
+		}
+	}
+}
+
+// What the queries answer is tested by promtool (hack/check-gateway-monitoring.sh), so the file it reads must hold the queries that are asked.
+func TestTheQueriesOfTheRateAreTheTestedOnes(t *testing.T) {
+	tests, err := os.ReadFile("../../config/prometheus/gateway_rules_test.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, query := range map[string]string{"requestRate": rateQuery("gw", "team-a"), "countedApart": apartQuery("gw")} {
+		if want := "expr: &" + name + " '" + query + "'\n"; !strings.Contains(string(tests), want) {
+			t.Errorf("gateway_rules_test.yaml does not hold %s", want)
 		}
 	}
 }

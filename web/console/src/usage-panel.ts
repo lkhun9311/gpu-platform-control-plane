@@ -12,7 +12,17 @@ export const LEVEL_TONE: Record<Level, Tone> = { calm: "ok", near: "warn", at: "
 // shareOf is null where there is nothing to take a share of.
 export const shareOf = (used: number | null, limit: number | null): number | null => (used === null || limit === null || limit <= 0 ? null : used / limit);
 
-export const levelOf = (share: number): Level => (share > 1 ? "over" : share === 1 ? "at" : share >= WARN_AT ? "near" : "calm");
+// shareOfText is shareOf for decimal text, compared as whole numbers because a double puts 80.16 of 100.20 below 80%.
+// Less than a millionth is cut below the limit and added above it, so a share reads as 1 only when the two are equal.
+export function shareOfText(used: string | null, limit: string | null): number | null {
+  const parts = [used, limit].map((text) => /^(\d+)(?:\.(\d+))?$/.exec(text ?? ""));
+  const places = Math.max(...parts.map((m) => m?.[2]?.length ?? 0));
+  const [u, l] = parts.map((m) => (m ? BigInt(`${m[1]}${(m[2] ?? "").padEnd(places, "0")}`) : null));
+  if (u == null || !l) return null;
+  return Number((u * 1000000n + (u > l ? l - 1n : 0n)) / l) / 1000000;
+}
+
+export const levelOf =(share: number): Level => (share > 1 ? "over" : share === 1 ? "at" : share >= WARN_AT ? "near" : "calm");
 
 // fmtShare cuts and does not round, because 99.96% shown as 100% would say that the limit is reached.
 // The inner rounding takes away the last digits that a division of doubles leaves.

@@ -418,7 +418,7 @@
       "SetBudget" : {
         "properties" : {
           "monthlyUsd" : {
-            "type" : "number"
+            "type" : [ "number", "null" ]
           }
         },
         "required" : [ "monthlyUsd" ],

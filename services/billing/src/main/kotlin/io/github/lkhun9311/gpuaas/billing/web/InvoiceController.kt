@@ -226,6 +226,10 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
         if (from >= to) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "from is before to")
         }
+        // The database rounds to the microsecond, so a finer bound would be another period's.
+        if (from.nano % 1000 != 0 || to.nano % 1000 != 0) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "from and to are in whole microseconds")
+        }
         val sum = store.charged(tenant, from, to)
         return ChargedView(
             tenant, from.toString(), to.toString(), sum.usd?.toPlainString(), sum.invoices, sum.notCounted, sum.through?.toString(),

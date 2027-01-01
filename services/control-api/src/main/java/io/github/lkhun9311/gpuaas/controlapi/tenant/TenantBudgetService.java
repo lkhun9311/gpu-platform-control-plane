@@ -38,6 +38,8 @@ public class TenantBudgetService implements TenantBudgetUseCase {
     @Transactional
     public Budget set(Caller caller, String tenant, BigDecimal monthlyUsd) {
         tenants.require(tenant);
+        // What is read back and logged below must be this change and not one that came right after it.
+        budgets.hold(tenant);
         if (monthlyUsd == null) {
             budgets.remove(tenant);
         } else {

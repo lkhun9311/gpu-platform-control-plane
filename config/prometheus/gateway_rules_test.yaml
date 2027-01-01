@@ -416,7 +416,7 @@ tests:
               description: "The control API has not read this gateway's usage, so invoices wait. Rows are kept in the gateway's ledger until read."
               runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewayusagenotcollected
 
-  # The console asks this query, and internal/console/usagepanel_test.go holds it to the one written here.
+  # The console asks these two queries, and internal/console/usagepanel_test.go holds them to the ones written here.
   # 60 requests came between two scrapes, and none after them, so a rate alone would read 0.
   - name: the usage panel counts a tenant's first burst
     interval: 30s
@@ -428,7 +428,7 @@ tests:
       - series: 'gpuaas_gateway_rate_admitted_total{namespace="gw",pod="g0",container="gateway",tenant="team-a"}'
         values: '_x20 60x19'
     promql_expr_test:
-      - expr: &requestRate '60 * sum((last_over_time(gpuaas_gateway_rate_admitted_total{tenant="team-a"}[120s]) unless gpuaas_gateway_rate_admitted_total{tenant="team-a"} offset 120s and ignoring(tenant) (gpuaas_gateway_ratelimit_redis_available offset 120s or last_over_time(process_start_time_seconds[120s]) > time() - 120)) / 120 or rate(gpuaas_gateway_rate_admitted_total{tenant="team-a"}[120s]))'
+      - expr: &requestRate '60 * sum(((last_over_time(gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"}[120s]) - gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"} offset 120s >= 0) unless resets(gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"}[120s]) > 0) / 120 or (last_over_time(gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"}[120s]) unless gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"} offset 120s and ignoring(tenant) (gpuaas_gateway_ratelimit_redis_available{namespace="gw"} offset 120s or last_over_time(process_start_time_seconds{namespace="gw"}[120s]) > time() - 1.5 * 120)) / 120 or rate(gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"}[120s]))'
         eval_time: 9m30s
         exp_samples: []
       - expr: *requestRate
@@ -446,7 +446,7 @@ tests:
     interval: 30s
     input_series:
       - series: 'process_start_time_seconds{namespace="gw",pod="g0",container="gateway"}'
-        values: '_x20 600x19'
+        values: '_x20 580x19'
       - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g0",container="gateway"}'
         values: '_x20 1x19'
       - series: 'gpuaas_gateway_rate_admitted_total{namespace="gw",pod="g0",container="gateway",tenant="team-a"}'
@@ -456,7 +456,31 @@ tests:
         eval_time: 10m30s
         exp_samples: [{value: 30}]
       - expr: *requestRate
+        eval_time: 11m55s
+        exp_samples: [{value: 30}]
+      - expr: *requestRate
         eval_time: 13m30s
+        exp_samples: [{value: 0}]
+
+  # The count rested at 100 and was 160 at every scrape inside the window, where a rate sees no change.
+  - name: the usage panel counts a burst that ended before the window's first scrape
+    interval: 30s
+    input_series:
+      - series: 'process_start_time_seconds{namespace="gw",pod="g0",container="gateway"}'
+        values: '0x40'
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g0",container="gateway"}'
+        values: '1x40'
+      - series: 'gpuaas_gateway_rate_admitted_total{namespace="gw",pod="g0",container="gateway",tenant="team-a"}'
+        values: '100x19 160x20'
+    promql_expr_test:
+      - expr: *requestRate
+        eval_time: 9m30s
+        exp_samples: [{value: 0}]
+      - expr: *requestRate
+        eval_time: 11m30s
+        exp_samples: [{value: 30}]
+      - expr: *requestRate
+        eval_time: 12m
         exp_samples: [{value: 0}]
 
   # The replica was not scraped for five minutes and came back with the count of its whole life.
@@ -480,8 +504,24 @@ tests:
         eval_time: 12m
         exp_samples: [{value: 0}]
 
+  # The count fell to 0 in the window and then passed its old value, which a difference alone would read as 30 requests.
+  - name: the usage panel counts what came after a restart of the gateway's container
+    interval: 30s
+    input_series:
+      - series: 'process_start_time_seconds{namespace="gw",pod="g0",container="gateway"}'
+        values: '0x40'
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g0",container="gateway"}'
+        values: '1x40'
+      - series: 'gpuaas_gateway_rate_admitted_total{namespace="gw",pod="g0",container="gateway",tenant="team-a"}'
+        values: '30x20 0 60x18'
+    promql_expr_test:
+      - expr: *requestRate
+        eval_time: 11m30s
+        exp_samples: [{value: 30}]
+
   # g0 has served 30 a minute for long, and g1 met the tenant for the first time.
-  - name: the usage panel adds a young series to an old one
+  # The other namespace has a tenant of the same name, and its count is another company's.
+  - name: the usage panel adds the replicas of its own gateway alone
     interval: 30s
     input_series:
       - series: 'process_start_time_seconds{namespace="gw",pod="g0",container="gateway"}'
@@ -496,6 +536,12 @@ tests:
         values: '1x40'
       - series: 'gpuaas_gateway_rate_admitted_total{namespace="gw",pod="g1",container="gateway",tenant="team-a"}'
         values: '_x20 20x19'
+      - series: 'process_start_time_seconds{namespace="gw2",pod="g0",container="gateway"}'
+        values: '0x40'
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw2",pod="g0",container="gateway"}'
+        values: '1x40'
+      - series: 'gpuaas_gateway_rate_admitted_total{namespace="gw2",pod="g0",container="gateway",tenant="team-a"}'
+        values: '0+500x40'
     promql_expr_test:
       - expr: *requestRate
         eval_time: 11m
@@ -503,3 +549,104 @@ tests:
       - expr: *requestRate
         eval_time: 13m30s
         exp_samples: [{value: 30}]
+
+  # The other namespace counts in memory, which says nothing of this one.
+  - name: replicas that share one count are not apart
+    interval: 30s
+    input_series:
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g0",container="gateway"}'
+        values: '1x40'
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g1",container="gateway"}'
+        values: '1x40'
+      - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="g0",container="gateway",policy="local"}'
+        values: '0x40'
+      - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="g1",container="gateway",policy="local"}'
+        values: '0x40'
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw2",pod="g0",container="gateway"}'
+        values: '0x40'
+      - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw2",pod="g1",container="gateway",policy="local"}'
+        values: '0+9x40'
+    promql_expr_test:
+      - expr: &countedApart 'count(min_over_time(gpuaas_gateway_ratelimit_redis_available{namespace="gw"}[120s])) > 1 and (min(min_over_time(gpuaas_gateway_ratelimit_redis_available{namespace="gw"}[120s]) unless ignoring(policy) last_over_time(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",policy="closed"}[120s])) < 1 or sum(increase(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",policy="local"}[120s])) > 0 or sum(last_over_time(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",policy="local"}[120s]) and ignoring(policy) last_over_time(process_start_time_seconds{namespace="gw"}[120s]) > time() - 1.5 * 120) > 0)'
+        eval_time: 10m
+        exp_samples: []
+
+  # With the closed policy an outage lets nothing through, so no replica allowed a limit of its own.
+  - name: replicas that refuse while Redis is away are not apart
+    interval: 30s
+    input_series:
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g0",container="gateway"}'
+        values: '1x19 0x20'
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g1",container="gateway"}'
+        values: '1x19 0x20'
+      - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="g0",container="gateway",policy="closed"}'
+        values: '0x19 5+5x20'
+      - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="g1",container="gateway",policy="closed"}'
+        values: '0x19 5+5x20'
+    promql_expr_test:
+      - expr: *countedApart
+        eval_time: 11m
+        exp_samples: []
+
+  # g0 lost Redis between two scrapes, so its gauge never read 0.
+  - name: replicas that decide alone while Redis is away are apart
+    interval: 30s
+    input_series:
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g0",container="gateway"}'
+        values: '1x40'
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g1",container="gateway"}'
+        values: '1x40'
+      - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="g0",container="gateway",policy="local"}'
+        values: '0x19 5x20'
+      - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="g1",container="gateway",policy="local"}'
+        values: '0x40'
+    promql_expr_test:
+      - expr: *countedApart
+        eval_time: 10m30s
+        exp_samples: [{value: 2}]
+      - expr: *countedApart
+        eval_time: 13m
+        exp_samples: []
+
+  # They have no count of decisions without Redis, because they never use it.
+  - name: replicas that count in their own memory are apart, and a single one is not
+    interval: 30s
+    input_series:
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g0",container="gateway"}'
+        values: '0x40'
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g1",container="gateway"}'
+        values: '_x20 0x19'
+    promql_expr_test:
+      - expr: *countedApart
+        eval_time: 9m
+        exp_samples: []
+      - expr: *countedApart
+        eval_time: 11m
+        exp_samples: [{value: 2}]
+
+  # g1 fell back three times before its first scrape, so its count was never seen at 0.
+  - name: a replica that has just started and decided alone is apart
+    interval: 30s
+    input_series:
+      - series: 'process_start_time_seconds{namespace="gw",pod="g0",container="gateway"}'
+        values: '0x40'
+      - series: 'process_start_time_seconds{namespace="gw",pod="g1",container="gateway"}'
+        values: '_x20 580x19'
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g0",container="gateway"}'
+        values: '1x40'
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g1",container="gateway"}'
+        values: '_x20 1x19'
+      - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="g0",container="gateway",policy="local"}'
+        values: '4x40'
+      - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="g1",container="gateway",policy="local"}'
+        values: '_x20 3x19'
+    promql_expr_test:
+      - expr: *countedApart
+        eval_time: 9m
+        exp_samples: []
+      - expr: *countedApart
+        eval_time: 10m30s
+        exp_samples: [{value: 2}]
+      - expr: *countedApart
+        eval_time: 13m
+        exp_samples: []

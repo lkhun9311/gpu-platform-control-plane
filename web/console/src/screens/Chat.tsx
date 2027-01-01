@@ -30,7 +30,8 @@ interface Turn {
   model: string;
   prompt: string;
   text: string;
-  requestId: string | null;
+  // Null when the answer named none, and absent while there is no answer.
+  requestId?: string | null;
   // Seconds from sending to the first piece of text, by this browser's clock; null until there is one.
   firstText: number | null;
   end: ReplyEnd | null;
@@ -197,7 +198,7 @@ function Conversation({ api, tenant, models, headingId }: { api: ConsoleApi; ten
     running.current = ctrl;
     const change = (f: (t: Turn) => Turn) => setTurns((all) => all.map((t) => (t.id === id ? f(t) : t)));
     const messages = [...history(turns), { role: "user" as const, content: prompt }];
-    setTurns((all) => [...all, { id, model, prompt, text: "", requestId: null, firstText: null, end: null }]);
+    setTurns((all) => [...all, { id, model, prompt, text: "", firstText: null, end: null }]);
     void api
       .chat(
         { tenant, model, messages },
@@ -336,7 +337,12 @@ function Conversation({ api, tenant, models, headingId }: { api: ConsoleApi; ten
         Tenant {tenant} pays for each answer. This conversation is not saved. Enter sends, Shift+Enter starts a line.
       </p>
       {/* A reply the gateway gave no id has no record to wait for. */}
-      <UsageBrief api={api} tenant={tenant} replies={turns.filter((t) => t.end && t.requestId).map((t) => t.records)} />
+      <UsageBrief
+        api={api}
+        tenant={tenant}
+        replies={turns.filter((t) => t.end && t.requestId).map((t) => t.records)}
+        lost={turns.filter((t) => t.end && t.requestId === undefined).length}
+      />
     </div>
   );
 }

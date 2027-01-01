@@ -169,7 +169,11 @@ class InvoiceApiTest : PostgresTest() {
         assertThat(refused.status).isEqualTo(403)
         assertThat(refused.contentAsString).doesNotContain("chargedUsd")
         assertThat(mvc.get("/invoices/team-a/charged").andReturn().response.status).isEqualTo(401)
-        for (bad in listOf("", "from=2026-11-01T00:00:00Z", "from=x&to=y", "from=2026-11-02T00:00:00Z&to=2026-11-01T00:00:00Z")) {
+        // The database would round the last two to midnight, and take in an invoice the period does not hold.
+        for (bad in listOf(
+            "", "from=2026-11-01T00:00:00Z", "from=x&to=y", "from=2026-11-02T00:00:00Z&to=2026-11-01T00:00:00Z",
+            "from=2026-11-01T00:00:00.000000100Z&to=2026-12-01T00:00:00Z", "from=2026-11-01T00:00:00Z&to=2026-11-30T23:59:59.999999900Z",
+        )) {
             assertThat(charged("alice", "team-a", bad).status).describedAs(bad).isEqualTo(400)
         }
     }

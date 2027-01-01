@@ -219,37 +219,57 @@ func (s *Server) usagePanel(ctx context.Context, sess session, _ caller, r *http
 // requestRate is how many requests a minute the rate limit let through, counted when it did.
 // The gateway's count of all requests would miss a stream that is still open and hold requests that never reached the limit.
 // The tenant's name passed tenantName, so it cannot end the label's value.
-//
-// A tenant's first request creates its series, and a rate over a series that was never seen at 0 misses what it began with.
-// So a series that is younger than the window counts with its whole value.
-// Young means that its replica was scraped before the window without it, or started inside the window.
-// A replica that was only not scraped for a while keeps an old series, whose value is the traffic of its whole life.
+// Another installation in the same Prometheus can have a tenant of this name, so the console's own gateway namespace is asked alone.
 func (s *Server) requestRate(ctx context.Context, tenant string) (*panelRate, error) {
-	window := "[" + strconv.Itoa(int(rateWindow/time.Second)) + "s]"
 	out := panelRate{WindowSeconds: int(rateWindow / time.Second)}
-	before := " offset " + strings.Trim(window, "[]")
-	count := `gpuaas_gateway_rate_admitted_total{tenant="` + tenant + `"}`
-	young := `last_over_time(` + count + window + `) unless ` + count + before +
-		` and ignoring(tenant) (gpuaas_gateway_ratelimit_redis_available` + before +
-		` or last_over_time(process_start_time_seconds` + window + `) > time() - ` + strconv.Itoa(out.WindowSeconds) + `)`
-	admitted, err := s.instant(ctx, `60 * sum((`+young+`) / `+strconv.Itoa(out.WindowSeconds)+` or rate(`+count+window+`))`)
+	admitted, err := s.instant(ctx, rateQuery(s.cfg.Evidence.GatewayNamespace, tenant))
 	if err != nil {
 		return nil, err
 	}
 	if admitted != nil && !math.IsNaN(*admitted) {
 		out.PerMinute = admitted
 	}
-	// The gauge is 0 on a replica that counts in its own memory, by its settings or while Redis is away.
-	// A replica that was replaced within the window had a bucket of its own too, so the window's replicas are counted and not only those of now.
-	// Redis can also be away between two scrapes, which the gauge misses and the count of requests decided without it does not.
-	replicas := `min_over_time(gpuaas_gateway_ratelimit_redis_available` + window + `)`
-	alone := `sum(increase(gpuaas_gateway_ratelimit_degraded_decisions_total{policy="local"}` + window + `)) > 0`
-	apart, err := s.instant(ctx, `count(`+replicas+`) > 1 and (min(`+replicas+`) < 1 or `+alone+`)`)
+	apart, err := s.instant(ctx, apartQuery(s.cfg.Evidence.GatewayNamespace))
 	if err != nil {
 		return nil, err
 	}
 	out.CountedApart = apart != nil
 	return &out, nil
+}
+
+// rateQuery asks for the requests a minute of the window, over the replicas that were there in it.
+//
+// PromQL's rate compares samples inside the window alone, so it misses what came before the first of them.
+// Each replica's count is compared with the one it had when the window began instead.
+// A count that restarted in the window has no such difference, and rate has to do for it.
+//
+// A tenant's first request creates its count, so a count that is younger than the window is taken whole.
+// Young means that its replica was scraped before the window without it, or started inside the window or so shortly before it that no scrape had come.
+// A replica that was only not scraped for a while keeps an old count, which is the traffic of its whole life.
+func rateQuery(namespace, tenant string) string {
+	return strings.NewReplacer("$ns", namespace, "$w", strconv.Itoa(int(rateWindow/time.Second))).Replace(strings.ReplaceAll(`60 * sum(`+
+		`((last_over_time($count[$ws]) - $count offset $ws >= 0) unless resets($count[$ws]) > 0) / $w`+
+		` or (last_over_time($count[$ws]) unless $count offset $ws and ignoring(tenant)`+
+		` (gpuaas_gateway_ratelimit_redis_available{namespace="$ns"} offset $ws or last_over_time(process_start_time_seconds{namespace="$ns"}[$ws]) > time() - 1.5 * $w)) / $w`+
+		` or rate($count[$ws]))`,
+		"$count", `gpuaas_gateway_rate_admitted_total{namespace="$ns",tenant="`+tenant+`"}`))
+}
+
+// apartQuery has an answer when several replicas each allowed the whole limit in the window.
+//
+// The gauge is 0 on a replica that counts in its own memory, by its settings or while Redis is away.
+// A replica that was replaced within the window had a bucket of its own too, so the window's replicas are counted and not only those of now.
+// Redis can also be away between two scrapes, which the gauge misses and the count of requests decided without it does not.
+// On a replica that has just started that count may be above 0 at the first scrape, so there it is taken as it is.
+// A replica whose policy is "closed" refuses while Redis is away and allows nothing of its own, and it has that count under this name from its start.
+func apartQuery(namespace string) string {
+	return strings.NewReplacer("$ns", namespace, "$w", strconv.Itoa(int(rateWindow/time.Second))).Replace(
+		`count(min_over_time(gpuaas_gateway_ratelimit_redis_available{namespace="$ns"}[$ws])) > 1 and (` +
+			`min(min_over_time(gpuaas_gateway_ratelimit_redis_available{namespace="$ns"}[$ws])` +
+			` unless ignoring(policy) last_over_time(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="$ns",policy="closed"}[$ws])) < 1` +
+			` or sum(increase(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="$ns",policy="local"}[$ws])) > 0` +
+			` or sum(last_over_time(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="$ns",policy="local"}[$ws])` +
+			` and ignoring(policy) last_over_time(process_start_time_seconds{namespace="$ns"}[$ws]) > time() - 1.5 * $w) > 0)`)
 }
 
 // instant is the one value a query has now, and nil when it has none.

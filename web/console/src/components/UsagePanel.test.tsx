@@ -75,8 +75,13 @@ describe("UsagePanel", () => {
     const row = await show({ ...limits({ gpusUsed: null }), requestRate: { source: OK, value: { perMinute: null, windowSeconds: 120, countedApart: false } }, ...money(null, "500.50") });
     expect(row("GPUs").getByText("limit 8, use not reported")).toBeInTheDocument();
     expect(row("Requests a minute").getByText("limit 30, use not reported")).toBeInTheDocument();
-    expect(row("Budget of this month").getByText("nothing charged yet, budget $500.50")).toBeInTheDocument();
+    expect(row("Budget of this month").getByText("no final amount yet, 1 invoice not counted, budget $500.50")).toBeInTheDocument();
     expect(screen.queryByRole("meter")).toBeNull();
+  });
+
+  it("says that nothing is charged only when no invoice was left out", async () => {
+    const row = await show({ charged: { source: OK, value: { chargedUsd: null, invoices: 0, notCounted: 0, through: null } } });
+    expect(row("Budget of this month").getByText("nothing charged yet, budget $500.50")).toBeInTheDocument();
   });
 
   // Mutation that turns it red: hold the sum of replicas that count apart to the limit of one.
@@ -116,6 +121,10 @@ describe("UsagePanel", () => {
     ["499.99", "500.00", "$499.99 of $500.00, 99.9%", "Near the budget", "warn"],
     ["500.00", "500.00", "$500.00 of $500.00, 100%", "At the budget", "bad"],
     ["1234.50", "500.00", "$1,234.50 of $500.00, 246.9%", "Over the budget", "bad"],
+    // A double puts the first of these below 80% and rounds the other two to the limit.
+    ["80.16", "100.20", "$80.16 of $100.20, 80%", "Near the budget", "warn"],
+    ["999999999.99", "1000000000.00", "$999,999,999.99 of $1,000,000,000.00, 99.9%", "Near the budget", "warn"],
+    ["1000000000.01", "1000000000.00", "$1,000,000,000.01 of $1,000,000,000.00, 100%", "Over the budget", "bad"],
   ])("with %s charged of %s says so in words beside the colour", async (charged, budget, text, state, tone) => {
     const row = await show(money(charged, budget));
     expect(row("Budget of this month").getByText(text)).toBeInTheDocument();
@@ -131,6 +140,7 @@ describe("UsagePanel", () => {
   // Billing leaves out a final invoice that crosses the month's end, so "none is final" would be false of it.
   it("does not call an invoice that was left out unfinished", async () => {
     await show({ charged: { source: OK, value: { chargedUsd: null, invoices: 0, notCounted: 2, through: null } } });
+    expect(screen.getByText("no final amount yet, 2 invoices not counted, budget $500.50")).toBeInTheDocument();
     expect(screen.getByText("No final invoice lies wholly in this month yet. 2 invoices are not in it, because they are not final or reach into another month.")).toBeInTheDocument();
   });
 

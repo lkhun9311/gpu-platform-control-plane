@@ -5,7 +5,12 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import io.github.lkhun9311.gpuaas.controlapi.PostgresTest
 import io.github.lkhun9311.gpuaas.controlapi.config.Role
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller
+import io.github.lkhun9311.gpuaas.controlapi.tenant.port.TenantBudgetUseCase
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -32,6 +37,7 @@ class TenantBudgetTest : PostgresTest() {
     @Autowired lateinit var mvc: MockMvc
     @Autowired lateinit var json: ObjectMapper
     @Autowired lateinit var tenants: TenantService
+    @Autowired lateinit var budgets: TenantBudgetUseCase
     @Autowired lateinit var tx: TransactionTemplate
     @Autowired lateinit var jdbc: JdbcClient
 
@@ -72,6 +78,20 @@ class TenantBudgetTest : PostgresTest() {
         assertThat(set("root", """{"monthlyUsd": null}""")).isEqualTo(200)
         assertThat(read("alice").second["monthlyUsd"].isNull).isTrue()
         assertThat(changes().drop(before)).containsExactly("500.50", "750.00", "")
+    }
+
+    // Without a budget there is no row of one to lock, and the removal would read back and log the other administrator's amount.
+    // Mutation that turns this red: hold nothing in set().
+    @Test
+    fun `a change waits for one that is not finished, also when there is no budget`() {
+        val other = tx.execute {
+            assertThat(budgets.set(Caller("root", null, Role.ADMIN, null), "team-a", null).monthlyUsd()).isNull()
+            CompletableFuture.supplyAsync { set("root", """{"monthlyUsd": 500}""") }.also {
+                assertThatThrownBy { it.get(1, TimeUnit.SECONDS) }.isInstanceOf(TimeoutException::class.java)
+            }
+        }!!
+        assertThat(other.get(30, TimeUnit.SECONDS)).isEqualTo(200)
+        assertThat(read("root").second["monthlyUsd"].decimalValue()).isEqualByComparingTo("500")
     }
 
     @ParameterizedTest

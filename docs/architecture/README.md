@@ -102,7 +102,8 @@ The bottom row is the sign-in to the operations console ([cmd/console](../../cmd
 The browser signs in at Google, and the console server exchanges the code and keeps the ID token in its own memory.
 The browser holds a session cookie and never the token.
 The Control API verifies that token on each request and alone decides the role and the tenant.
-Kubernetes and Prometheus are read for platform administrators only.
+Kubernetes is read for platform administrators only, and so is Prometheus with one exception.
+The usage panel gives a tenant's people their own request rate and whether the gateway replicas share one count, from two fixed queries on the gateway's namespace.
 The sign-in is design here: on 2026-12-27 it signed one administrator in through Google on a single machine, and the console server has no image and no manifest yet ([design](../superpowers/specs/2026-12-26-console-oidc-sign-in-design.md)).
 
 ### G. Inside the Gateway and the Operator

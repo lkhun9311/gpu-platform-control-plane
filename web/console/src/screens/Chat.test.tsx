@@ -148,6 +148,24 @@ describe("Chat", () => {
     ]);
   });
 
+  // The console's server sends the request on before this browser learns its id, so the gateway may have counted it.
+  // Mutations that turn it red: pass over a reply without an id; count one that was answered without an id.
+  it("says that a message which ended before its answer began may have used tokens", async () => {
+    const d = driver();
+    render(<Chat api={d.api} />);
+    const note = /before the gateway answered/;
+    await say("refused");
+    d.start(null);
+    await d.end(failed(403, "chat_not_permitted"));
+    expect(screen.queryByText(note)).toBeNull();
+    await say("stopped");
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(await screen.findByText("1 message ended before the gateway answered. It may have used tokens that are not in these.")).toBeInTheDocument();
+    await say("cut off");
+    await d.end(failed(0, "connection_lost"));
+    expect(screen.getByText(/^2 messages ended before the gateway answered\. They/)).toBeInTheDocument();
+  });
+
   it("stops the answer when the screen is left", async () => {
     const d = driver();
     const { unmount } = render(<Chat api={d.api} />);
