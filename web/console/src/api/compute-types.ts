@@ -395,7 +395,8 @@ export interface UsagePanel {
     message: string | null;
   }>;
   // The requests the rate limit let through, averaged over the window.
-  requestRate: Part<{ perMinute: number | null; windowSeconds: number }>;
+  // countedApart says that gateway replicas each allowed the whole limit within it.
+  requestRate: Part<{ perMinute: number | null; windowSeconds: number; countedApart: boolean }>;
   budget: Part<{ monthlyUsd: string | null }>;
   // chargedUsd is the sum of the month's final invoices, and null until there is one.
   charged: Part<{ chargedUsd: string | null; invoices: number; notCounted: number; through: string | null }>;

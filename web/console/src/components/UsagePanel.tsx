@@ -76,13 +76,15 @@ function rateRow(p: Panel): Row {
   const rate = p.requestRate.value;
   if (limit === null) return { name, value: NO_LIMIT, share: null, words: LIMIT_WORDS };
   const used = rate?.perMinute ?? null;
+  // The sum over replicas that each allow the whole limit says nothing of how near one of them is to it, so it gets no bar and no state.
+  const apart = used !== null && rate?.countedApart === true;
   const missing = answered(p.requestRate.source) ? undefined : <NotKnown what="The request rate is" source={reason(p.requestRate)} />;
   return {
     name,
-    value: used === null ? `limit ${fmtInt(limit)}, use ${missing ? "not known" : "not reported"}` : `${perMinute.format(used)} of ${fmtInt(limit)}`,
-    share: shareOf(used, limit),
+    value: used === null ? `limit ${fmtInt(limit)}, use ${missing ? "not known" : "not reported"}` : apart ? `${perMinute.format(used)} over all gateway replicas, limit ${fmtInt(limit)} in each` : `${perMinute.format(used)} of ${fmtInt(limit)}`,
+    share: apart ? null : shareOf(used, limit),
     words: LIMIT_WORDS,
-    hint: `${rate && used !== null ? `Average of the last ${rate.windowSeconds / 60} minutes. ` : ""}${refill(limit, p.limits.value?.burst ?? null)}`,
+    hint: `${apart ? "The gateway replicas do not share one count now, or did not a moment ago. " : ""}${rate && used !== null ? `Average of the last ${rate.windowSeconds / 60} minutes. ` : ""}${refill(limit, p.limits.value?.burst ?? null)}`,
     missing,
   };
 }

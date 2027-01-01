@@ -1023,10 +1023,11 @@ components:
             value:
               type: object
               nullable: true
-              required: [perMinute, windowSeconds]
+              required: [perMinute, windowSeconds, countedApart]
               properties:
                 perMinute: { type: number, nullable: true, description: "Requests the rate limit let through, a minute." }
                 windowSeconds: { type: integer }
+                countedApart: { type: boolean, description: "Gateway replicas each allowed the whole limit within the window, so perMinute can pass it." }
         budget:
           type: object
           required: [source, value]

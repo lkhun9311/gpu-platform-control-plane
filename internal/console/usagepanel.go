@@ -56,6 +56,8 @@ type panelRate struct {
 	// PerMinute is nil when the gateway has no series of the tenant, which is not the same as no requests.
 	PerMinute     *float64 `json:"perMinute"`
 	WindowSeconds int      `json:"windowSeconds"`
+	// CountedApart says that gateway replicas each allowed the whole limit within the window, so the sum over them is not held to one limit.
+	CountedApart bool `json:"countedApart"`
 }
 
 type panelBudget struct {
@@ -218,7 +220,28 @@ func (s *Server) usagePanel(ctx context.Context, sess session, _ caller, r *http
 // The gateway's count of all requests would miss a stream that is still open and hold requests that never reached the limit.
 // The tenant's name passed tenantName, so it cannot end the label's value.
 func (s *Server) requestRate(ctx context.Context, tenant string) (*panelRate, error) {
-	query := `60 * sum(rate(gpuaas_gateway_rate_admitted_total{tenant="` + tenant + `"}[` + strconv.Itoa(int(rateWindow/time.Second)) + "s]))"
+	window := "[" + strconv.Itoa(int(rateWindow/time.Second)) + "s]"
+	out := panelRate{WindowSeconds: int(rateWindow / time.Second)}
+	admitted, err := s.instant(ctx, `60 * sum(rate(gpuaas_gateway_rate_admitted_total{tenant="`+tenant+`"}`+window+`))`)
+	if err != nil {
+		return nil, err
+	}
+	if admitted != nil && !math.IsNaN(*admitted) {
+		out.PerMinute = admitted
+	}
+	// The gauge is 0 on a replica that counts in its own memory, by its settings or while Redis is away.
+	// A replica that was replaced within the window had a bucket of its own too, so the window's replicas are counted and not only those of now.
+	replicas := `min_over_time(gpuaas_gateway_ratelimit_redis_available` + window + `)`
+	apart, err := s.instant(ctx, `count(`+replicas+`) > 1 and min(`+replicas+`) < 1`)
+	if err != nil {
+		return nil, err
+	}
+	out.CountedApart = apart != nil
+	return &out, nil
+}
+
+// instant is the one value a query has now, and nil when it has none.
+func (s *Server) instant(ctx context.Context, query string) (*float64, error) {
 	var answer struct {
 		Status string
 		Data   *struct {
@@ -230,18 +253,15 @@ func (s *Server) requestRate(ctx context.Context, tenant string) (*panelRate, er
 	if err != nil {
 		return nil, err
 	}
-	if answer.Status != "success" || answer.Data == nil || answer.Data.ResultType != "vector" || len(answer.Data.Result) > 1 {
+	if answer.Status != prometheusSuccess || answer.Data == nil || answer.Data.ResultType != "vector" || len(answer.Data.Result) > 1 {
 		return nil, errNotPrometheus
 	}
-	out := panelRate{WindowSeconds: int(rateWindow / time.Second)}
-	for _, one := range answer.Data.Result {
-		value, err := strconv.ParseFloat(strings.Trim(string(one.Value[1]), `"`), 64)
-		if err != nil || math.IsInf(value, 0) {
-			return nil, errNotPrometheus
-		}
-		if !math.IsNaN(value) {
-			out.PerMinute = &value
-		}
+	if len(answer.Data.Result) == 0 {
+		return nil, nil
 	}
-	return &out, nil
+	value, err := strconv.ParseFloat(strings.Trim(string(answer.Data.Result[0].Value[1]), `"`), 64)
+	if err != nil || math.IsInf(value, 0) {
+		return nil, errNotPrometheus
+	}
+	return &value, nil
 }

@@ -1,8 +1,15 @@
 package io.github.lkhun9311.gpuaas.controlapi.tenant.web;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.fasterxml.jackson.databind.deser.std.NumberDeserializers;
+import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
 import io.github.lkhun9311.gpuaas.controlapi.tenant.port.TenantBudgetUseCase;
+import java.io.IOException;
 import java.math.BigDecimal;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -19,7 +26,24 @@ public class TenantBudgetController {
     /**
      * @param monthlyUsd null takes the budget away, so it is required: a missing or misspelled field must not be read as that null
      */
-    public record SetBudget(@JsonProperty(required = true) BigDecimal monthlyUsd) {}
+    public record SetBudget(
+            @JsonProperty(required = true) @JsonDeserialize(using = Amount.class) BigDecimal monthlyUsd) {}
+
+    /** Jackson reads a blank string as null, and a form field left empty would then take the budget away. */
+    static final class Amount extends StdDeserializer<BigDecimal> {
+
+        Amount() {
+            super(BigDecimal.class);
+        }
+
+        @Override
+        public BigDecimal deserialize(JsonParser p, DeserializationContext context) throws IOException {
+            if (p.hasToken(JsonToken.VALUE_STRING) && p.getText().isBlank()) {
+                return (BigDecimal) context.handleWeirdStringValue(BigDecimal.class, p.getText(), "a blank is no amount");
+            }
+            return NumberDeserializers.BigDecimalDeserializer.instance.deserialize(p, context);
+        }
+    }
 
     private final TenantBudgetUseCase budgets;
 

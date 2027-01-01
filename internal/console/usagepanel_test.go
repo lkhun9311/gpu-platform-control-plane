@@ -54,7 +54,7 @@ func TestTheUsagePanelHoldsEachSourcesFigures(t *testing.T) {
 	fine := `"source":{"state":"` + incident.Answered + `"}`
 	if err := json.Unmarshal([]byte(`{"tenant":"team-a","from":"2026-12-01T00:00:00Z","to":"2027-01-01T00:00:00Z",
 		"limits":{`+fine+`,"value":{"state":"ACTIVE","gpuLimit":8,"gpusUsed":5,"requestsPerMinute":60,"burst":10,"maxOutputTokens":null,"maxOpenRequests":4,"message":null}},
-		"requestRate":{`+fine+`,"value":{"perMinute":42.5,"windowSeconds":120}},
+		"requestRate":{`+fine+`,"value":{"perMinute":42.5,"windowSeconds":120,"countedApart":false}},
 		"budget":{`+fine+`,"value":{"monthlyUsd":"500.50"}},
 		"charged":{`+fine+`,"value":{"chargedUsd":"401.20","invoices":24,"notCounted":1,"through":"2026-12-25T00:00:00Z"}},
 		"tokens":{`+fine+`,"value":{"requests":5,"inputTokens":1160,"outputTokens":90,"cache":{"reportingRows":2,"silentRows":3,"inputTokens":160,"cachedTokens":64}}}}`), &want); err != nil {
@@ -147,6 +147,39 @@ func TestARefusalOfTheControlAPIIsTheWholePanels(t *testing.T) {
 		s.answers[tenantsPath+"/team-a/budget"] = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }
 		if got := r.status(panelPath); got != status {
 			t.Errorf("the control API answered %d and the panel %d", status, got)
+		}
+	}
+}
+
+// Mutations that turn it red: ask about the replicas of now only; take the answer's value for a yes; pass over a question that failed.
+func TestARateOfReplicasThatCountApartSaysSo(t *testing.T) {
+	r, s := recordRig(t)
+	r.signIn(tenantUser)
+	rate := s.answers[prometheusQueryPath]
+	for name, c := range map[string]struct {
+		apart http.HandlerFunc
+		want  [2]bool
+	}{
+		"apart":    {says(`{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1,"2"]}]}}`), [2]bool{true, true}},
+		"together": {says(`{"status":"success","data":{"resultType":"vector","result":[]}}`), [2]bool{true, false}},
+		"unknown":  {says(`{"status":"error"}`), [2]bool{false, false}},
+	} {
+		var asked string
+		s.answers[prometheusQueryPath] = func(w http.ResponseWriter, req *http.Request) {
+			if q := req.FormValue("query"); strings.Contains(q, "redis_available") {
+				asked = q
+				c.apart(w, req)
+				return
+			}
+			rate(w, req)
+		}
+		got := get[usagePanel](r, panelPath).Rate
+		if state := [2]bool{got.Value != nil, got.Value != nil && got.Value.CountedApart}; state != c.want {
+			t.Errorf("%s: has a value and counts apart %v, want %v", name, state, c.want)
+		}
+		over := "min_over_time(gpuaas_gateway_ratelimit_redis_available[120s])"
+		if want := "count(" + over + ") > 1 and min(" + over + ") < 1"; asked != want {
+			t.Errorf("%s: asked %q, want %q", name, asked, want)
 		}
 	}
 }

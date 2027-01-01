@@ -55,6 +55,8 @@ const (
 
 	inferenceDeploymentsPath = "/apis/platform.lkhun9311.github.io/v1/inferencedeployments"
 	prometheusQueryPath      = "/api/v1/query"
+	// What Prometheus says of itself in the status of an answer that holds a result.
+	prometheusSuccess = "success"
 )
 
 // tenantName is the control API's own rule for a tenant's name, so nothing else can reach its path.

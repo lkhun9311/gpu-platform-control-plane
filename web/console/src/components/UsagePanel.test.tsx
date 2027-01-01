@@ -18,7 +18,7 @@ const PANEL: Panel = {
   from: "2026-12-01T00:00:00Z",
   to: "2027-01-01T00:00:00Z",
   limits: { source: OK, value: LIMITS },
-  requestRate: { source: OK, value: { perMinute: 12.5, windowSeconds: 120 } },
+  requestRate: { source: OK, value: { perMinute: 12.5, windowSeconds: 120, countedApart: false } },
   budget: { source: OK, value: { monthlyUsd: "500.50" } },
   charged: { source: OK, value: CHARGED },
   tokens: { source: OK, value: TOKENS },
@@ -72,11 +72,21 @@ describe("UsagePanel", () => {
 
   // Mutation that turns it red: show what was not reported as 0.
   it("says not reported for a use that no source gave", async () => {
-    const row = await show({ ...limits({ gpusUsed: null }), requestRate: { source: OK, value: { perMinute: null, windowSeconds: 120 } }, ...money(null, "500.50") });
+    const row = await show({ ...limits({ gpusUsed: null }), requestRate: { source: OK, value: { perMinute: null, windowSeconds: 120, countedApart: false } }, ...money(null, "500.50") });
     expect(row("GPUs").getByText("limit 8, use not reported")).toBeInTheDocument();
     expect(row("Requests a minute").getByText("limit 30, use not reported")).toBeInTheDocument();
     expect(row("Budget of this month").getByText("nothing charged yet, budget $500.50")).toBeInTheDocument();
     expect(screen.queryByRole("meter")).toBeNull();
+  });
+
+  // Mutation that turns it red: hold the sum of replicas that count apart to the limit of one.
+  it("gives no state to a rate that the gateway replicas did not count together", async () => {
+    const apart = { ...limits({ requestsPerMinute: 60 }), requestRate: { source: OK, value: { perMinute: 80, windowSeconds: 120, countedApart: true } } };
+    const row = await show(apart);
+    expect(row("Requests a minute").getByText("80 over all gateway replicas, limit 60 in each")).toBeInTheDocument();
+    expect(row("Requests a minute").getByText(/^The gateway replicas do not share one count now/)).toBeInTheDocument();
+    expect(row("Requests a minute").queryByRole("meter")).toBeNull();
+    expect(row("Requests a minute").queryByText(/the limit$/)).toBeNull();
   });
 
   // Mutations that turn it red: move WARN_AT; give the error state only above the limit; round the share.

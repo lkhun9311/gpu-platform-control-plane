@@ -93,7 +93,7 @@ class TenantBudgetTest : PostgresTest() {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["0", "-1", "0.001", "1.001", "1000000000.01", "1e999999", "1e-999999", "\"much\""])
+    @ValueSource(strings = ["0", "-1", "0.001", "1.001", "1000000000.01", "1e999999", "1e-999999", "\"much\"", "\"\"", "\"  \"", "[]"])
     fun `an amount that is no budget is refused and changes nothing`(amount: String) {
         assertThat(set("root", """{"monthlyUsd": 9}""")).isEqualTo(200)
         val before = changes().size
