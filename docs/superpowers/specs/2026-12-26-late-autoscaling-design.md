@@ -204,7 +204,7 @@ From `cells.py time` and `hack/lib/late-session.sh`, with $0.6211 an hour for a 
 | Smallest `TTL_MINUTES` | 661 |
 | NAT traffic of the repeated cold starts | 98 GB, $5.78 |
 | Cost expected | $18.34 |
-| Cost with every bound reached at the ceiling | $22.61 |
+| Cost with every bound reached at the ceiling | $22.65 |
 | Cap | $25 |
 
 The traffic is five pulls of the 9.11 GB image, eight downloads of 6.17 GB of weights, and 3 GB of small images.
