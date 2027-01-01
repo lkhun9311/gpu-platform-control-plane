@@ -1,0 +1,27 @@
+# The shape the EKS session has: a node for everything else, and two GPU nodes with the group's label and taint.
+# The taint keeps the operator, the gateway and Kueue off a node the rehearsal takes away.
+# EKS adds the toleration to a Pod that asks for a GPU through the admission plugin named here, which a stand-in engine relies on.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+kubeadmConfigPatches:
+- |
+  kind: ClusterConfiguration
+  apiServer:
+    extraArgs:
+      enable-admission-plugins: NodeRestriction,ExtendedResourceToleration
+nodes:
+- role: control-plane
+- role: worker
+- role: worker
+  labels: {platform.lkhun9311.github.io/train: "true"}
+  # Given to the kubelet and not only at the join, because a node taken out of the cluster registers itself again from its own flags.
+  kubeadmConfigPatches:
+  - &gpu |
+    kind: JoinConfiguration
+    nodeRegistration:
+      kubeletExtraArgs:
+        register-with-taints: nvidia.com/gpu=present:NoSchedule
+- role: worker
+  labels: {platform.lkhun9311.github.io/train: "true"}
+  kubeadmConfigPatches:
+  - *gpu

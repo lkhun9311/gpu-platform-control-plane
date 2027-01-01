@@ -33,6 +33,14 @@ ext {
 // grpc-kotlin-stub was built against.
 ext['kotlin-coroutines.version'] = coroutinesVersion
 
+// Patch releases above the ones Spring Boot 3.5.16 manages, each on the same minor line as Boot's own.
+// Boot 3.5.16 is the last release of its line, so these properties are how a library fix reaches the jar.
+// The dependency scan (hack/vuln-scan.py jar) is what asks for a line here; drop one when Boot's own version passes it.
+ext['tomcat.version'] = '10.1.62'
+ext['jackson-bom.version'] = '2.21.7'
+ext['netty.version'] = '4.1.137.Final'
+ext['postgresql.version'] = '42.7.12'
+
 kotlin {
     jvmToolchain(21)
     compilerOptions {
@@ -74,6 +82,8 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-jdbc'
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    // Serves the service's meters as /actuator/prometheus on the management port.
+    runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
     implementation 'org.flywaydb:flyway-core'
     implementation 'org.flywaydb:flyway-database-postgresql'
     implementation 'org.springdoc:springdoc-openapi-starter-webmvc-api:2.8.13'
@@ -113,21 +123,18 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+// Tests read files from outside this project: goldens, the controller's sources, designs and manifests.
+// Gradle would keep an old pass when one of them changes, so it is told to run the tests each time.
 tasks.named('test') {
+    doNotTrackState('tests read files outside the project')
     useJUnitPlatform()
+    // One JVM runs every test and keeps each Spring context it has started, and Gradle's default of 512 MB no longer holds them.
+    maxHeapSize = '1g'
     systemProperty 'updateOpenApi', System.getProperty('updateOpenApi', 'false')
     // Each answer of a JDK HttpServer otherwise waits about 40 ms for the client's delayed acknowledgement, and
     // ReleaseIntentTest sends thousands of requests through one.
     // It is read when the server class loads, so a test that set it would depend on running first.
     systemProperty 'sun.net.httpserver.nodelay', 'true'
-    // GatewayExportContractTest reads the gateway's export golden from outside this project.
-    // Without declaring it, a changed golden leaves the test task up to date and its old pass stands.
-    inputs.file('../../internal/usage/testdata/export-page.json')
-    // ServedEvidenceTest holds the design's table of evidence to its own cases.
-    inputs.file('../../docs/superpowers/specs/2026-12-26-served-revision-check-design.md')
-    // EngineCommandLineTest reads the renderer's goldens and its flags, for the same reason.
-    inputs.files('../../internal/controller/inference_engine.go', '../../internal/engineargs/engineargs.go')
-    inputs.files(fileTree('../../internal/controller/testdata') { include 'inference-*.golden.json' })
     testLogging {
         events 'failed'
         exceptionFormat 'full'
@@ -160,4 +167,33 @@ tasks.register('releaseCli', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'io.github.lkhun9311.gpuaas.controlapi.release.grpc.ReleaseCliKt'
     standardInput = System.in
+}
+
+// detekt runs from its own classpath as a plain Java program, not as a Gradle plugin.
+// The plugin would have to match the Kotlin plugin's compiler version; the command line jar brings its own.
+// The baseline lists the findings recorded when the gate was added, so only a new finding fails.
+// The self-contained jar is taken alone, because dependency management would otherwise move its Kotlin compiler to this build's version.
+configurations {
+    detekt {
+        transitive = false
+    }
+}
+dependencies {
+    detekt 'io.gitlab.arturbosch.detekt:detekt-cli:1.23.8:all'
+}
+def detektArgs = ['--input', 'src/main/kotlin,src/test/kotlin', '--build-upon-default-config', '--config', 'detekt.yml',
+                  '--baseline', 'detekt-baseline.xml']
+tasks.register('detekt', JavaExec) {
+    group = 'verification'
+    description = 'Fails on a Kotlin finding that detekt-baseline.xml does not list.'
+    classpath = configurations.detekt
+    mainClass = 'io.gitlab.arturbosch.detekt.cli.Main'
+    args detektArgs
+}
+tasks.register('detektBaseline', JavaExec) {
+    group = 'verification'
+    description = 'Rewrites detekt-baseline.xml from the findings of the current sources.'
+    classpath = configurations.detekt
+    mainClass = 'io.gitlab.arturbosch.detekt.cli.Main'
+    args detektArgs + ['--create-baseline']
 }

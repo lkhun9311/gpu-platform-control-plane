@@ -1,0 +1,13 @@
+captured_utc: 2026-12-30T03:51:25Z
+tool_commit: 9a0378e72bbe18c6c6696b3e762bee86f43a3ea4 dirty_files=0
+image: vllm/vllm-openai-cpu:v0.27.1-x86_64
+image_digest: vllm/vllm-openai-cpu@sha256:0314b8a7594a3fc54e8a0c3ca1ba0c9257302bfb546abfb49a2d6107d2d0767f
+vllm_version: {"version":"0.27.1"}
+engine_args: /model --served-model-name wire --max-model-len 1024 --max-num-seqs 4 --gpu-memory-utilization 0.3
+model_config: 8eb740e8bbe4cff95ea7b4588d17a2432deb16e8075bc5828ff7ba9be94d982a
+model_weights: 5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c
+--- the files that decide what a usage field looks like, as sha256
+f3fb82d6eeb956e0e5e9b8e17e135769b3378421ad0fb7958daaf774adc57079 vllm/entrypoints/openai/chat_completion/serving.py
+69ca76724ccb4a2e990814767c344226d47ead7d608213a4939584cd048637dd vllm/entrypoints/openai/chat_completion/protocol.py
+e14f91526520cb80d44d05ce8b8d47e476f2040cdbfb5137e14809f219572a36 vllm/entrypoints/openai/engine/protocol.py
+7c2466ce1ccdb040f5233ee30ed50363b365a8f52f47575308b1990a3916acd3 vllm/entrypoints/serve/utils/api_utils.py

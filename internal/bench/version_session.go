@@ -57,6 +57,8 @@ type BlocksResult struct {
 // can afford only the next block would spend money on a pilot it cannot complete.
 // A replacement takes the next block number, so its seed and orders are the ones its number fixes, and it starts only
 // after every planned block has ended, as AnalysisSet requires.
+// The campaign stops as soon as the blocks that can still run are fewer than the valid blocks still needed, because the
+// blocks after that point could only add cost to a pilot that stays incomplete.
 // When dispatch lag invalidates two blocks of one treatment the campaign stops: replacing blocks a treatment keeps
 // invalidating would keep drawing until the client happens to keep up.
 // A cancelled context (the teardown deadline, the block's own BlockBoundSeconds, or an interruption) or a recorder failure
@@ -80,6 +82,12 @@ func RunBlocks(ctx context.Context, s SessionBlocks) (BlocksResult, error) {
 			}
 			replaces, invalid = invalid[0], invalid[1:]
 			replacements++
+		}
+		// The blocks that can still run are this one, the planned ones after it and the replacements not yet used.
+		left := max(d.PlannedBlocks-block, 0) + 1 + d.MaxReplacementBlocks - replacements
+		if needed := d.PlannedBlocks - res.Valid; needed > left {
+			res.Stop = fmt.Sprintf("stopped before block %d: %d valid blocks are still needed and at most %d can still run", block, needed, left)
+			return res, nil
 		}
 		if err := ctx.Err(); err != nil {
 			res.Stop = fmt.Sprintf("stopped before block %d: %v", block, err)

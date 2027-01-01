@@ -34,7 +34,7 @@ def build():
     ca = d.node('gcache', XG[2], y2, 'layers', ['Informer cache'], GW + 'server.go#NewCache', owner='gw')
     st = d.node('store', XG[7], y2, 'ledger', ['Usage store', 'SQLite'], 'go:internal/usage/store.go#Store.Append', owner='gw')
     rec = d.node('rec', XG[8], y2, 'inbox', ['Usage recorder'], 'go:internal/usage/recorder.go#NewRecorder', owner='gw')
-    ut = d.node('ut', XG[9], y2, 'calc', ['Usage meter'], [GW + 'usage.go#Server.startUsage', 'go:internal/usage/meter.go#Meter.Write', GW + 'usageotel.go#NewUsageMeter'], owner='gw')
+    ut = d.node('ut', XG[9], y2, 'calc', ['Usage meter'], [GW + 'usage.go#Server.startUsage', GW + 'runningcount.go#countFilter.write', 'go:internal/usage/meter.go#Meter.Write', GW + 'usageotel.go#NewUsageMeter'], owner='gw')
     d.edge('sp', [d.U(n[0]), d.T(spans)], 'otel', 'http', 'span', GW + 'tracing.go#Server.startRequestSpan', dash='6 4')
     d.edge('c1', [d.L(ca), (XG[1] + 24, y2 + 24), d.U(n[1])], 'ctrl', 'gcache', 'ten', GW + 'tenant.go#Server.resolveTenant')
     d.edge('c2', [d.T(ca), d.U(n[2])], 'ctrl', 'gcache', 'lim', GW + 'ratelimit.go#Server.policyForTenant')

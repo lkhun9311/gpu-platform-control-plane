@@ -124,6 +124,8 @@ They say `21 pass, 0 fail, 10 unverifiable, 6 recorded` and `8 pass, 0 fail, 2 u
 The committed scorer prints `27 pass, 4 fail, 11 unverifiable, 0 incomplete, 5 recorded` and `10 pass, 2 fail, 3 unverifiable, 0 incomplete, 2 recorded`, kept beside them as `verdict-rescored-20261223.txt`.
 Every failure is the EPP recovery criterion of a B or C cell, which these two runs recorded no rollout check for.
 Neither run's verdict changes: both files of each run say `not every criterion passed`, and the third run is the one that shows recovery.
+Since 2026-12-28 (#1040) a score without `--require` also names the study cells that are absent.
+The second run ran C only, so its current file is `verdict-rescored-20261228.txt`: the same counts and verdict, plus the four cells it did not run.
 `hack/gie-epp/test_score.py` now rescores the three runs and fails when a run's current verdict file and the scorer disagree.
 Each run's `tooling-commit.txt` names the commit it ran before this branch was rewritten (`d8ba3d7f` and `d285af5c`).
 The rewrite only renamed `GATEWAY_API_SHA256` to `GATEWAY_CRDS_SHA256`, which a secret scan read as a key, so the
@@ -244,4 +246,6 @@ hack/gie-epp/rehearse-kind.sh
 ```
 
 Evidence goes to `hack/gie-epp/runs/<UTC time>/`; `verdict.txt` holds the scorer's output.
+A study verdict names its cells: `python3 hack/gie-epp/score.py <run dir> --require A-LeastQueue,A-PrefixAffinity,B,B-failopen,C,C-failopen` fails when one of them is absent.
+The harness itself calls the scorer without `--require`, so a one-arm run still scores.
 `CELLS="B"` runs one arm, `FAILOPEN=0` skips the fail-open probes, `KEEP=1` leaves the cluster.

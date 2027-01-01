@@ -1,0 +1,46 @@
+# Turns the GPU meter on and serves its ledger.
+# Every number below is a setting, not a measurement.
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --gpu-meter-ledger-path=/var/lib/gpu-meter/ledger.db
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --gpu-meter-interval=15s
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --gpu-meter-export-bind-address=:8090
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --gpu-meter-export-token-file=/etc/gpu-meter-token/token
+- op: add
+  path: /spec/template/spec/containers/0/ports/-
+  value:
+    containerPort: 8090
+    name: gpu-meter
+    protocol: TCP
+# The ledger is on an emptyDir, so it lives as long as the operator Pod.
+# After a restart the new file has no coverage of the time before it, and billing refuses the days that time is in.
+# A cluster that bills GPU time for real replaces this volume with a PersistentVolumeClaim.
+- op: add
+  path: /spec/template/spec/volumes/-
+  value:
+    name: gpu-meter-ledger
+    emptyDir:
+      sizeLimit: 256Mi
+- op: add
+  path: /spec/template/spec/volumes/-
+  value:
+    name: gpu-meter-token
+    secret:
+      secretName: gpu-meter-export-token
+- op: add
+  path: /spec/template/spec/containers/0/volumeMounts/-
+  value:
+    name: gpu-meter-ledger
+    mountPath: /var/lib/gpu-meter
+- op: add
+  path: /spec/template/spec/containers/0/volumeMounts/-
+  value:
+    name: gpu-meter-token
+    mountPath: /etc/gpu-meter-token
+    readOnly: true

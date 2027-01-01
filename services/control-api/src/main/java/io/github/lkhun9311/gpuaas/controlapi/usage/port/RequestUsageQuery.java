@@ -31,9 +31,10 @@ public interface RequestUsageQuery {
     record RequestUsage(String requestId, List<Entry> entries, boolean truncated, List<SourceState> sources) {}
 
     /**
-     * Every handling of a request id across tenants, so only an administrator may ask.
+     * Every handling of a request id.
      *
+     * @param tenant only this tenant's handlings, or null for all, which only an administrator may ask
      * @param entryId only this handling, or null for all; it is part of the search, so the answer's limit cannot hide it
      */
-    RequestUsage byRequest(String requestId, String entryId);
+    RequestUsage byRequest(String tenant, String requestId, String entryId);
 }

@@ -6,10 +6,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties;
 import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayLedger;
 import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayUsageClient;
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsageGap;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageLedger;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePageAppender;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePuller;
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsageSources;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.SourceRegistry;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -20,6 +23,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -42,6 +46,7 @@ class UsageLedgerTest extends PostgresTest {
     @Autowired GatewayUsageClient client;
     @Autowired JdbcClient jdbc;
     @Autowired IngestMarks marks;
+    @Autowired SourceRegistry registry;
     @Autowired UsagePageAppender appender;
     @Autowired PlatformTransactionManager transactions;
     @TempDir Path tmp;
@@ -502,6 +507,10 @@ class UsageLedgerTest extends PostgresTest {
                 public java.util.Optional<OffsetDateTime> gapStart(List<String> s, OffsetDateTime f, OffsetDateTime t) {
                     return marks.gapStart(s, f, t);
                 }
+
+                public List<UsageGap> gaps(List<String> s, OffsetDateTime f, OffsetDateTime t) { return marks.gaps(s, f, t); }
+
+                public java.util.Optional<UsageGap> gap(String s, String k) { return marks.gap(s, k); }
             };
             gw.add("losses-t", 1, 2, T0.plusMinutes(1));
             for (int i = 1; i <= 3; i++) {
@@ -722,7 +731,7 @@ class UsageLedgerTest extends PostgresTest {
             gw.add("overtaken-t", 1, 2, T0);
             puller(gw, name, 100, T0.plusHours(1)).pull(src);
             gw.add("overtaken-t", 1, 2, T0.plusHours(1));
-            UsagePageAppender pausing = new UsagePageAppender(ledger, marks) {
+            UsagePageAppender pausing = new UsagePageAppender(ledger, marks, registry) {
                 @Override
                 public java.util.Optional<UsageLedger.Appended> append(String source, UsageLedger.Cursor expected,
                         GatewayLedger.Page page, boolean reset, List<Gap> gaps, End end) {
@@ -753,7 +762,7 @@ class UsageLedgerTest extends PostgresTest {
     private UsagePuller puller(FakeGateway gw, String name, int pageSize, OffsetDateTime now, IngestMarks marks) {
         // The appender writes the marks, so one over the caller's marks is needed for a test that watches them.
         return puller(gw, name, pageSize, now, marks,
-                marks == this.marks ? appender : new UsagePageAppender(ledger, marks));
+                marks == this.marks ? appender : new UsagePageAppender(ledger, marks, registry));
     }
 
     private UsagePuller puller(FakeGateway gw, String name, int pageSize, OffsetDateTime now, IngestMarks marks,
@@ -761,8 +770,10 @@ class UsageLedgerTest extends PostgresTest {
         gw.now = now;
         ControlApiProperties props = new ControlApiProperties(List.of(),
                 new ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),
-                new ControlApiProperties.Usage(List.of(), Duration.ofHours(1), pageSize));
-        return new UsagePuller(props, client, ledger, marks, appender);
+                new ControlApiProperties.Usage(List.of(), List.of(), Duration.ofHours(1), pageSize));
+        // No replicas are configured here, so looking for them has no name to ask for.
+        UsageSources sources = new UsageSources(props, registry, url -> Set.of());
+        return new UsagePuller(props, sources, client, ledger, marks, appender);
     }
 
     /**

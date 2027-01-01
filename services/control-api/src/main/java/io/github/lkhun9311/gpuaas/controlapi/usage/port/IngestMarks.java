@@ -1,5 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.usage.port;
 
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsageGap;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -64,4 +65,9 @@ public interface IngestMarks {
      * A window that overlaps a gap is complete only up to that gap's start, whatever the mark says.
      */
     Optional<OffsetDateTime> gapStart(List<String> sources, OffsetDateTime from, OffsetDateTime to);
+
+    /** The gaps {@link #gapStart} takes the earliest of, by start. */
+    List<UsageGap> gaps(List<String> sources, OffsetDateTime from, OffsetDateTime to);
+
+    Optional<UsageGap> gap(String source, String key);
 }

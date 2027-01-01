@@ -128,7 +128,7 @@ A non-zero Xid other than the application Xids 13, 31, 43, 45 and 68, or a doubl
 1. Find it: `kubectl get nodehealths` (column `Phase`: `Ready`, `Quarantine`, `Pending`), then for the node:
    `kubectl get nodehealth <nh> -o jsonpath='{.status.faultSignal}{"\n"}{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}'`
    - `GPUSignal=True` reason `Fresh`: the reading is current. `False` (`Stale`, `NoExporter`, `ScrapeFailed`, ...): the platform cannot see the cards, which is not health.
-   - `GPUHealthy=False` reason `XidError`, `EccDoubleBitError` or `MultipleFaults`, message `fault <card>/<field>=<value>`: the fault. The fingerprint is also in the annotation `gpufault.platform.lkhun9311.github.io/fingerprint`.
+   - `GPUHealthy=False` reason `XidError`, `EccDoubleBitError` or `MultipleFaults`, message `fault <card>/<field>=<value>`: the fault. The fingerprint is also in the annotation `gpufault.platform.lkhun9311.github.io/fingerprint`. The annotation can name more cards than the message of a single reading would: the fault of a card that has since left the scrape, or whose faulted field the scrape no longer carries, stays in it beside any newer fault, because only a reading of that card and field can show it repaired. Past 16 such parts it carries `cards-not-listed/latched=<number>` in place of the rest, and then only an acknowledgement releases the node. The number changes with every part that is left out, so an acknowledgement has to repeat the annotation as it stands.
      `<card>` is the card's UUID as the DCGM exporter labels it (`GPU-…` on a real NVIDIA card; the drill's simulated exporter names its cards `fake-gpu-<n>`). That is the UUID the hardware ticket asks for.
    - `faultSignal` names one cause only: `{source: dcgm, code: <fingerprint>}`, or `{source: node-not-ready}` when the kubelet is also down, which hides a GPU fault behind it. Read both the `GPUHealthy` condition and the node's taints.
 2. What the platform did (with the flags of section 0):
@@ -143,7 +143,7 @@ A non-zero Xid other than the application Xids 13, 31, 43, 45 and 68, or a doubl
    - **Hardware faults (for example Xid 48, 63, 64, 74, 79, 92, 94, 95, or any double-bit ECC) keep the node out of service until the card is reset or replaced.** Leave the taint and the latch alone and open a hardware ticket with the node, card UUID, field and value from the message.
    - After a GPU **reset** that leaves every fault field at zero, the next fresh scrape of the same card releases the latch and the taint by itself (annotation `...cleared-at`).
    - After a card **replacement** the new card has another UUID, and the latch, which names the old one, does not release by itself: once the new card reads zero, acknowledge the old fingerprint (below), and remove the acknowledgement once the latch has cleared.
-   - Only for a fault you have decided to live with: write the fingerprint into the `NodeHealth`'s `gpufault.platform.lkhun9311.github.io/acknowledged` annotation; at the next fresh reading that still shows exactly that fault (or a fresh, complete, fault-free reading), `GPUHealthy` becomes `True` reason `Acknowledged` and the taint goes. A stale, unavailable or incomplete reading does not release it, so check `GPUSignal=True Fresh` first. The acknowledgement stays until removed and silences that exact fault if it comes back; remove it when the exception ends. A different fault does not match it.
+   - Only for a fault you have decided to live with: write the fingerprint into the `NodeHealth`'s `gpufault.platform.lkhun9311.github.io/acknowledged` annotation; at the next fresh reading that still shows exactly that fault (or a fresh, complete, fault-free reading), `GPUHealthy` becomes `True` reason `Acknowledged` and the taint goes. A stale, unavailable or incomplete reading does not release it, so check `GPUSignal=True Fresh` first. The acknowledgement stays until removed and silences that exact fault if it comes back; remove it when the exception ends. A different fault does not match it. Acknowledge the annotation's whole value: a card that is held and not being read must be named in the acknowledgement, and for the cards that are read the acknowledgement must match the reading exactly.
 5. **Never** remove the `gpu-fault` taint by hand: the operator latches the fault and puts it back, and in between you have scheduled work onto a broken card.
 
 `Phase=Quarantine` with `faultSignal.source=node-not-ready` means the node's kubelet is not Ready; the node carries `platform.lkhun9311.github.io/unhealthy:NoSchedule` until it is Ready again.
@@ -278,6 +278,8 @@ The two serving alerts are in `config/prometheus/gateway_rules.yaml`:
 What happens, in order:
 - New requests reach a Service with no ready endpoint: the connection fails and the gateway answers 502 (504 on a timeout).
   If the model has a second `InferenceDeployment`, the gateway tries it once; the failed attempt counts in `upstream_errors_total` and a rescue in `backend_fallbacks_total`, and the client gets the spare's answer.
+- A request that an engine accepted and never answered waits up to 30 s and gets a 504, although a second `InferenceDeployment` is healthy.
+  With `--resend-unanswered-after` it is sent there once instead, and `backend_resends_total` counts it by phase and result; `no_budget` rising means more requests go unanswered than the budget allows, so take the engine out of its Service.
 - Streams that were already answering are cut: the client had a 200 and its connection is aborted.
   They count under 200 in `requests_total`, so only the cut-short panel (`cause="upstream_aborted"`) and the request record's `cutShort` field show them.
 - The `InferenceDeployment` controller replaces the Pod.
@@ -496,6 +498,7 @@ With `upstream_aborted`, look at the engine Pod's restarts first.
 
 The gateway's process ended and the kubelet started it again in the same Pod.
 Requests in flight were cut, and the usage ledger holds a gap over them, so billing leaves the window open.
+An administrator closes it as `services/control-api/README.md`, "Settling usage the ledger cannot establish", says.
 Read the last state of the container for the reason, and `platformctl incident` for one request.
 
 #### GatewayUsageNotCollected

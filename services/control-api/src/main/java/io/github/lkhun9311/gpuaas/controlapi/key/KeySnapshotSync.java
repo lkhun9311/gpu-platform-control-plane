@@ -86,7 +86,8 @@ public class KeySnapshotSync {
         }
     }
 
-    @Scheduled(fixedDelayString = "${control-api.key-snapshot.resync}", initialDelayString = "${control-api.key-snapshot.resync}")
+    @Scheduled(fixedDelayString = "${control-api.key-snapshot.resync}", initialDelayString = "${control-api.key-snapshot.resync}",
+            scheduler = KeySnapshotConfig.RESYNC_SCHEDULER)
     public void resync() {
         publish();
     }

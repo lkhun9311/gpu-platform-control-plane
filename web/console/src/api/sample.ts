@@ -1,7 +1,8 @@
 import type { ConsoleApi } from "./client";
-import { mockAuditEvents } from "./mock";
 import { QUANTILES, LATENCY_METRICS } from "./prometheus";
-import type { DataSource, Deployment, Histogram, LatencyWindow, UsageReport } from "./types";
+import { sampleCompute, sampleTenantDeployments } from "./sample-compute";
+import { sampleAlarms, sampleChanges, sampleGraph, sampleIncident, sampleLogs, sampleRequests } from "./sample-ops";
+import type { DataSource, Deployment, Histogram, LatencyWindow, RequestRecord, UsageReport } from "./types";
 
 // Sample mode feeds every screen from these fixtures, for screenshots and for a demo with no cluster behind it.
 // Every result carries kind "mock", so each screen shows the Sample data badge and nothing here can pass for a measurement.
@@ -126,19 +127,74 @@ const LATENCY = [
   histogram(LATENCY_METRICS[2], [0.001, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 25, 30, INF], [7300, 420, 260, 190, 150, 96, 41, 12, 3, 0, 0, 0, 0]),
 ];
 
-export function createSampleApi(): ConsoleApi {
+const SAMPLE_REQUEST = "console-SAMPLE0000000000000000000";
+const SAMPLE_REPLY =
+  "A prefix cache keeps the computed start of recent prompts.\n\nWhen a new request begins with the same text, the model server skips that part and starts answering sooner.";
+const SAMPLE_RECORD: RequestRecord = {
+  id: "sample-1",
+  model: "llama-3.1-8b-instruct",
+  status: 200,
+  outcome: "completed",
+  inputTokens: 21,
+  outputTokens: 34,
+  costUSD: 0.0000089,
+  startedAt: "2026-12-04T09:59:58Z",
+  endedAt: "2026-12-04T10:00:00Z",
+  traceId: null,
+};
+
+// tenant makes it one tenant's view, with only that tenant's figures in it.
+export function createSampleApi(tenant?: string): ConsoleApi {
   return {
+    ...sampleCompute(SAMPLE_SOURCE, DEPLOYMENTS, tenant),
     async listDeployments() {
       return { data: DEPLOYMENTS, source: SAMPLE_SOURCE };
     },
     async getUsage() {
-      return { data: USAGE, source: SAMPLE_SOURCE };
+      return { data: tenant ? { ...USAGE, tenants: USAGE.tenants.filter((t) => t.tenant === tenant) } : USAGE, source: SAMPLE_SOURCE };
     },
     async getLatency(window: LatencyWindow) {
       return { data: { window, histograms: LATENCY }, source: SAMPLE_SOURCE };
     },
-    async listAuditEvents(limit) {
-      return { data: mockAuditEvents(limit), source: SAMPLE_SOURCE };
+    async listAuditEvents() {
+      return { data: { entries: sampleChanges(Date.now()), next: null }, source: SAMPLE_SOURCE };
+    },
+    async listTenantDeployments() {
+      return { data: sampleTenantDeployments(DEPLOYMENTS, tenant ?? "tenant-a"), source: SAMPLE_SOURCE };
+    },
+    async listTenantAudit() {
+      const at = "2026-12-04T09:26:00Z";
+      return { data: { entries: [{ position: 12, at, actorKind: "ADMINISTRATOR", action: "key.issue", target: "key-0007", actor: null, detail: null }, { position: 11, at: "2026-12-04T08:10:00Z", actorKind: "YOU", action: "release.outcome", target: "chat-8b", actor: "you", detail: null }], next: null }, source: SAMPLE_SOURCE };
+    },
+    async listModels() {
+      return { data: { tenant: "tenant-a", models: ["llama-3.1-8b-instruct", "summarize-8b"] }, source: SAMPLE_SOURCE };
+    },
+    async chat(_request, on, signal) {
+      on.start(SAMPLE_REQUEST);
+      for (const word of SAMPLE_REPLY.split(/(?<= )/)) {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        if (signal.aborted) return { kind: "stopped" };
+        on.text(word, 0.21);
+      }
+      return { kind: "complete", finish: "stop" };
+    },
+    async listAlarms() {
+      return { data: sampleAlarms(Date.now()), source: SAMPLE_SOURCE };
+    },
+    async getAlarmGraph(_name, range) {
+      return { data: sampleGraph(range.from, range.to, Date.now()), source: SAMPLE_SOURCE };
+    },
+    async searchLogs(filter) {
+      return { data: sampleLogs(filter, Date.now()), source: SAMPLE_SOURCE };
+    },
+    async listRequests(filter) {
+      return { data: sampleRequests(filter, Date.now()), source: SAMPLE_SOURCE };
+    },
+    async explainRequest({ requestId }) {
+      return { data: sampleIncident(requestId, Date.now()), source: SAMPLE_SOURCE };
+    },
+    async getRequestUsage(requestId) {
+      return { data: { requestId, records: [SAMPLE_RECORD], truncated: false }, source: SAMPLE_SOURCE };
     },
   };
 }

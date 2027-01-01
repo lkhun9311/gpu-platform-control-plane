@@ -231,6 +231,41 @@ func TestDrainIsRenderedWithinTheGPUPodGraceCapAndRemovedWithAutoscaling(t *test
 	}
 }
 
+// The preStop sleep ends in SIGTERM, and vLLM aborts every running stream at once then unless --shutdown-timeout is set.
+// So the time the grace period leaves after the drain protected nothing until the engine was told to use it.
+// An engine that never drains keeps the arguments it was measured with.
+// Mutation that turns this red: render no --shutdown-timeout, one as long as the grace period leaves, or one for every engine.
+func TestADrainingEngineFinishesItsStreamsBeforeTheKubeletKillsIt(t *testing.T) {
+	timeout := func(infd *platformv1.InferenceDeployment) (int, bool) {
+		for _, a := range vllmArgs(infd, vllmProfiles[platformv1.VLLMProfileV0271A10G]) {
+			if v, ok := strings.CutPrefix(a, "--shutdown-timeout="); ok {
+				n, err := strconv.Atoi(v)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return n, true
+			}
+		}
+		return 0, false
+	}
+	scaled := engineInfD(platformv1.AdmissionModeOff)
+	scaled.Spec.Autoscaling = testScaling()
+	surging := engineInfD(platformv1.AdmissionModeOff)
+	surging.Spec.Engine.Rollout = platformv1.EngineRolloutSurge
+	for name, infd := range map[string]*platformv1.InferenceDeployment{"autoscaled": scaled, "surging": surging} {
+		dep := &appsv1.Deployment{}
+		dep.Spec.Template.Spec.Containers = []corev1.Container{{Name: "server"}}
+		applyDrain(infd, dep)
+		left := int(*dep.Spec.Template.Spec.TerminationGracePeriodSeconds) - int(dep.Spec.Template.Spec.Containers[0].Lifecycle.PreStop.Sleep.Seconds)
+		if n, ok := timeout(infd); !ok || n <= 0 || n >= left {
+			t.Errorf("%s: --shutdown-timeout = %d (rendered %v), want some of the %d s the grace period leaves after the drain", name, n, ok, left)
+		}
+	}
+	if n, ok := timeout(engineInfD(platformv1.AdmissionModeOff)); ok {
+		t.Errorf("an engine that does not drain renders --shutdown-timeout=%d, which it was not measured with", n)
+	}
+}
+
 // A finite but enormous gauge must scale up to the ceiling, not wrap negative and fall to the floor (codex review).
 func TestAutoscaleSaturatesAnEnormousSignalAtTheCeiling(t *testing.T) {
 	d := decideReplicas(testScaling(), nil, 2, autoscaleReading{engines: 2, waiting: 1e15}, nil, t0, 1)

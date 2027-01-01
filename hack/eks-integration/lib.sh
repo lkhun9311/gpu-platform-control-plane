@@ -241,6 +241,14 @@ kill_tree() {
   kill "$1" 2>/dev/null
 }
 
+# end_loadgens: ends the load generators this run started in the client Pod, known by LOADGEN, the run's own copy of the
+# binary, because another run's generators may share the Pod and ending them would interrupt that run's experiment.
+# The client image has no pkill, so /proc is read directly.
+end_loadgens() {
+  k -n "$NS_H" exec gwha-client -- sh -c 'for p in /proc/[0-9]*; do case "$(tr "\0" " " <"$p/cmdline" 2>/dev/null)" in "$1 "*) kill "${p#/proc/}" ;; esac; done' \
+    sh "$LOADGEN"
+}
+
 # run_phases: runs each phase in $PHASES within budget_of's seconds, recording each in $OUT/phases.tsv, and sets overall
 # to 1 when any phase failed or was skipped; the caller defines budget_of and fn_of.
 run_phases() {
@@ -277,8 +285,7 @@ run_phases() {
         if (($(date +%s) >= timeout_at)); then
           kill_tree "$pid"
           # A loadgen started in the client Pod is not a child of this shell, so it is ended there.
-          k -n "$NS_H" exec gwha-client -- sh -c 'for q in /proc/[0-9]*; do case "$(tr "\0" " " <"$q/cmdline" 2>/dev/null)" in /tmp/loadgen*) kill "${q#/proc/}" ;; esac; done' \
-            >/dev/null 2>&1 || true
+          end_loadgens >/dev/null 2>&1 || true
           echo "the phase ran past its budget of ${need}s and was stopped"
           exit 1
         fi

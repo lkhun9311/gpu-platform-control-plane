@@ -1,0 +1,149 @@
+{
+ "scenario": "good",
+ "result": "pass",
+ "checks": [
+  {
+   "check": "the client sent until it was told to stop",
+   "ok": true,
+   "found": 0
+  },
+  {
+   "check": "the release completed",
+   "ok": true,
+   "found": "completed"
+  },
+  {
+   "check": "the candidate ends at weight 100",
+   "ok": true,
+   "found": 100
+  },
+  {
+   "check": "each step passed once, in order",
+   "ok": true,
+   "found": [
+    [
+     0,
+     "good-becf6eb8.1",
+     "pass"
+    ],
+    [
+     1,
+     "good-becf6eb8.3",
+     "pass"
+    ],
+    [
+     2,
+     "good-becf6eb8.5",
+     "pass"
+    ]
+   ]
+  },
+  {
+   "check": "no decision was written twice",
+   "ok": true,
+   "found": [
+    "close-epoch good-becf6eb8.2",
+    "advance good-becf6eb8.3",
+    "close-epoch good-becf6eb8.4",
+    "advance good-becf6eb8.5",
+    "close-epoch good-becf6eb8.6",
+    "complete good-becf6eb8.6"
+   ]
+  },
+  {
+   "check": "no request of the candidate was touched by a failure",
+   "ok": true,
+   "found": 0
+  },
+  {
+   "check": "after completion every answer is the candidate's",
+   "ok": true,
+   "found": {
+    "share": 1.0,
+    "of": 165
+   }
+  },
+  {
+   "check": "no request failed during the release",
+   "ok": true,
+   "found": 0
+  },
+  {
+   "check": "the client was never silent for more than 2 seconds while weight 10 was measured",
+   "ok": true,
+   "found": 0.05
+  },
+  {
+   "check": "the client was never silent for more than 2 seconds while weight 50 was measured",
+   "ok": true,
+   "found": 0.05
+  },
+  {
+   "check": "the client was never silent for more than 2 seconds while weight 100 was measured",
+   "ok": true,
+   "found": 0.05
+  },
+  {
+   "check": "the client saw the candidate's share within 5 points of weight 10",
+   "ok": true,
+   "found": {
+    "weight": 10,
+    "share": 0.10021786492374728,
+    "of": 459
+   }
+  },
+  {
+   "check": "the client saw the candidate's share within 5 points of weight 50",
+   "ok": true,
+   "found": {
+    "weight": 50,
+    "share": 0.4988962472406181,
+    "of": 453
+   }
+  },
+  {
+   "check": "the client saw the candidate's share within 5 points of weight 100",
+   "ok": true,
+   "found": {
+    "weight": 100,
+    "share": 1.0,
+    "of": 451
+   }
+  }
+ ],
+ "figures": {
+  "requests": 2014,
+  "phase": "completed",
+  "weight": 100,
+  "decisionsWritten": [
+   "close-epoch good-becf6eb8.2",
+   "advance good-becf6eb8.3",
+   "close-epoch good-becf6eb8.4",
+   "advance good-becf6eb8.5",
+   "close-epoch good-becf6eb8.6",
+   "complete good-becf6eb8.6"
+  ],
+  "candidateShareAfterCompletion": {
+   "share": 1.0,
+   "of": 165
+  },
+  "failedRequests": 0,
+  "candidateShareByStep": [
+   {
+    "weight": 10,
+    "share": 0.10021786492374728,
+    "of": 459
+   },
+   {
+    "weight": 50,
+    "share": 0.4988962472406181,
+    "of": 453
+   },
+   {
+    "weight": 100,
+    "share": 1.0,
+    "of": 451
+   }
+  ]
+ }
+}

@@ -1,0 +1,601 @@
+
+===== 0. provenance (09:17:41) =====
+commit=9afa2b57ed3884781eca25f15888b3f6ff820fb6
+target=existing run_id=20c8b34b n=200 c=8 cells=baseline dup-id redelivery api-restart ingest-lag mixed-late batch-kill engine-cut client-cancel gw-replaced gw-killed after-gap
+engine=CPU stub (stub://profile?tokens=32&ttft-ms=5&itl-ms=2&usage=request; long streams stub://profile?tokens=2000&ttft-ms=5&itl-ms=10&eos-after=60&usage=request), no GPU
+other_kind_clusters= 
+mem_available_kib=
+
+===== 3. Kueue, the CRDs and the operator (09:17:41) =====
+namespace/kueue-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+serviceaccount/kueue-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kueue-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-secrets-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-user-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-cq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-lq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-secrets-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-metrics-auth-rolebinding serverside-applied
+configmap/kueue-manager-config serverside-applied
+secret/kueue-webhook-server-cert serverside-applied
+service/kueue-controller-manager-metrics-service serverside-applied
+service/kueue-visibility-server serverside-applied
+service/kueue-webhook-service serverside-applied
+deployment.apps/kueue-controller-manager serverside-applied
+apiservice.apiregistration.k8s.io/v1beta1.visibility.kueue.x-k8s.io serverside-applied
+apiservice.apiregistration.k8s.io/v1beta2.visibility.kueue.x-k8s.io serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kueue-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/kueue-validating-webhook-configuration serverside-applied
+resource mapping not found for name: "gpu" namespace: "" from "/tmp/tmp.cjEoWnQ9wO/kueue-controller.yaml": no matches for kind "ResourceFlavor" in version "kueue.x-k8s.io/v1beta1"
+ensure CRDs are installed first
+resource mapping not found for name: "gpu-a10g" namespace: "" from "/tmp/tmp.cjEoWnQ9wO/kueue-controller.yaml": no matches for kind "ResourceFlavor" in version "kueue.x-k8s.io/v1beta1"
+ensure CRDs are installed first
+resource mapping not found for name: "gpu-l40s" namespace: "" from "/tmp/tmp.cjEoWnQ9wO/kueue-controller.yaml": no matches for kind "ResourceFlavor" in version "kueue.x-k8s.io/v1beta1"
+ensure CRDs are installed first
+resource mapping not found for name: "gpu-t4" namespace: "" from "/tmp/tmp.cjEoWnQ9wO/kueue-controller.yaml": no matches for kind "ResourceFlavor" in version "kueue.x-k8s.io/v1beta1"
+ensure CRDs are installed first
+namespace/kueue-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+serviceaccount/kueue-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kueue-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-secrets-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-user-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-cq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-lq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-secrets-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-metrics-auth-rolebinding serverside-applied
+configmap/kueue-manager-config serverside-applied
+secret/kueue-webhook-server-cert serverside-applied
+service/kueue-controller-manager-metrics-service serverside-applied
+service/kueue-visibility-server serverside-applied
+service/kueue-webhook-service serverside-applied
+deployment.apps/kueue-controller-manager serverside-applied
+apiservice.apiregistration.k8s.io/v1beta1.visibility.kueue.x-k8s.io serverside-applied
+apiservice.apiregistration.k8s.io/v1beta2.visibility.kueue.x-k8s.io serverside-applied
+Warning: This version is deprecated. Use v1beta2 instead.
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kueue-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/kueue-validating-webhook-configuration serverside-applied
+Error from server (InternalError): Internal error occurred: failed calling webhook "mresourceflavor.kb.io": failed to call webhook: Post "https://kueue-webhook-service.kueue-system.svc:443/mutate-kueue-x-k8s-io-v1beta2-resourceflavor?timeout=10s": dial tcp <ip>:443: connect: connection refused
+Error from server (InternalError): Internal error occurred: failed calling webhook "mresourceflavor.kb.io": failed to call webhook: Post "https://kueue-webhook-service.kueue-system.svc:443/mutate-kueue-x-k8s-io-v1beta2-resourceflavor?timeout=10s": dial tcp <ip>:443: connect: connection refused
+Error from server (InternalError): Internal error occurred: failed calling webhook "mresourceflavor.kb.io": failed to call webhook: Post "https://kueue-webhook-service.kueue-system.svc:443/mutate-kueue-x-k8s-io-v1beta2-resourceflavor?timeout=10s": dial tcp <ip>:443: connect: connection refused
+Error from server (InternalError): Internal error occurred: failed calling webhook "mresourceflavor.kb.io": failed to call webhook: Post "https://kueue-webhook-service.kueue-system.svc:443/mutate-kueue-x-k8s-io-v1beta2-resourceflavor?timeout=10s": dial tcp <ip>:443: connect: connection refused
+namespace/kueue-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+serviceaccount/kueue-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kueue-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-secrets-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-user-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-cq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-lq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-secrets-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-metrics-auth-rolebinding serverside-applied
+configmap/kueue-manager-config serverside-applied
+secret/kueue-webhook-server-cert serverside-applied
+service/kueue-controller-manager-metrics-service serverside-applied
+service/kueue-visibility-server serverside-applied
+service/kueue-webhook-service serverside-applied
+deployment.apps/kueue-controller-manager serverside-applied
+apiservice.apiregistration.k8s.io/v1beta1.visibility.kueue.x-k8s.io serverside-applied
+apiservice.apiregistration.k8s.io/v1beta2.visibility.kueue.x-k8s.io serverside-applied
+Warning: This version is deprecated. Use v1beta2 instead.
+resourceflavor.kueue.x-k8s.io/gpu serverside-applied
+resourceflavor.kueue.x-k8s.io/gpu-a10g serverside-applied
+resourceflavor.kueue.x-k8s.io/gpu-l40s serverside-applied
+resourceflavor.kueue.x-k8s.io/gpu-t4 serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kueue-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/kueue-validating-webhook-configuration serverside-applied
+deployment "kueue-controller-manager" successfully rolled out
+Warning: This version is deprecated. Use v1beta2 instead.
+Warning: resource resourceflavors/gpu is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.
+resourceflavor.kueue.x-k8s.io/gpu configured
+Warning: resource resourceflavors/gpu-a10g is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.
+resourceflavor.kueue.x-k8s.io/gpu-a10g configured
+Warning: resource resourceflavors/gpu-l40s is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.
+resourceflavor.kueue.x-k8s.io/gpu-l40s configured
+Warning: resource resourceflavors/gpu-t4 is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.
+resourceflavor.kueue.x-k8s.io/gpu-t4 configured
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+namespace/gpu-platform-control-plane-system created
+namespace/gpu-platform-control-plane-system serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-endpoint-picker serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+service/gpu-platform-control-plane-controller-manager-metrics-service serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
+Waiting for deployment spec update to be observed...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+
+===== 4. the gateway with its usage ledger, and a key Secret that starts empty (09:18:23) =====
+serviceaccount/gateway serverside-applied
+role.rbac.authorization.k8s.io/gateway-secret-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gateway-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gateway-secret-reader-binding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gateway-rolebinding serverside-applied
+service/gateway serverside-applied
+deployment.apps/gateway serverside-applied
+secret/gateway-api-keys created
+configmap/usage-prices created
+secret/usage-token created
+deployment.apps/gateway image updated
+deployment.apps/gateway patched
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+service/gateway-usage created
+
+===== 5. the tenant's policy and the stub engine (09:18:39) =====
+namespace/load-ns created
+gpuquotapolicy.platform.lkhun9311.github.io/load-quota created
+inferencedeployment.platform.lkhun9311.github.io/qwen-billing created
+inferencedeployment.platform.lkhun9311.github.io/qwen-long created
+Waiting for deployment "qwen-billing" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "qwen-billing" rollout to finish: 0 of 1 updated replicas are available...
+deployment "qwen-billing" successfully rolled out
+Waiting for deployment "qwen-long" rollout to finish: 0 of 1 updated replicas are available...
+deployment "qwen-long" successfully rolled out
+
+===== 6. the control API and its Postgres, with an admin account and billing's token binding (09:18:43) =====
+namespace/control-api created
+secret/control-api-db created
+secret/usage-token created
+secret/control-api-grpc-tls created
+secret/control-api-config created
+Warning: resource namespaces/control-api is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.
+namespace/control-api configured
+serviceaccount/control-api created
+role.rbac.authorization.k8s.io/control-api-key-writer created
+rolebinding.rbac.authorization.k8s.io/control-api-key-writer created
+persistentvolumeclaim/postgres created
+deployment.apps/postgres created
+service/postgres created
+deployment.apps/control-api created
+service/control-api created
+service/control-api-metrics created
+Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are available...
+deployment "postgres" successfully rolled out
+Waiting for deployment "control-api" rollout to finish: 0 of 1 updated replicas are available...
+deployment "control-api" successfully rolled out
+
+===== 7. billing's namespace, Postgres and CronJob, from the shipped manifest (09:19:27) =====
+namespace/billing created
+secret/billing-db created
+configmap/control-api-ca created
+Warning: resource namespaces/billing is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.
+namespace/billing configured
+serviceaccount/billing created
+persistentvolumeclaim/billing-postgres created
+deployment.apps/billing-postgres created
+service/billing-postgres created
+cronjob.batch/billing-rate created
+Waiting for deployment "billing-postgres" rollout to finish: 0 of 1 updated replicas are available...
+deployment "billing-postgres" successfully rolled out
+job.batch/billing-migrate created
+ERROR:  relation "flyway_schema_history" does not exist
+LINE 1: SELECT count(*) FROM flyway_schema_history WHERE success AND...
+                             ^
+command terminated with exit code 1
+2026-12-31T09:19:58.871Z billing schema migrated; the migrate Job ended as 1/ (succeeded/failed)
+job.batch "billing-migrate" deleted from billing namespace
+BEGIN
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+COMMIT
+service/ledger-read-20c8b34b created
+
+===== 8. the client Pod, the tenant and its key, issued through the control API (09:19:59) =====
+namespace/billing-e2e-client created
+pod/client created
+pod/client condition met
+{"id":"load","displayName":"Billing e2e","createdAt":"2026-12-31T09:20:00.292407Z","createdBy":"root"}
+===== 9. smoke until the gateway serves the key, then open the window (09:20:00) =====
+2026-12-31T09:20:00.545Z smoke: served on try 1
+
+===== m1. Redis, the metered replicas, and the control API pointed at each of them (09:20:00) =====
+deployment.apps/gateway-redis created
++ k -n gpu-platform-control-plane-system expose deployment gateway-redis --port=6379
+service/gateway-redis exposed
++ k -n gpu-platform-control-plane-system rollout status deploy/gateway-redis --timeout=240s
+Waiting for deployment "gateway-redis" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway-redis" successfully rolled out
+secret/gateway-usage-token created
++ k -n gpu-platform-control-plane-system delete deployment gateway --wait=true --timeout=120s
+deployment.apps "gateway" deleted from gpu-platform-control-plane-system namespace
++ k -n gpu-platform-control-plane-system delete service gateway-usage ledger-read-20c8b34b
+service "gateway-usage" deleted from gpu-platform-control-plane-system namespace
+service "ledger-read-20c8b34b" deleted from gpu-platform-control-plane-system namespace
++ k apply --server-side --force-conflicts -f /tmp/tmp.cjEoWnQ9wO/metered.yaml
+serviceaccount/gateway serverside-applied
+role.rbac.authorization.k8s.io/gateway-secret-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gateway-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gateway-secret-reader-binding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gateway-rolebinding serverside-applied
+service/gateway serverside-applied
+service/gateway-replicas serverside-applied
+statefulset.apps/gateway serverside-applied
+poddisruptionbudget.policy/gateway serverside-applied
+Warning: resource secrets/control-api-config is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.
+secret/control-api-config configured
++ k -n control-api rollout restart deploy/control-api
+deployment.apps/control-api restarted
++ k -n control-api rollout status deploy/control-api --timeout=300s
+Waiting for deployment spec update to be observed...
+Waiting for deployment "control-api" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "control-api" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "control-api" rollout to finish: 1 old replicas are pending termination...
+deployment "control-api" successfully rolled out
+{"source":"gateway","configured":false,"holdsInvoices":false,"caughtUp":"2026-12-31T09:20:06.703877Z","stoppedAt":"2026-12-31T09:20:09Z"}wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+
+===== m2. the cells: steady move-1 move-2 move-3 kill replace volume-lost roll scale-down after (09:20:47) =====
+
+===== cell steady: 0 requests of qwen-long-stub at concurrency 8 (09:20:47) =====
+jq: error: Could not open file <home>/workspace/temp/runs-evidence/meter-eks-path-1/studies/1145/run/cells/steady/watch.ndjson: No such file or directory
+2026-12-31T09:21:21.130Z timed out waiting for the reader to see the Pods and the volumes
+job.batch/mr-20c8b34b-steady-1 created
+2026-12-31T09:22:29.164Z steady: rating Job mr-20c8b34b-steady-1: 1/ (succeeded/failed)
+
+===== cell move-1: 0 requests of qwen-long-stub at concurrency 8 (09:22:31) =====
+jq: error: Could not open file <home>/workspace/temp/runs-evidence/meter-eks-path-1/studies/1145/run/cells/move-1/watch.ndjson: No such file or directory
+2026-12-31T09:23:04.552Z timed out waiting for the reader to see the Pods and the volumes
++ k cordon studies-eks-worker
+node/studies-eks-worker cordoned
++ k -n gpu-platform-control-plane-system delete pod gateway-1 --grace-period=1 --wait=false
+pod "gateway-1" deleted from gpu-platform-control-plane-system namespace
++ k uncordon studies-eks-worker
+node/studies-eks-worker uncordoned
+job.batch/mr-20c8b34b-move-1-1 created
+2026-12-31T09:24:17.552Z move-1: rating Job mr-20c8b34b-move-1-1: 1/ (succeeded/failed)
+
+===== cell move-2: 0 requests of qwen-long-stub at concurrency 8 (09:24:19) =====
+jq: error: Could not open file <home>/workspace/temp/runs-evidence/meter-eks-path-1/studies/1145/run/cells/move-2/watch.ndjson: No such file or directory
+2026-12-31T09:24:52.846Z timed out waiting for the reader to see the Pods and the volumes
++ k cordon studies-eks-control-plane
+node/studies-eks-control-plane cordoned
++ k -n gpu-platform-control-plane-system delete pod gateway-1 --grace-period=1 --wait=false
+pod "gateway-1" deleted from gpu-platform-control-plane-system namespace
++ k uncordon studies-eks-control-plane
+node/studies-eks-control-plane uncordoned
+job.batch/mr-20c8b34b-move-2-1 created
+2026-12-31T09:26:04.702Z move-2: rating Job mr-20c8b34b-move-2-1: 1/ (succeeded/failed)
+
+===== cell move-3: 0 requests of qwen-long-stub at concurrency 8 (09:26:07) =====
+jq: error: Could not open file <home>/workspace/temp/runs-evidence/meter-eks-path-1/studies/1145/run/cells/move-3/watch.ndjson: No such file or directory
+2026-12-31T09:26:40.459Z timed out waiting for the reader to see the Pods and the volumes
++ k cordon studies-eks-worker
+node/studies-eks-worker cordoned
++ k -n gpu-platform-control-plane-system delete pod gateway-1 --grace-period=1 --wait=false
+pod "gateway-1" deleted from gpu-platform-control-plane-system namespace
++ k uncordon studies-eks-worker
+node/studies-eks-worker uncordoned
+job.batch/mr-20c8b34b-move-3-1 created
+2026-12-31T09:27:51.919Z move-3: rating Job mr-20c8b34b-move-3-1: 1/ (succeeded/failed)
+
+===== cell kill: 0 requests of qwen-long-stub at concurrency 8 (09:27:54) =====
+jq: error: Could not open file <home>/workspace/temp/runs-evidence/meter-eks-path-1/studies/1145/run/cells/kill/watch.ndjson: No such file or directory
+2026-12-31T09:28:27.885Z timed out waiting for the reader to see the Pods and the volumes
+pod/killer created
+pod/killer condition met
+13669
+sigkill
+job.batch/mr-20c8b34b-kill-1 created
+2026-12-31T09:29:41.816Z kill: rating Job mr-20c8b34b-kill-1: /1 (succeeded/failed)
+{"id":1,"tenant":"load","from":"2026-12-31T09:27:56Z","to":"2026-12-31T09:29:20Z","source":"gateway-1","gapKey":"ca4e108631f8894b4f2cf66230743b75:1","uncountedRequests":null,"adjustment":0,"unit":"USD","reason":"rehearsal: accepted as recorded","settledBy":"root","settledAt":"2026-12-31T09:29:42.30642Z"}job.batch/mr-20c8b34b-kill-2 created
+2026-12-31T09:29:48.493Z kill: rating Job mr-20c8b34b-kill-2: 1/ (succeeded/failed)
+
+===== cell replace: 0 requests of qwen-long-stub at concurrency 8 (09:29:50) =====
+jq: error: Could not open file <home>/workspace/temp/runs-evidence/meter-eks-path-1/studies/1145/run/cells/replace/watch.ndjson: No such file or directory
+2026-12-31T09:30:23.389Z timed out waiting for the reader to see the Pods and the volumes
++ k -n gpu-platform-control-plane-system delete pod gateway-1 --grace-period=1 --wait=true --timeout=60s
+pod "gateway-1" deleted from gpu-platform-control-plane-system namespace
+job.batch/mr-20c8b34b-replace-1 created
+2026-12-31T09:31:33.690Z replace: rating Job mr-20c8b34b-replace-1: 1/ (succeeded/failed)
+
+===== cell volume-lost: 0 requests of qwen-long-stub at concurrency 8 (09:31:35) =====
+jq: error: Could not open file <home>/workspace/temp/runs-evidence/meter-eks-path-1/studies/1145/run/cells/volume-lost/watch.ndjson: No such file or directory
+2026-12-31T09:32:08.834Z timed out waiting for the reader to see the Pods and the volumes
++ k -n control-api scale deploy/control-api --replicas=0
+deployment.apps/control-api scaled
++ k -n gpu-platform-control-plane-system delete pvc usage-gateway-2 --wait=false
+persistentvolumeclaim "usage-gateway-2" deleted from gpu-platform-control-plane-system namespace
++ k -n gpu-platform-control-plane-system delete pod gateway-2 --grace-period=1 --wait=true --timeout=60s
+pod "gateway-2" deleted from gpu-platform-control-plane-system namespace
++ k -n control-api scale deploy/control-api --replicas=1
+deployment.apps/control-api scaled
++ k -n control-api rollout status deploy/control-api --timeout=300s
+Waiting for deployment "control-api" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "control-api" rollout to finish: 0 of 1 updated replicas are available...
+deployment "control-api" successfully rolled out
+job.batch/mr-20c8b34b-volume-lost-1 created
+2026-12-31T09:33:44.778Z volume-lost: rating Job mr-20c8b34b-volume-lost-1: /1 (succeeded/failed)
+
+===== cell roll: 0 requests of qwen-long-stub at concurrency 8 (09:33:47) =====
+jq: error: Could not open file <home>/workspace/temp/runs-evidence/meter-eks-path-1/studies/1145/run/cells/roll/watch.ndjson: No such file or directory
+2026-12-31T09:34:20.478Z timed out waiting for the reader to see the Pods and the volumes
++ k -n control-api scale deploy/control-api --replicas=0
+deployment.apps/control-api scaled
++ k -n gpu-platform-control-plane-system rollout restart sts/gateway
+statefulset.apps/gateway restarted
++ k -n gpu-platform-control-plane-system rollout status sts/gateway --timeout=600s
+waiting for statefulset rolling update to complete 0 pods at revision gateway-85f88548f4...
+Waiting for 1 pods to be ready...
+Waiting for 1 pods to be ready...
+Waiting for 1 pods to be ready...
+waiting for statefulset rolling update to complete 1 pods at revision gateway-85f88548f4...
+Waiting for 1 pods to be ready...
+Waiting for 1 pods to be ready...
+Waiting for 1 pods to be ready...
+waiting for statefulset rolling update to complete 2 pods at revision gateway-85f88548f4...
+Waiting for 1 pods to be ready...
+Waiting for 1 pods to be ready...
+Waiting for 1 pods to be ready...
+statefulset rolling update complete 3 pods at revision gateway-85f88548f4...
++ k -n control-api scale deploy/control-api --replicas=1
+deployment.apps/control-api scaled
++ k -n control-api rollout status deploy/control-api --timeout=300s
+Waiting for deployment "control-api" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "control-api" rollout to finish: 0 of 1 updated replicas are available...
+deployment "control-api" successfully rolled out
+job.batch/mr-20c8b34b-roll-1 created
+2026-12-31T09:36:38.583Z roll: rating Job mr-20c8b34b-roll-1: 1/ (succeeded/failed)
+
+===== cell scale-down: 0 requests of qwen-long-stub at concurrency 8 (09:36:41) =====
+jq: error: Could not open file <home>/workspace/temp/runs-evidence/meter-eks-path-1/studies/1145/run/cells/scale-down/watch.ndjson: No such file or directory
+2026-12-31T09:37:14.324Z timed out waiting for the reader to see the Pods and the volumes
+secret/control-api-config configured
++ k -n control-api rollout restart deploy/control-api
+deployment.apps/control-api restarted
++ k -n control-api rollout status deploy/control-api --timeout=300s
+Waiting for deployment "control-api" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "control-api" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "control-api" rollout to finish: 1 old replicas are pending termination...
+deployment "control-api" successfully rolled out
++ k -n control-api scale deploy/control-api --replicas=0
+deployment.apps/control-api scaled
++ k -n gpu-platform-control-plane-system scale sts/gateway --replicas=2
+statefulset.apps/gateway scaled
++ k -n control-api scale deploy/control-api --replicas=1
+deployment.apps/control-api scaled
++ k -n control-api rollout status deploy/control-api --timeout=300s
+Waiting for deployment "control-api" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "control-api" rollout to finish: 0 of 1 updated replicas are available...
+deployment "control-api" successfully rolled out
+job.batch/mr-20c8b34b-scale-down-1 created
+2026-12-31T09:38:58.878Z scale-down: rating Job mr-20c8b34b-scale-down-1: /1 (succeeded/failed)
+{"source":"gateway-2","configured":false,"holdsInvoices":false,"caughtUp":"2026-12-31T09:37:51.538058Z","stoppedAt":"2026-12-31T09:38:11Z"}{"id":2,"tenant":"load","from":"2026-12-31T09:36:43Z","to":"2026-12-31T09:38:37Z","source":"gateway-2","gapKey":"retired:2026-12-31T09:38:11.000000Z","uncountedRequests":null,"adjustment":0,"unit":"USD","reason":"rehearsal: accepted as recorded","settledBy":"root","settledAt":"2026-12-31T09:38:59.462716Z"}job.batch/mr-20c8b34b-scale-down-2 created
+2026-12-31T09:39:08.650Z scale-down: rating Job mr-20c8b34b-scale-down-2: 1/ (succeeded/failed)
+
+===== cell after: 0 requests of qwen-long-stub at concurrency 8 (09:39:10) =====
+jq: error: Could not open file <home>/workspace/temp/runs-evidence/meter-eks-path-1/studies/1145/run/cells/after/watch.ndjson: No such file or directory
+2026-12-31T09:39:43.924Z timed out waiting for the reader to see the Pods and the volumes
+job.batch/mr-20c8b34b-after-1 created
+2026-12-31T09:40:49.665Z after: rating Job mr-20c8b34b-after-1: 1/ (succeeded/failed)
+2026-12-31T09:40:52.352Z record: <home>/workspace/temp/runs-evidence/meter-eks-path-1/studies/1145/run

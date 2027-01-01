@@ -1,0 +1,11 @@
+# Lets an overlay take the two manifests of this directory as they are, so the platform overlay does not keep a copy.
+#
+# kustomize reads a file only at or below its own directory, so this file has to be here beside them.
+# The rehearsal scripts still fill kind.yaml and billing-kind.yaml with sed and apply them one by one.
+# An overlay replaces the same three placeholders: GATEWAY_NS, the TAG of both images and the pull policy Never.
+# config/platform-metered is that overlay.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- kind.yaml
+- billing-kind.yaml

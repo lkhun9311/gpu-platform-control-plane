@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -174,6 +175,32 @@ var _ = Describe("InferenceDeployment Triton contract", func() {
 		Expect(deployment("rendered").ResourceVersion).To(Equal(dep.ResourceVersion), "a second look wrote the Deployment again")
 		Expect(got.Status.Phase).NotTo(Equal(infdPhaseDegraded))
 		Expect(k8sClient.Delete(ctx, &corev1.Service{Name: "rendered", Namespace: ns})).To(Succeed())
+	})
+
+	// The control API trusts a Pod's model.json annotation only while the apiserver's note of its writer is no younger than the Pod.
+	// That order of the two times is the apiserver's own and no promise of its API, so an upgrade that changed it has to fail here.
+	It("leaves on a Pod whether its model.json annotation is the one it was created with", func() {
+		pod := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "server", Image: tritonImage}}}}
+		pod.Name, pod.Namespace = "noted", ns
+		pod.Annotations = map[string]string{tritonModelAnnotation: "{}"}
+		Expect(k8sClient.Create(ctx, pod)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, pod)).To(Succeed()) })
+		noted := func() time.Time {
+			GinkgoHelper()
+			for _, f := range pod.ManagedFields {
+				if strings.Contains(string(f.FieldsV1.GetRawBytes()), `"f:`+tritonModelAnnotation+`"`) {
+					return f.Time.Time
+				}
+			}
+			Fail("nobody is noted as the annotation's writer")
+			return time.Time{}
+		}
+		Expect(noted().After(pod.CreationTimestamp.Time)).To(BeFalse())
+		// Both times are whole seconds, so an edit is told from the creation only a second later.
+		time.Sleep(1100 * time.Millisecond)
+		pod.Annotations[tritonModelAnnotation] = `{"revision":"another"}`
+		Expect(k8sClient.Update(ctx, pod)).To(Succeed())
+		Expect(noted().After(pod.CreationTimestamp.Time)).To(BeTrue())
 	})
 
 	// Mutation that turns this red: drop clearTritonResidue.

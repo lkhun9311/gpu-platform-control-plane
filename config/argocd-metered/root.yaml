@@ -1,0 +1,26 @@
+# The root of the metered platform: every Application of config/argocd except the single gateway, and the metered
+# platform in its place.
+#
+# It is a second root and not a change to gpu-platform-root, so a cluster that runs that root gets nothing new.
+# A cluster runs one root or the other: both declare the same child Applications by name, and two roots would each
+# undo what the other set.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gpu-platform-metered-root
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/lkhun9311/gpu-platform-control-plane.git
+    targetRevision: main
+    path: config/argocd-metered
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

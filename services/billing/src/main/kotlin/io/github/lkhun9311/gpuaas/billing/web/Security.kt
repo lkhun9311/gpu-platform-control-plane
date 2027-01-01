@@ -39,6 +39,9 @@ class Access {
         val c = auth?.principal as? Caller ?: return false
         return c.role == Role.ADMIN || c.tenant == tenant
     }
+
+    /** Whether a decision is told with its origin and reason, which are the administrator's records of it. */
+    fun readsAsThePlatform(auth: Authentication?): Boolean = (auth?.principal as? Caller)?.role == Role.ADMIN
 }
 
 /**

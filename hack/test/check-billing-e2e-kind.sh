@@ -58,7 +58,7 @@ fi
 R=$TMP/repo
 mkdir -p "$R/hack/lib" "$R/hack/billing-e2e-kind" "$R/services/control-api" "$R/services/billing" "$TMP/bin"
 cp "$REPO/hack/billing-e2e-kind.sh" "$R/hack/"
-cp "$REPO/hack/lib/kind-owned.sh" "$REPO/hack/lib/grpc-tls.sh" "$REPO/hack/lib/kube-token-issuer.sh" "$R/hack/lib/"
+cp "$REPO/hack/lib/build-stages.sh" "$REPO/hack/lib/kind-owned.sh" "$REPO/hack/lib/grpc-tls.sh" "$REPO/hack/lib/kube-token-issuer.sh" "$R/hack/lib/"
 cp "$REPO/hack/billing-e2e-kind/score.py" "$REPO/hack/billing-e2e-kind/score_cells.py" \
   "$REPO"/hack/billing-e2e-kind/{evidence,decide,compare_class,expect_class}.py "$REPO/hack/billing-e2e-kind/load.sh" \
   "$REPO"/hack/billing-e2e-kind/{streams-in-flight,streams-growing,kill-process}.sh "$R/hack/billing-e2e-kind/"
@@ -124,6 +124,16 @@ for f in load.sh streams-in-flight.sh streams-growing.sh kill-process.sh; do
   refused "no-$f" "cannot read hack/billing-e2e-kind/$f" MIN_AVAIL_GIB=0
   mv "$TMP/$f.saved" "$R/hack/billing-e2e-kind/$f"
 done
+# TARGET=existing installs a whole stack, so it says twice where, and it takes only images of the commit that it runs.
+printf 'IMAGES_COMMIT=%s\nCONTROLLER_IMAGE=a\nGATEWAY_IMAGE=b\nSTUB_IMAGE=c\nCONTROL_API_IMAGE=d\n' "$(git -C "$R" rev-parse HEAD)" >"$TMP/images.env"
+echo "IMAGES_COMMIT=other" >"$TMP/other.env"
+existing=(TARGET=existing KCTX=c CONFIRM_CONTEXT=c AFTER_SETUP=x IMAGES_ENV="$TMP/images.env")
+refused target-word "TARGET must be" TARGET=gke
+refused existing-no-context "both naming the cluster" "${existing[@]}" KCTX=
+refused existing-other-context "both naming the cluster" "${existing[@]}" CONFIRM_CONTEXT=d
+refused existing-no-study "none is named" "${existing[@]}" AFTER_SETUP=
+refused existing-other-commit "and not of HEAD" "${existing[@]}" IMAGES_ENV="$TMP/other.env"
+refused existing-no-image "names no BILLING_IMAGE" "${existing[@]}"
 echo "# a local edit" >>"$R/hack/lib/kind-owned.sh"
 refused dirty "uncommitted changes" MIN_AVAIL_GIB=0
 git -C "$R" checkout -q -- hack/lib/kind-owned.sh
@@ -149,6 +159,41 @@ else
   bad "a failed create: exit $rc, calls $(tr '\n' ';' <"$CALLS" | cut -c1-400)"
 fi
 rm -rf "$R/results"
+
+# --- TARGET=existing on a cluster that still holds another branch's definitions under another field manager.
+# The paid run of 2026-12-29 ended there: Argo CD had left its definitions, and the apply without a force was a conflict.
+# kubectl refuses the definitions without --force-conflicts as that cluster did, and fails the first step after them.
+mkdir -p "$TMP/exbin"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "kubectl $*" >>"$CALLS"' 'case "$*" in' \
+  '  "kustomize "*) echo "kind: List" ;;' \
+  '  *"apply --server-side"*"/crd.yaml"*) case "$*" in *--force-conflicts*) exit 0 ;; esac' \
+  '    echo "error: Apply failed with 1 conflict: conflict with \"argocd-controller\": .spec.versions" >&2; exit 1 ;;' \
+  '  *"create namespace"*) exit 1 ;;' 'esac' 'exit 0' >"$TMP/exbin/kubectl"
+chmod +x "$TMP/exbin/kubectl"
+echo "BILLING_IMAGE=e" >>"$TMP/images.env"
+attempt handover PATH="$TMP/exbin:$TMP/bin:$PATH" "${existing[@]}"
+handover_log=$(cat "$R"/results/billing-e2e-kind/*/log.txt 2>/dev/null)
+if grep -q 'FAILED at: namespace gpu-platform-control-plane-system' <<<"$handover_log" && ! grep -q 'FAILED at: CRDs' <<<"$handover_log"; then
+  ok "definitions that another field manager left are taken over, and the run goes on"
+else
+  bad "the run did not get past definitions another manager left: exit $rc, $(grep 'FAILED at' <<<"$handover_log" | head -1)"
+fi
+# Only the definitions are forced: Kueue, the operator and the gateway meeting an owner is a cluster that was not cleared.
+forced=$(grep -E '^kubectl .*apply --server-side' "$CALLS" | grep -- '--force-conflicts' | grep -v '/crd\.yaml' || true)
+if grep -q '^kubectl .*apply --server-side -f .*/kueue-controller\.yaml' "$CALLS" && [ -z "$forced" ]; then
+  ok "and no other apply is forced"
+else
+  bad "an apply other than the definitions' is forced, or Kueue's was not seen: ${forced:0:200}"
+fi
+rm -rf "$R/results"
+# hack/e2e-kind/run.sh installs on a session's cluster after the same clear, and probes with a dry run first.
+crd_applies=$(grep -c 'kustomize config/crd | k apply --server-side' "$REPO/hack/e2e-kind/run.sh")
+crd_forced=$(grep -c 'kustomize config/crd | k apply --server-side --force-conflicts' "$REPO/hack/e2e-kind/run.sh")
+if [ "$crd_applies" = 2 ] && [ "$crd_forced" = 2 ]; then
+  ok "hack/e2e-kind/run.sh takes the definitions over in its probe and in its apply"
+else
+  bad "hack/e2e-kind/run.sh applies the definitions $crd_applies time(s) and forces $crd_forced of them; both of two must be forced"
+fi
 
 # --- TARGET=eks: the stack must carry the control API's ingest gaps migration, whatever version number it has.
 # Another branch's control API also has a version 3 (usage trace id), so a check by number alone admits a stack whose

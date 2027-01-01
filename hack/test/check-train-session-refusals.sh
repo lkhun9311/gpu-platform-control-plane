@@ -312,6 +312,14 @@ session "gpucase: Open WebUI after the pool study" "GPUCASE_PHASES runs owui aft
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing pool owui" TTL_MINUTES=900
 session "gpucase: Open WebUI after Triton" "GPUCASE_PHASES runs owui after triton" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing triton owui" TTL_MINUTES=900
+# A routing phase in between starts the engines again on its own budget, so the order is refused for its time alone.
+# Mutation that turns these red: drop the reset of cleared after a routing phase.
+session "gpucase: Open WebUI after the pool study and a routing study" "STUDY=gpucase needs TTL_MINUTES of at least 458" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="pool routing owui" TTL_MINUTES=457
+session "gpucase: Open WebUI after Triton and a routing study" "STUDY=gpucase needs TTL_MINUTES of at least" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="triton routing owui" TTL_MINUTES=300
+session "gpucase: Open WebUI after a routing study and then Triton again" "GPUCASE_PHASES runs owui after triton" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="pool routing triton owui" TTL_MINUTES=900
 session "gpucase: with SERVE" "STUDY=gpucase with SERVE or TRAIN would buy GPUs in two groups" \
   TRAIN= STUDY=gpucase SERVE=yes TTL_MINUTES=673
 # A record of the Triton runtime check that passed for the pinned image, and two that must not count.
@@ -571,7 +579,7 @@ session "release capacity without the release study" "RELEASE_CAPACITY is read o
 # Mutation that turns it red: drop the check that RELEASE_CARDS belongs to the release study.
 session "release cards without the release study" "RELEASE_CARDS is read only with STUDY=release, not STUDY=holdcap" \
   TRAIN= STUDY=holdcap TTL_MINUTES=290 RELEASE_CARDS=2
-session "release: an unknown study" "STUDY=releases is not a study this session runs (holdcap, prefixroute, gpucase, release, failover, observe, e2e, sched, wronganswers)" \
+session "release: an unknown study" "STUDY=releases is not a study this session runs (holdcap, prefixroute, gpucase, release, failover, observe, e2e, sched, late, wronganswers, kindstudies)" \
   TRAIN= STUDY=releases TTL_MINUTES=252
 
 # Any cluster in the Region refuses the session before its lease or watchdog: they all share one terraform state.
@@ -713,7 +721,7 @@ gate() {
   local name="$1" want="$2" fn="$3" out rc
   shift 3
   # shellcheck disable=SC2016 # $1 is the inner shell's argument, expanded there
-  out="$(env "$@" GATE_FIXTURE="$PWD/hack/test/fixtures/vpc-cni-v1.22.4-eksbuild.3-configuration.json" PATH="$work/gatebin:$PATH" bash -c '. hack/lib/boundary-gates.sh && '"$fn"' "$1" ap-northeast-2' _ "$work/gate" 2>&1)"
+  out="$(env "$@" GATE_FIXTURE="$PWD/hack/test/fixtures/vpc-cni-v1.23.4-eksbuild.3-configuration.json" PATH="$work/gatebin:$PATH" bash -c '. hack/lib/boundary-gates.sh && '"$fn"' "$1" ap-northeast-2' _ "$work/gate" 2>&1)"
   rc=$?
   if [[ "$want" == pass ]] && ((rc == 0)); then
     ok "gate: $name: $out"

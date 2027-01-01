@@ -57,6 +57,8 @@ const ModelNameIndex = ".spec.model.name"
 
 // Server holds the gateway's shared dependencies and HTTP handlers.
 type Server struct {
+	// replica bounds the completion requests this process holds at once (replicabound.go).
+	replica replicaBound
 	// Client reads InferenceDeployment, GPUQuotaPolicy, and the api-keys Secret from the scoped cache.
 	Client client.Client
 	// reportBackendState makes a response carry the pressure reading its admission decision was made from.
@@ -121,6 +123,8 @@ type Server struct {
 	LiveSlices client.Reader
 	// served bounds how many served revision checks run at once.
 	served servedRuns
+	// resends is the budget for sending unanswered requests again; nil, the default, sends none.
+	resends *resendBudgets
 	// inflightLimits is the cap per tenant that inflight enforces.
 	inflightLimits InflightLimits
 	// mode records which admission-control mode admitter implements, purely for the mode label on the admission metrics.
@@ -187,10 +191,16 @@ type Server struct {
 	// The connection pool lives inside the Transport, so it is only a pool at all while one Transport outlives many requests.
 	//
 	// Construction is deferred rather than done at assembly because responseHeaderTimeout is set on the struct after it is built (production leaves it zero, tests shorten it), and a Transport built too early would capture the wrong bound.
-	transport     http.RoundTripper
+	transport     *http.Transport
 	transportOnce sync.Once
+	// retiring sends over transport and leaves connections behind once an engine has left; nil unless RetireLeftEndpoints was called.
+	retiring *retiringTransport
+	// unpooledPlain is transport without reuse, for a backend with several engines, and unpooledOnce derives it on first use.
+	unpooledPlain *http.Transport
+	unpooledOnce  sync.Once
 	// engineTLS reaches the engines that require mutual TLS; nil refuses every request to one.
-	engineTLS *enginetls.Transport
+	// engineTLSUnpooled is the same without reuse, and UseEngineTLS sets both, so neither can be there without the other.
+	engineTLS, engineTLSUnpooled *enginetls.Transport
 	// routingConfig sizes the routing policies' state, and router is built from it on first use, so a gateway whose
 	// backends name no policy never builds one.
 	routingConfig RoutingConfig
@@ -228,10 +238,33 @@ func (s *Server) routerFor() *router {
 //
 // sync.Once rather than a plain nil check because chatCompletions runs concurrently, and two requests racing to build a Transport would leave one of them with a pool nobody else uses.
 func (s *Server) sharedTransport() http.RoundTripper {
+	pooled := engineRoundTripper{plain: s.plainTransport(), encrypted: s.engineTLS}
+	// Read after plainTransport, whose Once is what orders this with RetireLeftEndpoints.
+	if s.retiring != nil {
+		pooled.plain = s.retiring
+	}
+	return pooled
+}
+
+// plainTransport is the one pool of connections to engines that do not require mutual TLS.
+func (s *Server) plainTransport() *http.Transport {
 	s.transportOnce.Do(func() {
 		s.transport = newTransport(s.responseHeaderTimeout)
 	})
-	return engineRoundTripper{plain: s.transport, encrypted: s.engineTLS}
+	return s.transport
+}
+
+// unpooledTransport is the shared transport's twin that opens a connection for each request and keeps none.
+//
+// Both of its halves are cloned from the shared one's and not built beside them, so a timeout, a proxy or a certificate cannot differ between the two.
+// Each has a pool of its own that stays empty, so it can neither find an idle connection nor leave one behind.
+func (s *Server) unpooledTransport() http.RoundTripper {
+	s.unpooledOnce.Do(func() {
+		t := s.plainTransport().Clone()
+		t.DisableKeepAlives = true
+		s.unpooledPlain = t
+	})
+	return engineRoundTripper{plain: s.unpooledPlain, encrypted: s.engineTLSUnpooled}
 }
 
 // markReady marks the gateway ready to serve.
@@ -392,6 +425,7 @@ const (
 //
 // HoldCap counts only as the head, because holdCapTargets drops a HoldCap backend from the tail and nothing reaches it there.
 // PrefixAffinity and PendingPrefill count when routingPolicyFor selects them, the same rule routing applies.
+// They do not count while a release routes by weight, because the weights are asked first.
 // RoundRobin and LeastQueue keep per-replica counters too, but only spread load, and promise nothing N replicas break.
 func (s *Server) singleGatewayFeature(targets []*BackendRef) string {
 	if !s.sharedStore || len(targets) == 0 {
@@ -399,6 +433,10 @@ func (s *Server) singleGatewayFeature(targets []*BackendRef) string {
 	}
 	if targets[0].Admission == AdmissionHoldCap {
 		return singleGatewayHoldCap
+	}
+	// While a release's weights choose the head, no request consults the policy's index.
+	if heads, _ := weightedHeads(targets); len(heads) > 0 {
+		return ""
 	}
 	switch routingPolicyFor(targets) {
 	case platformv1.RoutingPolicyPrefixAffinity:
@@ -578,6 +616,47 @@ func (s *Server) settlePriority(w http.ResponseWriter, r *http.Request, tr *requ
 	return nil
 }
 
+// takeRateToken takes a token from the tenant's bucket, or answers the refusal and returns false.
+// It is a step of chatCompletions kept in its own function so the handler stays under the complexity bound.
+//
+// An unfinished Server is answered 503, not 429.
+// Both are refusals, but 429 tells the caller they exceeded a budget that in this state was never being applied,
+// and the retry it invites will be refused the same way forever.
+func (s *Server) takeRateToken(ctx context.Context, rs *requestSpan, w http.ResponseWriter, tenant string,
+	policy *platformv1.GPUQuotaPolicy) bool {
+	limiter := s.rateLimiter()
+	if limiter == nil {
+		log.FromContext(ctx).Error(nil, "rate limiter was never initialised; refusing rather than serving unlimited")
+		s.fail(w, tenant, "", http.StatusServiceUnavailable)
+		return false
+	}
+	st := rs.stage(stageRateLimit)
+	// The limiter annotates this span itself with which store decided and, for Redis, the breaker's state.
+	ok, wait, err := limiter.Decide(st.ctx, tenant, policy.Spec.RateLimit)
+	st.span.SetAttributes(attribute.Bool("ratelimit.allowed", ok))
+	st.endWith(err)
+	if err != nil {
+		// 503, not 429, for the same reason as an uninstalled limiter: nobody measured this tenant over its budget.
+		// Retry-After is a second, the breaker's cooldown, after which the replica asks Redis again.
+		log.FromContext(ctx).Error(err, "rate limit could not be decided; refusing")
+		w.Header().Set("Retry-After", "1")
+		requests.WithLabelValues(tenant, "", strconv.Itoa(http.StatusServiceUnavailable)).Inc()
+		writeJSONErrorCode(w, http.StatusServiceUnavailable, "rate_limit_unavailable",
+			"the shared rate limit store is unavailable and this gateway refuses rather than serving unmetered")
+		return false
+	}
+	if !ok {
+		// Counted separately from requests{code="429"}; the two answer different questions.
+		rateLimited.WithLabelValues(tenant).Inc()
+		if wait > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(wait)))
+		}
+		s.fail(w, tenant, "", http.StatusTooManyRequests)
+		return false
+	}
+	return true
+}
+
 // bodyIdleBound is the configured idle bound, or the default when none was set.
 func (s *Server) bodyIdleBound() time.Duration {
 	if s.bodyIdleTimeout > 0 {
@@ -734,6 +813,12 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	span.SetAttributes(boundedString("gateway.tenant", tenant))
 	ut.tenant(tenant)
 	ctx = rl.accepted(tenant)
+	// Checked as soon as the tenant is known and before its body is read, so a tenant over its share costs one answer.
+	if !s.replica.enterTenant(tenant) {
+		s.refuseReplica(w, tenant, codeReplicaTenantFull)
+		return
+	}
+	defer s.replica.leaveTenant(tenant)
 
 	// 3. Find the tenant's GPUQuotaPolicy.
 	//
@@ -757,37 +842,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 4. Take a token from the tenant's bucket.
-	// An unfinished Server is answered 503, not 429. Both are refusals, but 429 tells the caller they exceeded
-	// a budget that in this state was never being applied, and the retry it invites will be refused the same
-	// way forever.
-	limiter := s.rateLimiter()
-	if limiter == nil {
-		log.FromContext(ctx).Error(nil, "rate limiter was never initialised; refusing rather than serving unlimited")
-		s.fail(w, tenant, "", http.StatusServiceUnavailable)
-		return
-	}
-	st = rs.stage(stageRateLimit)
-	// The limiter annotates this span itself with which store decided and, for Redis, the breaker's state.
-	ok, wait, err := limiter.Decide(st.ctx, tenant, policy.Spec.RateLimit)
-	st.span.SetAttributes(attribute.Bool("ratelimit.allowed", ok))
-	st.endWith(err)
-	if err != nil {
-		// 503, not 429, for the same reason as an uninstalled limiter: nobody measured this tenant over its budget.
-		// Retry-After is a second, the breaker's cooldown, after which the replica asks Redis again.
-		log.FromContext(ctx).Error(err, "rate limit could not be decided; refusing")
-		w.Header().Set("Retry-After", "1")
-		requests.WithLabelValues(tenant, "", strconv.Itoa(http.StatusServiceUnavailable)).Inc()
-		writeJSONErrorCode(w, http.StatusServiceUnavailable, "rate_limit_unavailable",
-			"the shared rate limit store is unavailable and this gateway refuses rather than serving unmetered")
-		return
-	}
-	if !ok {
-		// Counted separately from requests{code="429"}; the two answer different questions.
-		rateLimited.WithLabelValues(tenant).Inc()
-		if wait > 0 {
-			w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(wait)))
-		}
-		s.fail(w, tenant, "", http.StatusTooManyRequests)
+	if !s.takeRateToken(ctx, rs, w, tenant, policy) {
 		return
 	}
 
@@ -817,15 +872,19 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// From here a request that asked for a stream is counted once by how it ended, refusals included (slo.go).
 	so, w := traceStream(w, r, entry, tenant, meta.Stream)
 	defer so.finish()
+	tr.streamed(meta.Stream, so)
 	tr.correlate(meta.Correlation)
 	// The factory reads from a buffer already in memory, so it has no failure mode and there is no error path to take here.
 	r.Body, _ = r.GetBody()
 	// The correlation field is the gateway's, so the engine never sees it, whether or not diagnostics are on.
 	if meta.HasCorrelation {
 		if err := stripCorrelation(r); err != nil {
-			s.fail(w, tenant, meta.Model, http.StatusBadRequest)
+			s.fail(w, tenant, unresolvedModelLabel, http.StatusBadRequest)
 			return
 		}
+		// The body a held request keeps is the rewritten one, so that is the length the hold budget is charged.
+		// The field's text has been read by now, and is dropped so that the request keeps nothing the charge leaves out.
+		meta.BodyBytes, meta.Correlation = r.ContentLength, ""
 	}
 	// The arrival record is synced before admission, so a request the gateway goes on to admit always has one.
 	// A record that cannot be written refuses the request: serving it would leave work the measurement cannot see.
@@ -834,7 +893,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	tr.observeRecordStage(began)
 	if err != nil {
 		log.FromContext(ctx).Error(err, "cannot write the request record")
-		s.fail(w, tenant, meta.Model, http.StatusServiceUnavailable)
+		// The model has not been resolved yet, so its name is not a label value (unresolvedModelLabel).
+		s.fail(w, tenant, unresolvedModelLabel, http.StatusServiceUnavailable)
 		return
 	}
 
@@ -888,7 +948,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// attempt cap all see the backend the request will actually be sent to first. routingPolicyFor returns none when
 	// any candidate is HoldCap, so the HoldCap step below is unchanged wherever it can matter.
 	st = rs.stage(stageRouting)
-	targets, routed := s.route(w, targets, tenant, meta.Model, meta.EstInputTokens, body)
+	targets, routed := s.route(ctx, w, targets, tenant, meta.Model, meta.EstInputTokens, body)
 	// Released on every way out, refused requests included: an outstanding count that a refusal left raised would
 	// steer every later request away from a backend that is doing nothing.
 	defer routed.done()
@@ -985,7 +1045,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Rewritten after admission for the same reason as the priority: a refused request is never rewritten.
-	if err := ut.requestUsage(r, meta); err != nil {
+	if err := ut.requestUsage(r, meta, allCountWhileRunning(targets)); err != nil {
 		s.fail(w, tenant, meta.Model, http.StatusInternalServerError)
 		return
 	}
@@ -998,25 +1058,31 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	clientCtx := r.Context()
 	// Derived from ctx rather than from the client's context directly, so the upstream span is a child of the request span.
 	// ctx is itself derived from the client's context, so a client that leaves still cancels the attempt.
-	attemptCtx, cancelAttempt := context.WithCancel(ctx)
+	// The cause says which of the gateway's own endings it was, for an attempt that had not been answered yet.
+	attemptCtx, endAttempt := context.WithCancelCause(ctx)
+	cancelAttempt := func() { endAttempt(nil) }
 	defer cancelAttempt()
 	r = r.WithContext(attemptCtx)
 	// Logged, because the client then sees its stream end with the 200 it already had, and nothing else says why.
 	// Flagged too, so a response it cut can be told apart from one its client or upstream cut.
 	var idleExpired atomic.Bool
+	// Either ending below also bounds the write to the client, so a client that is not reading cannot keep the handler.
+	wc := newClientWriteCut(w)
+	defer wc.stop()
 	idle := newIdleWatch(s.bodyIdleBound(), func() {
 		log.FromContext(ctx).Info("ending a response its upstream left silent past the idle bound",
 			"bound", s.bodyIdleBound().String())
 		idleExpired.Store(true)
 		so.end(endCut)
+		wc.cut()
 		cancelAttempt()
 	})
 	defer idle.stop()
-	leaseLost, stopLeaseWatch := watchLeaseLoss(lease, func() { so.end(endCut); cancelAttempt() })
+	leaseLost, stopLeaseWatch := watchLeaseLoss(lease, func() { so.end(endCut); wc.cut(); endAttempt(errLeaseLost) })
 	defer stopLeaseWatch()
-	tw := &eventTailWriter{ResponseWriter: w}
+	tw := &eventTailWriter{ResponseWriter: w, stall: wc}
 	rec := &statusRecorder{ResponseWriter: ut.clientWriter(tw), code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onActivity: idle.touch,
-		stream: newStreamTiming(entry, tenant, meta.Model)}
+		stream: newStreamTiming(entry, meta.Model)}
 	// A request is pending prefill on its backend until its first content reaches the client, or until it ends
 	// without any, which the deferred done above covers.
 	rec.stream.onFirst = routed.firstContent
@@ -1049,6 +1115,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	tr.handedOff()
 	rl.forwarded(meta.Model, urls[0].Host)
 	var advanced bool
+	re := s.resendFor(targets, meta)
 	// A stream that stops once it has started ends in ReverseProxy's abort panic under a real server, which used to unwind
 	// past every line below: the request was missing from requests_total and recorded as a complete 200 (issue #571).
 	// The panic is caught here, the bookkeeping runs, and it is raised again at the end so the client still sees an
@@ -1057,24 +1124,26 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		advanced = tryBackendsObserved(rec, r, urls, tracedTransport{base: s.transportFor(ctx, w, pl), tracer: s.tracer()}, func(code int, final bool) {
 			upstreamErrors.WithLabelValues(tenant, meta.Model).Inc()
 			lastFailure = code
+			routed.step.failed(clientCtx, leaseLost)
 			if final {
 				rec.code = code
 			}
 		}, func(i int) {
 			routed.move(targets[i])
 			rl.movedTo(urls[i].Host)
-		})
+		}, re)
 	}, clientCtx, &idleExpired, leaseLost)
 	pl.grant.giveBack(admitter, meta, reason, start)
-	// Before the closing event below, whose write can wait two seconds for a client that may leave meanwhile.
-	so.stopped(cut)
-	ut.endStream()
+	cut = endLastEvent(ut, so, cut, func() string { return cutShortBy(clientCtx, &idleExpired, leaseLost, cutShortClient) })
+	wc.settle(cut)
 	endEventStreamWithError(tw, rec, cut)
 	defer abortIfCutShort(cut)
 	tr.cutShort(cut)
 	rs.cutShort(cut)
 	countCutShort(tenant, meta.Model, cut)
 	rec.code = publishedCode(rec.answered, rec.code, lastFailure)
+	routed.step.finish(clientCtx, leaseLost, rec.code, rec.answered, cut, pl.grant.ended.Load())
+	s.resent(re, rs, tr, tenant, meta.Model, rec.code, cut)
 	pl.pick.finish(rec.code, cut == "")
 	so.proxied()
 	tr.outcome(rec.code, rec.answered)
@@ -1086,7 +1155,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	requests.WithLabelValues(tenant, meta.Model, strconv.Itoa(rec.code)).Inc()
 	// Set here, so only a request handed to a backend is observed, the population backend_attempts_total counts.
-	lat.rec, lat.tenant, lat.model = rec, tenant, meta.Model
+	lat.rec, lat.model = rec, meta.Model
 }
 
 // returnLatency observes request_duration_seconds and time_to_first_byte_seconds when the handler returns.
@@ -1094,9 +1163,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 // Observing them at the end of the proxy stage, as the handler once did, left out the deferred steps after it.
 // With request recording on, the done line's write can wait behind another request's sync, and a response never flushed is still sitting in net/http's buffer through that wait, so a first byte stamped before it was early (review of 232f86a).
 type returnLatency struct {
-	entry         time.Time
-	rec           *statusRecorder
-	tenant, model string
+	entry time.Time
+	rec   *statusRecorder
+	model string
 }
 
 func (l *returnLatency) observe() {
@@ -1107,7 +1176,7 @@ func (l *returnLatency) observe() {
 	end := time.Now()
 	// The handler returning means the response finished sending, for a stream that the stream closed.
 	// This therefore measures the whole request rather than time-to-first-byte.
-	requestDuration.WithLabelValues(l.tenant, l.model).Observe(end.Sub(l.entry).Seconds())
+	requestDuration.WithLabelValues(l.model).Observe(end.Sub(l.entry).Seconds())
 	// A response never flushed is sent by net/http as the handler returns, so it is stamped at the same instant.
 	l.rec.settleFirstByte(end)
 	// The same instant settles content written and never flushed, so the histograms never see it before the first byte.
@@ -1126,7 +1195,7 @@ func (l *returnLatency) observe() {
 	// the connection took no byte and there is no first-byte latency to report.
 	// A future ErrorHandler that declines to write a body would reach it too, through statusRecorder.answered.
 	if !l.rec.firstByteAt.IsZero() {
-		timeToFirstByte.WithLabelValues(l.tenant, l.model).Observe(l.rec.firstByteAt.Sub(l.entry).Seconds())
+		timeToFirstByte.WithLabelValues(l.model).Observe(l.rec.firstByteAt.Sub(l.entry).Seconds())
 	}
 }
 
@@ -1160,9 +1229,20 @@ func (tr *requestTrace) observeRecordStage(began time.Time) {
 // It returns the candidates with the chosen backend first, and the decision, whose done releases the request's
 // outstanding count, whose move follows it to a fallback, and whose firstContent releases its pending prefill; with no
 // policy the candidates come back as they were and all three do nothing.
-func (s *Server) route(w http.ResponseWriter, targets []*BackendRef, tenant, model string, input int,
+func (s *Server) route(ctx context.Context, w http.ResponseWriter, targets []*BackendRef, tenant, model string, input int,
 	body func() (io.ReadCloser, error)) ([]*BackendRef, routingDecision) {
+	// A release in steps declares a weight on its candidate, and while it does the weights choose the head.
+	fresh := func() (stepView, bool) { return s.weightsNow(ctx, targets) }
+	if ordered, dec, weighted := s.routerFor().routeByWeight(targets, model, fresh); weighted {
+		dec.setHeaders(w.Header())
+		return ordered, dec
+	}
 	policy := routingPolicyFor(targets)
+	// The request was let in because the weights would choose, and they may have gone to zero since its candidates were read.
+	// A policy that one process keeps for itself stays out of it then, and the order of the candidates is used.
+	if s.sharedStore && (policy == platformv1.RoutingPolicyPrefixAffinity || policy == platformv1.RoutingPolicyPendingPrefill) {
+		policy = ""
+	}
 	if policy == "" {
 		return targets, routingDecision{done: func() {}, move: func(*BackendRef) {}, firstContent: func() {}}
 	}
@@ -1276,7 +1356,10 @@ func servedByFallback(advanced bool, code int) bool {
 // Registering the bare path would let a GET fall into the pipeline and surface as 401 or 400 where 405 belongs.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/chat/completions", s.chatCompletions)
+	// Only this route is bounded: it is the one that reads a body and holds a request for as long as an engine answers.
+	// The probe on this mux stays outside, because a replica that refused its probe for being full would be restarted for it.
+	mux.HandleFunc("POST /v1/chat/completions", s.bounded(s.chatCompletions))
+	mux.HandleFunc("GET "+ModelsPath, s.modelsHandler)
 	mux.HandleFunc("GET "+DiagnosticsPath+"{id}", s.diagnosticsHandler)
 	mux.HandleFunc(ServedRevisionPath, s.servedRevisionHandler)
 	mux.HandleFunc("/readyz", s.readyz)
@@ -1389,6 +1472,10 @@ func NewCache(ctx context.Context, cfg *rest.Config, scheme *runtime.Scheme, nam
 		return []string{o.(*platformv1.InferenceDeployment).Spec.Model.Name}
 	}); err != nil {
 		return nil, nil, fmt.Errorf("index %s: %w", ModelNameIndex, err)
+	}
+	// Index GPUQuotaPolicy by tenant, so a request reads its tenant's policies and not every policy.
+	if err := ca.IndexField(ctx, &platformv1.GPUQuotaPolicy{}, PolicyTenantIndex, PolicyTenantIndexer); err != nil {
+		return nil, nil, fmt.Errorf("index %s: %w", PolicyTenantIndex, err)
 	}
 	// Every kind the request path reads is registered here, before Start, so it starts with the cache and
 	// WaitForCacheSync, which flips readiness, waits for it.

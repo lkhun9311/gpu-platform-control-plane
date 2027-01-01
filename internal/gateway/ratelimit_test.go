@@ -42,7 +42,7 @@ func newSchemeForTest() *runtime.Scheme {
 
 var _ = Describe("policyForTenant", func() {
 	It("returns ErrNoPolicy when no policy matches the tenant", func() {
-		c := fake.NewClientBuilder().WithScheme(newSchemeForTest()).Build()
+		c := fake.NewClientBuilder().WithScheme(newSchemeForTest()).WithIndex(&platformv1.GPUQuotaPolicy{}, PolicyTenantIndex, PolicyTenantIndexer).Build()
 		s := &Server{Client: c}
 		_, err := s.policyForTenant(context.Background(), "team-vision")
 		Expect(err).To(MatchError(ErrNoPolicy))
@@ -59,7 +59,7 @@ var _ = Describe("policyForTenant", func() {
 			CreationTimestamp: metav1.NewTime(time.Now()),
 			Spec:              platformv1.GPUQuotaPolicySpec{Tenant: "team-vision"},
 		}
-		c := fake.NewClientBuilder().WithScheme(newSchemeForTest()).WithObjects(newer, older).Build()
+		c := fake.NewClientBuilder().WithScheme(newSchemeForTest()).WithIndex(&platformv1.GPUQuotaPolicy{}, PolicyTenantIndex, PolicyTenantIndexer).WithObjects(newer, older).Build()
 		s := &Server{Client: c}
 		got, err := s.policyForTenant(context.Background(), "team-vision")
 		Expect(err).NotTo(HaveOccurred())

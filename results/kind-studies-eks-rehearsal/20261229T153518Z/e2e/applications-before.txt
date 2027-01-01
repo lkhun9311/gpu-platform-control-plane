@@ -1,0 +1,3 @@
+application.argoproj.io/gpu-platform-crds
+application.argoproj.io/gpu-platform-kueue
+application.argoproj.io/gpu-platform-root

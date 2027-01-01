@@ -244,7 +244,7 @@ class TokenCallersTest {
             ControlApiProperties(
                 listOf(ControlApiProperties.User(name, "{noop}pw", Role.ADMIN, null)),
                 ControlApiProperties.KeySnapshot(false, "ns", "secret", Duration.ofMinutes(1)),
-                ControlApiProperties.Usage(null, Duration.ofMinutes(1), 1),
+                ControlApiProperties.Usage(null, null, Duration.ofMinutes(1), 1),
             ),
             tokens,
         )

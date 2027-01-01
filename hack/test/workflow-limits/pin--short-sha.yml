@@ -1,0 +1,16 @@
+# A fixture of hack/test/check-workflow-limits.sh, not a workflow GitHub runs.
+name: an action by a short SHA
+
+on:
+  pull_request:
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-go@d8cbb80

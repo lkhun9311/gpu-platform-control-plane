@@ -15,13 +15,13 @@
 WRONG_NAT_GB=51
 # The control plane, two t3.large and the NAT gateway: 0.10 + 2 x 0.104 + 0.059 dollars an hour.
 WRONG_CLUSTER_HOUR=0.367
-# The preparation's own waits: the objects 300 s, the engine's removal 330, the quota 300, the client's build 600, the control API 60,
+# The preparation's own waits: the objects 300 s, the tenant's bundle 60, the engine's removal 330, the quota 300, the client's build 600, the control API 60,
 # its two rollouts, the client Pod and the gateway 330 each, the release step's limit and right 240 and the question whether they hold 110, the engine and its rendering 180, the stream 120, the route 180, and five minutes for single calls.
-WRONG_PREPARE_BOUND=4040
+WRONG_PREPARE_BOUND=4100
 # The build of the control API's image and its push.
 WRONG_IMAGE_BOUND=1200
-# What the runner needs from the commit: itself, the two libraries it sources, the release step with its rights and the control API with its client.
-WRONG_SOURCE=(hack/wrong-answers hack/model-release/contain.py hack/model-release/install-containment.sh config/release-containment hack/lib/grpc-tls.sh hack/lib/kube-token-issuer.sh services/control-api)
+# What the runner needs from the commit: itself, the two libraries it sources, the release step with its rights, the tenant's bundle and the control API with its client.
+WRONG_SOURCE=(hack/wrong-answers hack/model-release/contain.py hack/model-release/install-containment.sh config/release-containment config/tenants/serve-a hack/lib/grpc-tls.sh hack/lib/kube-token-issuer.sh services/control-api)
 
 # wrong_below VALUE CEILING: a plain positive number no greater than CEILING.
 wrong_below() { awk -v p="$1" -v c="$2" 'BEGIN { exit !(p ~ /^[0-9]+(\.[0-9]+)?$/ && p + 0 > 0 && p + 0 <= c + 0) }'; }

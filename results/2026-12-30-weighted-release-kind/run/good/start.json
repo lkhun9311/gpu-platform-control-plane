@@ -1,0 +1,50 @@
+{
+  "weight": 10,
+  "epoch": "good-becf6eb8.1",
+  "affected": 0,
+  "record": {
+    "release": "good",
+    "plan": {
+      "steps": [
+        {
+          "weight": 10,
+          "observe": 25000000000
+        },
+        {
+          "weight": 50,
+          "observe": 25000000000
+        },
+        {
+          "weight": 100,
+          "observe": 25000000000
+        }
+      ],
+      "minSamples": 20,
+      "maxErrorPermille": 50,
+      "grace": 20000000000,
+      "proofMaxAge": 60000000000
+    },
+    "candidate": {
+      "name": "m-good-c",
+      "uid": "f5d4ded8-25e1-4a36-8e0d-372f598af05d",
+      "digest": "fb6e1f86276e1b5f"
+    },
+    "stable": {
+      "name": "m-good",
+      "uid": "a6b70a74-d757-473c-9a2b-1f30dbfc565e",
+      "digest": "18348b94e599788d"
+    },
+    "candidateArtifact": "stub://profile/m-good/r2?tokens=2\u0026ttft-ms=5\u0026itl-ms=2\u0026say=candidate",
+    "stableArtifact": "stub://profile/m-good/r1?tokens=2\u0026ttft-ms=5\u0026itl-ms=2\u0026say=stable",
+    "stableReplicas": 1,
+    "phase": "observing",
+    "step": 0,
+    "seq": 1,
+    "gateways": [
+      "01110138-21a4-498a-9d93-99e8d810db8c@1798625421.01",
+      "f3ac9235-5296-428c-847f-58a27e259cf9@1798625421.02"
+    ],
+    "stepSince": "2026-12-30T10:10:49.671192983Z",
+    "since": "2026-12-30T10:10:49.671192983Z"
+  }
+}

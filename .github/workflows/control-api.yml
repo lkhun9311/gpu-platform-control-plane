@@ -2,19 +2,28 @@ name: Control API
 
 # internal/usage writes the export this service reads, and GatewayExportContractTest reads its golden, so a change
 # there runs this suite too.
+# The tests also read the controller's Go files and goldens, the engine's flags, two served revision designs and the
+# incident collector's configuration, and the ServiceMonitor that scrapes the service.
+# The path filter spares a pull request that touches nothing here; a push to dev or main runs everything.
+# So a file this filter forgets is caught at the merge and not never.
 on:
   push:
-    paths:
-      - .github/workflows/control-api.yml
-      - services/control-api/**
-      - hack/check-control-api-test-count.py
-      - internal/usage/**
+    # dev and main only: a feature branch is checked through its pull request, once for each commit.
+    branches: [dev, main]
   pull_request:
     paths:
       - .github/workflows/control-api.yml
       - services/control-api/**
       - hack/check-control-api-test-count.py
       - internal/usage/**
+      - internal/controller/*.go
+      - internal/controller/testdata/**
+      - internal/engineargs/**
+      - docs/superpowers/specs/2026-12-26-served-revision-check-design.md
+      - docs/superpowers/specs/2026-12-28-triton-served-revision-design.md
+      - config/incident-logs/collector-config.yaml
+      - config/prometheus/control_api_monitor.yaml
+      - config/prometheus/kustomization.yaml
 
 permissions: {}
 
@@ -29,6 +38,8 @@ jobs:
       contents: read
     name: Gradle test (Testcontainers Postgres)
     runs-on: ubuntu-latest
+    # The longest of the 18 runs of 2026-12-28 and 29 took 8.5 minutes.
+    timeout-minutes: 25
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

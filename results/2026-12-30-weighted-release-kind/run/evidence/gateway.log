@@ -1,0 +1,3 @@
+[pod/gateway-6b4f5ddfd9-p5b68/gateway] 2026-12-30T10:15:03Z	INFO	gateway	this gateway does not meter usage: no request it serves is recorded or can be billed; set --usage-ledger-path to meter it
+[pod/gateway-6b4f5ddfd9-p5b68/gateway] 2026-12-30T10:15:03Z	INFO	gateway	serving	{"addr": ":8080"}
+[pod/gateway-6b4f5ddfd9-p5b68/gateway] 2026-12-30T10:15:03Z	INFO	gateway	cache synced; gateway ready

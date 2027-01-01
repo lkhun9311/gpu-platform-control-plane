@@ -1,0 +1,583 @@
+
+===== preflight (09:59:43) =====
+MemAvailable 32722708 kB
+
+===== build (09:59:45) =====
+Starting a Gradle Daemon, 1 busy Daemon could not be reused, use --status for details
+> Task :checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :protobufDummy UP-TO-DATE
+> Task :extractIncludeProto
+> Task :extractProto
+> Task :generateProto
+> Task :processProtoResources
+> Task :processResources
+> Task :copyOtelAgent
+
+> Task :compileKotlin
+w: file://<home>/workspace/temp/runs/isolation-paid/services/control-api/src/main/kotlin/io/github/lkhun9311/gpuaas/controlapi/grpc/DomainCalls.kt:67:27 Unchecked cast of 'T? (of fun <T> run)' to 'T (of fun <T> run)'.
+
+> Task :compileJava
+> Task :classes
+> Task :resolveMainClassName
+> Task :bootJar
+
+[Incubating] Problems report is available at: file://<home>/workspace/temp/runs/isolation-paid/services/control-api/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.8.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 15s
+10 actionable tasks: 10 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.8.0/userguide/configuration_cache_enabling.html
+Deleted Images:
+untagged: sha256:2db81c146bf3c18767b2d8917ac52560775afc42c7e3124acc699caced5c5f9b
+deleted: sha256:2db81c146bf3c18767b2d8917ac52560775afc42c7e3124acc699caced5c5f9b
+untagged: sha256:3d96a32ea1eb4bc5ab02383efd9efb395bebf2982ea23320a916f4a9246f376a
+deleted: sha256:3d96a32ea1eb4bc5ab02383efd9efb395bebf2982ea23320a916f4a9246f376a
+untagged: sha256:7917b938b42e1982cf4069f71fec333b8b43b5f991af70c641bfad266c55e737
+deleted: sha256:7917b938b42e1982cf4069f71fec333b8b43b5f991af70c641bfad266c55e737
+untagged: sha256:fad6a0c7f20098b4a582a5052d3469ad21b59a3abdca9d2c8212b87465771a94
+deleted: sha256:fad6a0c7f20098b4a582a5052d3469ad21b59a3abdca9d2c8212b87465771a94
+untagged: sha256:5678fcdc32f93c53e6517a1a1610b4a67b1bc16a7fdd25b24c6ebafaa16e2f0e
+deleted: sha256:5678fcdc32f93c53e6517a1a1610b4a67b1bc16a7fdd25b24c6ebafaa16e2f0e
+untagged: sha256:a6a7d78335deb56727512f84faccfe61642ef7054ba84876350c292c7cdae947
+deleted: sha256:a6a7d78335deb56727512f84faccfe61642ef7054ba84876350c292c7cdae947
+untagged: sha256:f1a5553a94913d0974489e3a8127b55dc6676b8233defd784bac803df54a9c6d
+deleted: sha256:f1a5553a94913d0974489e3a8127b55dc6676b8233defd784bac803df54a9c6d
+untagged: sha256:00ab21b6b46a482c241fc7225ddf19f6b6e96a8bf02e0f66172c8a137934aa63
+deleted: sha256:00ab21b6b46a482c241fc7225ddf19f6b6e96a8bf02e0f66172c8a137934aa63
+untagged: sha256:0bf3c445ad500ba56809dfe134dc6c3904c693de87c4fdab33238a4df38a1f67
+deleted: sha256:0bf3c445ad500ba56809dfe134dc6c3904c693de87c4fdab33238a4df38a1f67
+untagged: sha256:157dc845d2a813a6959c8f4a66f42e1109d8331b8eeb7f6ab23e282d674c0c92
+deleted: sha256:157dc845d2a813a6959c8f4a66f42e1109d8331b8eeb7f6ab23e282d674c0c92
+untagged: sha256:2b54696b804bc09392bcac687e1cbf7fb803840aed8fec2e745e3be2b9a78969
+deleted: sha256:2b54696b804bc09392bcac687e1cbf7fb803840aed8fec2e745e3be2b9a78969
+
+Total reclaimed space: 1.422GB
++ docker build --cpuset-cpus 16-31 --build-arg TARGETARCH=amd64 -t <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/controller:e2e-20261231T095943Z -f Dockerfile .
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  5.591MB
+
+Step 1/15 : FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS builder
+ ---> 69a66737734b
+Step 2/15 : LABEL gpuaas.build-stage=1
+ ---> Running in 7416fb51a150
+ ---> Removed intermediate container 7416fb51a150
+ ---> 9e1f9e761432
+Step 3/15 : ARG TARGETOS
+ ---> Running in 87886ff61b20
+ ---> Removed intermediate container 87886ff61b20
+ ---> 10478c240341
+Step 4/15 : ARG TARGETARCH
+ ---> Running in 7d7c6e009b64
+ ---> Removed intermediate container 7d7c6e009b64
+ ---> ed6754186cb3
+Step 5/15 : WORKDIR /workspace
+ ---> Running in e33a0d0321d2
+ ---> Removed intermediate container e33a0d0321d2
+ ---> ba93b7ddf87d
+Step 6/15 : COPY go.mod go.mod
+ ---> 4524870d5109
+Step 7/15 : COPY go.sum go.sum
+ ---> 665dd54c8de6
+Step 8/15 : RUN go mod download
+ ---> Running in 8b3b789c24f3
+ ---> Removed intermediate container 8b3b789c24f3
+ ---> 9b016697edd6
+Step 9/15 : COPY . .
+ ---> d9550c832209
+Step 10/15 : RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o manager cmd/main.go
+ ---> Running in 1307d3bbe087
+ ---> Removed intermediate container 1307d3bbe087
+ ---> 97c8f249a64f
+Step 11/15 : FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+ ---> 8ce6dd87e982
+Step 12/15 : WORKDIR /
+ ---> Using cache
+ ---> 2936bce552c3
+Step 13/15 : COPY --from=builder /workspace/manager .
+ ---> 04e3f2494625
+Step 14/15 : USER 65532:65532
+ ---> Running in e0fb32951bb8
+ ---> Removed intermediate container e0fb32951bb8
+ ---> b95e2af27a57
+Step 15/15 : ENTRYPOINT ["/manager"]
+ ---> Running in 002b53e6d9e4
+ ---> Removed intermediate container 002b53e6d9e4
+ ---> d02222493008
+Successfully built d02222493008
+Successfully tagged <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/controller:e2e-20261231T095943Z
++ docker build --cpuset-cpus 16-31 --build-arg TARGETARCH=amd64 -t <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/gateway:e2e-20261231T095943Z -f Dockerfile.gateway .
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  5.591MB
+
+Step 1/15 : FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS builder
+ ---> 69a66737734b
+Step 2/15 : LABEL gpuaas.build-stage=1
+ ---> Using cache
+ ---> 9e1f9e761432
+Step 3/15 : ARG TARGETOS
+ ---> Using cache
+ ---> 10478c240341
+Step 4/15 : ARG TARGETARCH
+ ---> Using cache
+ ---> ed6754186cb3
+Step 5/15 : WORKDIR /workspace
+ ---> Using cache
+ ---> ba93b7ddf87d
+Step 6/15 : COPY go.mod go.mod
+ ---> Using cache
+ ---> 4524870d5109
+Step 7/15 : COPY go.sum go.sum
+ ---> Using cache
+ ---> 665dd54c8de6
+Step 8/15 : RUN go mod download
+ ---> Using cache
+ ---> 9b016697edd6
+Step 9/15 : COPY . .
+ ---> Using cache
+ ---> d9550c832209
+Step 10/15 : RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o gateway ./cmd/gateway
+ ---> Running in 5f792794d42d
+ ---> Removed intermediate container 5f792794d42d
+ ---> 2219c656ccd8
+Step 11/15 : FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+ ---> 8ce6dd87e982
+Step 12/15 : WORKDIR /
+ ---> Using cache
+ ---> 2936bce552c3
+Step 13/15 : COPY --from=builder /workspace/gateway .
+ ---> 66dfa71766f5
+Step 14/15 : USER 65532:65532
+ ---> Running in e9448d09237a
+ ---> Removed intermediate container e9448d09237a
+ ---> ef36b2b8ef98
+Step 15/15 : ENTRYPOINT ["/gateway"]
+ ---> Running in ba970adf4eb7
+ ---> Removed intermediate container ba970adf4eb7
+ ---> d6fcbd3b7c1f
+Successfully built d6fcbd3b7c1f
+Successfully tagged <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/gateway:e2e-20261231T095943Z
++ docker build --cpuset-cpus 16-31 --build-arg TARGETARCH=amd64 -t <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/benchharness:e2e-20261231T095943Z -f Dockerfile.benchharness .
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  5.591MB
+
+Step 1/15 : FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS builder
+ ---> 69a66737734b
+Step 2/15 : LABEL gpuaas.build-stage=1
+ ---> Using cache
+ ---> 9e1f9e761432
+Step 3/15 : ARG TARGETOS
+ ---> Using cache
+ ---> 10478c240341
+Step 4/15 : ARG TARGETARCH
+ ---> Using cache
+ ---> ed6754186cb3
+Step 5/15 : WORKDIR /workspace
+ ---> Using cache
+ ---> ba93b7ddf87d
+Step 6/15 : COPY go.mod go.mod
+ ---> Using cache
+ ---> 4524870d5109
+Step 7/15 : COPY go.sum go.sum
+ ---> Using cache
+ ---> 665dd54c8de6
+Step 8/15 : RUN go mod download
+ ---> Using cache
+ ---> 9b016697edd6
+Step 9/15 : COPY . .
+ ---> Using cache
+ ---> d9550c832209
+Step 10/15 : RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o benchharness ./cmd/benchharness
+ ---> Running in 9ae4c6ea7c81
+ ---> Removed intermediate container 9ae4c6ea7c81
+ ---> f49ae1a55ce2
+Step 11/15 : FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+ ---> 8ce6dd87e982
+Step 12/15 : WORKDIR /
+ ---> Using cache
+ ---> 2936bce552c3
+Step 13/15 : COPY --from=builder /workspace/benchharness .
+ ---> bec8f95a794a
+Step 14/15 : USER 65532:65532
+ ---> Running in 5376ece7a226
+ ---> Removed intermediate container 5376ece7a226
+ ---> 5029d1f1a843
+Step 15/15 : ENTRYPOINT ["/benchharness", "stub-serve"]
+ ---> Running in bd18b2093c83
+ ---> Removed intermediate container bd18b2093c83
+ ---> e79e9e71f5dd
+Successfully built e79e9e71f5dd
+Successfully tagged <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/benchharness:e2e-20261231T095943Z
++ docker build --cpuset-cpus 16-31 --build-arg TARGETARCH=amd64 -t <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/control-api:e2e-20261231T095943Z services/control-api
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  127.4MB
+
+Step 1/7 : FROM eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b
+ ---> 29a28010cbba
+Step 2/7 : RUN useradd --system --uid 65532 control-api
+ ---> Using cache
+ ---> 055afb8db448
+Step 3/7 : COPY build/libs/control-api-0.1.0.jar /app/control-api.jar
+ ---> Using cache
+ ---> a3c23f6f00e9
+Step 4/7 : COPY build/otel/opentelemetry-javaagent.jar /app/otel/opentelemetry-javaagent.jar
+ ---> Using cache
+ ---> 4653156b36a6
+Step 5/7 : USER 65532
+ ---> Using cache
+ ---> 461c9da6a7c2
+Step 6/7 : EXPOSE 8080 9090
+ ---> Using cache
+ ---> 23603b68cacb
+Step 7/7 : ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/control-api.jar"]
+ ---> Using cache
+ ---> 0906c106855f
+[Warning] One or more build-args [TARGETARCH] were not consumed
+Successfully built 0906c106855f
+Successfully tagged <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/control-api:e2e-20261231T095943Z
+
+===== cluster (10:03:41) =====
++ docker push <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/controller:e2e-20261231T095943Z
+The push refers to repository [<lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/controller]
+c172f21841df: Waiting
+dd64bf2dd177: Waiting
+2780920e5dbf: Waiting
+7c12895b777b: Waiting
+ec1b04bf2eb2: Waiting
+4dd061ed72c0: Waiting
+fc4330146a1c: Waiting
+3214acf345c0: Waiting
+47022ed985f7: Waiting
+b839dfae01f6: Waiting
+c3c9c2f21e6c: Waiting
+d6b1b89eccac: Waiting
+777e9d0975e4: Waiting
+52630fc75a18: Waiting
+ec1b04bf2eb2: Layer already exists
+4dd061ed72c0: Waiting
+fc4330146a1c: Layer already exists
+3214acf345c0: Layer already exists
+47022ed985f7: Layer already exists
+b839dfae01f6: Layer already exists
+c3c9c2f21e6c: Layer already exists
+d6b1b89eccac: Layer already exists
+777e9d0975e4: Layer already exists
+52630fc75a18: Layer already exists
+c172f21841df: Layer already exists
+dd64bf2dd177: Layer already exists
+2780920e5dbf: Layer already exists
+7c12895b777b: Layer already exists
+4dd061ed72c0: Pushed
+e2e-20261231T095943Z: digest: sha256:d02222493008bdc0a29fc8653f868102c2aa6518e7fdf0518767dace9a897716 size: 3334
++ docker push <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/gateway:e2e-20261231T095943Z
+The push refers to repository [<lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/gateway]
+2780920e5dbf: Waiting
+d6b1b89eccac: Waiting
+47022ed985f7: Waiting
+dd64bf2dd177: Waiting
+ec1b04bf2eb2: Layer already exists
+52630fc75a18: Layer already exists
+777e9d0975e4: Layer already exists
+fc4330146a1c: Layer already exists
+7c12895b777b: Waiting
+b839dfae01f6: Layer already exists
+c3c9c2f21e6c: Waiting
+3214acf345c0: Layer already exists
+aba594850f71: Waiting
+c172f21841df: Layer already exists
+47022ed985f7: Layer already exists
+dd64bf2dd177: Layer already exists
+7c12895b777b: Layer already exists
+c3c9c2f21e6c: Layer already exists
+2780920e5dbf: Layer already exists
+d6b1b89eccac: Layer already exists
+aba594850f71: Pushed
+e2e-20261231T095943Z: digest: sha256:d6fcbd3b7c1f1ea5886a4936574ce44086b6de7bc950bf408d6f63c2640034f5 size: 3334
++ docker push <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/benchharness:e2e-20261231T095943Z
+The push refers to repository [<lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/benchharness]
+c172f21841df: Waiting
+47022ed985f7: Layer already exists
+7c12895b777b: Waiting
+3214acf345c0: Layer already exists
+fc4330146a1c: Waiting
+52630fc75a18: Waiting
+b839dfae01f6: Waiting
+ec1b04bf2eb2: Waiting
+2780920e5dbf: Waiting
+d4e614a75782: Waiting
+777e9d0975e4: Waiting
+d6b1b89eccac: Waiting
+c3c9c2f21e6c: Waiting
+dd64bf2dd177: Waiting
+7c12895b777b: Layer already exists
+fc4330146a1c: Layer already exists
+52630fc75a18: Layer already exists
+b839dfae01f6: Layer already exists
+ec1b04bf2eb2: Layer already exists
+2780920e5dbf: Layer already exists
+d4e614a75782: Waiting
+777e9d0975e4: Layer already exists
+d6b1b89eccac: Layer already exists
+c3c9c2f21e6c: Layer already exists
+dd64bf2dd177: Layer already exists
+c172f21841df: Layer already exists
+d4e614a75782: Pushed
+e2e-20261231T095943Z: digest: sha256:e79e9e71f5dd920d9fe3674329d6af4bfd2f5135fb1a10b14aa71ce1cda140fd size: 3334
++ docker push <lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/control-api:e2e-20261231T095943Z
+The push refers to repository [<lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/control-api]
+7665f818ddd2: Layer already exists
+061e132f6062: Layer already exists
+083b7bc72fe9: Waiting
+c2d34507a29a: Layer already exists
+fde2baaf938a: Waiting
+8b57624ddccb: Layer already exists
+07873f573b71: Layer already exists
+605a31555f70: Waiting
+e47a06f485bb: Layer already exists
+605a31555f70: Waiting
+605a31555f70: Pushed
+fde2baaf938a: Pushed
+083b7bc72fe9: Pushed
+e2e-20261231T095943Z: digest: sha256:0906c106855f44df0c5afc013cf3a715acbcb691f99ffc93faafe5199df5dd03 size: 2278
+
+===== install (10:04:13) =====
+namespace/kueue-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+serviceaccount/kueue-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kueue-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-secrets-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-user-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-cq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-lq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-secrets-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-metrics-auth-rolebinding serverside-applied
+configmap/kueue-manager-config serverside-applied
+secret/kueue-webhook-server-cert serverside-applied
+service/kueue-controller-manager-metrics-service serverside-applied
+service/kueue-visibility-server serverside-applied
+service/kueue-webhook-service serverside-applied
+deployment.apps/kueue-controller-manager serverside-applied
+apiservice.apiregistration.k8s.io/v1beta1.visibility.kueue.x-k8s.io serverside-applied
+apiservice.apiregistration.k8s.io/v1beta2.visibility.kueue.x-k8s.io serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kueue-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/kueue-validating-webhook-configuration serverside-applied
+deployment.apps/kueue-controller-manager condition met
+deployment.apps/webhook-probe
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+namespace/gpu-platform-control-plane-system created
+namespace/gpu-platform-control-plane-system serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-endpoint-picker serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+service/gpu-platform-control-plane-controller-manager-metrics-service serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+serviceaccount/gateway serverside-applied
+role.rbac.authorization.k8s.io/gateway-secret-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gateway-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gateway-secret-reader-binding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gateway-rolebinding serverside-applied
+service/gateway serverside-applied
+deployment.apps/gateway serverside-applied
+secret/gateway-api-keys created
+configmap/usage-prices created
+secret/usage-token created
+deployment.apps/gateway image updated
+deployment.apps/gateway patched
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+service/gateway-usage created
+service/gateway-e2e created
++ k apply -f config/kueue/resourceflavor.yaml
+Warning: This version is deprecated. Use v1beta2 instead.
+resourceflavor.kueue.x-k8s.io/gpu created
+resourceflavor.kueue.x-k8s.io/gpu-a10g created
+resourceflavor.kueue.x-k8s.io/gpu-l40s created
+resourceflavor.kueue.x-k8s.io/gpu-t4 created
+namespace/e2e-ns created
+gpuquotapolicy.platform.lkhun9311.github.io/e2e-quota created
+namespace/probe-ns created
+gpuquotapolicy.platform.lkhun9311.github.io/probe-quota created
+inferencedeployment.platform.lkhun9311.github.io/e2e-fast created
+inferencedeployment.platform.lkhun9311.github.io/e2e-slow created
+Waiting for deployment "e2e-fast" rollout to finish: 0 of 1 updated replicas are available...
+deployment "e2e-fast" successfully rolled out
+deployment "e2e-slow" successfully rolled out
+namespace/control-api created
+secret/control-api-db created
+secret/usage-token created
+secret/control-api-grpc-tls created
+secret/control-api-config created
+Warning: resource namespaces/control-api is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.
+namespace/control-api configured
+serviceaccount/control-api created
+role.rbac.authorization.k8s.io/control-api-key-writer created
+rolebinding.rbac.authorization.k8s.io/control-api-key-writer created
+persistentvolumeclaim/postgres created
+deployment.apps/postgres created
+service/postgres created
+deployment.apps/control-api created
+service/control-api created
+service/control-api-metrics created
+Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are available...
+deployment "postgres" successfully rolled out
+Waiting for deployment "control-api" rollout to finish: 0 of 1 updated replicas are available...
+deployment "control-api" successfully rolled out
+
+===== tenant-and-key (10:06:29) =====
+{"id":"probe","displayName":"Probe","createdAt":"2026-12-31T10:06:29.381412Z","createdBy":"root"}
+===== serve (10:06:30) =====
+{"accepted": true, "polls": 1, "ms": 34.8}
+{"sent": 60, "notCompleted": 0}
+
+===== pull-and-reconcile (10:06:41) =====
+
+===== revoke-main-key (10:06:45) =====
+{"revokeStatus": 200, "beforeStatus": 404, "firstUnauthorizedMs": 113.23393136262894}
+stream with the revoked key: 401
+
+===== propagation (10:06:45) =====
+{"summary": true, "rounds": 100, "failedRounds": 0, "revokeToRefusedMs": {"n": 100, "p50": 55.7, "p90": 75.0, "p99": 92.0, "max": 94.7}, "issueToAcceptedMs": {"n": 100, "p50": 8.0, "p90": 18.6, "p99": 38.0, "max": 53.9}}
+
+===== engine-kill (10:06:58) =====
+{"accepted": true, "polls": 1, "ms": 28.3}
+{"killFired": true, "killExit": 0, "done": false, "contentEvents": 208}
+
+===== recovery (10:07:05) =====
+{"sent": 1, "notCompleted": 0}
+
+===== final-pull (10:07:19) =====
+reconciliation: {"matched":true,"gatewayLostRecords":0,"conflicts":0}
+
+===== replay (10:07:23) =====
+UPDATE 1
+replay: {"pages":1,"inserted":0,"duplicates":165,"conflicts":0,"resets":0}
+
+===== collect (10:07:23) =====
+{"records": 165, "maxSeq": 165}
+
+===== evidence-scan (10:07:28) =====
+ok   hack/e2e-kind/runs/20261231T095943Z
+evidence scan: {"gitleaksExit": 0, "scannedFiles": 28, "keyOrHashHits": 0}
+PASS steps: 15 steps, each exited 0
+PASS evidence: gitleaks clean, and no key or full key hash in 28 files
+PASS issue: hash in the Secret and in Postgres, plaintext 0 times in 1084 Secret bytes and 147278 database bytes
+PASS serve: 60 of 60 streams 200 with [DONE] and engine usage
+PASS ledger: 65 authenticated requests, 65 gateway rows, 65 Postgres rows, one each, same entry ids; stub served 60; 22 refused probes left no row; replay inserted 0 of 165
+PASS revoke: main key 401 after 113.2ms then 20 of 20 401; 100 rounds p50 55.7ms p99 92.0ms max 94.7ms
+PASS engine-kill: kill after 20 events; client got 208 events, no [DONE]; ledger cut_short (upstream_aborted), 208 events, accuracy estimated; replacement engine served 1
+PASS
+record: hack/e2e-kind/runs/20261231T095943Z (score exit 0)
+namespace "e2e-ns" deleted
+namespace "probe-ns" deleted
+namespace "control-api" deleted
+secret "gateway-api-keys" deleted from gpu-platform-control-plane-system namespace
+configmap "usage-prices" deleted from gpu-platform-control-plane-system namespace
+secret "usage-token" deleted from gpu-platform-control-plane-system namespace
+service "gateway-usage" deleted from gpu-platform-control-plane-system namespace
+service "gateway-e2e" deleted from gpu-platform-control-plane-system namespace

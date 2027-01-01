@@ -11,7 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import score  # noqa: E402
@@ -56,10 +56,10 @@ class Run:
             with open(os.path.join(d, "stats.jsonl"), "w") as f:
                 f.write(json.dumps({"t": 1, "node": "w", "stats": []}) + "\n")
 
-    def score(self):
+    def score(self, *args):
         buf = io.StringIO()
         with redirect_stdout(buf):
-            rc = score.main(["score.py", self.dir])
+            rc = score.main(["score.py", self.dir, *args])
         text = buf.getvalue()
         return rc, json.loads(text[text.index("\n") + 1:]) if rc != 2 else text
 
@@ -440,10 +440,40 @@ class ScoreTest(unittest.TestCase):
         self.assertIsNone(score.pct([], 50))
 
 
+class RequiredCells(unittest.TestCase):
+    def test_a_study_without_a_required_cell_fails(self):
+        run = Run()
+        good_replays(run)
+        rc, out = run.score("--require", "A-LeastQueue,B,B-failopen")
+        self.assertEqual(rc, 1)
+        self.assertEqual(out["requiredCells"], {"verdict": "fail", "required": ["A-LeastQueue", "B", "B-failopen"], "missing": ["B-failopen"]})
+
+    def test_a_study_with_every_required_cell_passes(self):
+        run = Run()
+        good_replays(run)
+        rc, out = run.score("--require", "A-LeastQueue,B")
+        self.assertEqual((rc, out["requiredCells"]["missing"]), (0, []), out)
+
+    def test_a_one_arm_run_still_scores_and_names_what_it_left_out(self):
+        run = Run()
+        good_replays(run)
+        rc, out = run.score()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("requiredCells", out)
+        self.assertEqual(out["absentNotRequired"], ["A-PrefixAffinity", "B-failopen", "C", "C-failopen"])
+
+    def test_a_list_that_names_no_cell_is_a_usage_error(self):
+        run = Run()
+        good_replays(run)
+        for args in (["--require"], ["--require", ""], ["--require", "B,,C"], ["--other", "B"]):
+            with self.subTest(args=args), redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+                self.assertEqual(score.main(["score.py", run.dir, *args]), 2)
+
+
 class PublishedRuns(unittest.TestCase):
     """The verdict file each published run is read by is what the scorer prints from the committed rows."""
 
-    RUNS = {"20261205T050253Z": "verdict-rescored-20261223.txt", "20261205T060757Z": "verdict-rescored-20261223.txt",
+    RUNS = {"20261205T050253Z": "verdict-rescored-20261223.txt", "20261205T060757Z": "verdict-rescored-20261228.txt",
             "20261206T020755Z": "verdict.txt"}
 
     def test_each_run_rescored_matches_its_verdict_file(self):

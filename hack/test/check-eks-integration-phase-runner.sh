@@ -5,7 +5,8 @@
 #   2. A phase with a zero budget, which only records why it is not run, is recorded as done, not as stopped.
 #   3. A wait that times out inside a phase leaves the namespace's Pods, describe output and events and every node's
 #      conditions and requests beside the phase's verdict, and names the scheduler's complaint in the FAILED reason.
-#   4. A late rehearsal log is redacted and added to SHA256SUMS without invalidating the sealed archive.
+#   4. A phase past its budget ends its own run's load generators in the client Pod and leaves another run's running.
+#   5. A late rehearsal log is redacted and added to SHA256SUMS without invalidating the sealed archive.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/eksint-runner-XXXXXX") || exit 1
@@ -25,6 +26,7 @@ exec 3>/dev/null
 DEADLINE=$(($(date +%s) + 3600))
 TEARDOWN_RESERVE=0
 NS_H=none
+LOADGEN=/tmp/loadgen-20260101t000000z-aaaaaa
 k() { :; }
 skip() { mkdir -p "$OUT/$1"; printf 'SKIPPED: %s\n' "$2" >"$OUT/$1/verdict.txt"; }
 budget_of() { case "$1" in hang) echo 2 ;; placeholder) echo 0 ;; esac; }
@@ -46,6 +48,29 @@ grep -q $'^hang\tfailed' "$OUT/phases.tsv" && ok "the hanging phase is recorded 
   bad "the hanging phase is not recorded as failed: $(tr '\n' ';' <"$OUT/phases.tsv")"
 grep -q $'^placeholder\tdone' "$OUT/phases.tsv" && ok "the zero-budget phase is recorded as done" ||
   bad "the zero-budget phase is recorded as: $(grep placeholder "$OUT/phases.tsv")"
+
+# Two runs share the client Pod, and one of them times out.
+# The Pod's /proc is a directory here and kill only records its argument, so no process of this machine is touched.
+# Mutation that turns this red: match every /tmp/loadgen in end_loadgens again.
+mkdir -p "$TMP/proc/11" "$TMP/proc/12" "$TMP/proc/13"
+printf '%s\0-url\0http://x\0' "$LOADGEN" >"$TMP/proc/11/cmdline"
+printf '%s\0-url\0http://x\0' /tmp/loadgen-20260101t000000z-bbbbbb >"$TMP/proc/12/cmdline"
+printf 'sleep\0infinity\0' >"$TMP/proc/13/cmdline"
+k() {
+  [ "$3 $4" = "exec gwha-client" ] || return 0
+  shift 5
+  local -a argv=("$@")
+  argv[2]="kill() { echo \"\$@\" >>$TMP/killed; }; ${argv[2]//\/proc\//$TMP/proc/}"
+  "${argv[@]}"
+}
+: >"$TMP/killed"
+PHASES=hang
+run_phases
+[ "$(cat "$TMP/killed")" = 11 ] && ok "a timeout ended its own run's load generator and left the other run's" ||
+  bad "a timeout ended these processes, want 11 alone: $(tr '\n' ' ' <"$TMP/killed")"
+# The runner starts, copies and ends its load generators by the run's own name, never by the shared one.
+shared=$(grep -nE '/tmp/loadgen([^-]|$)' "$REPO/hack/eks-integration/run.sh" "$REPO/hack/eks-integration/lib.sh")
+[ -z "$shared" ] && ok "the runner names no load generator without its run" || bad "a load generator without its run's name: $shared"
 
 # An EC2 host name, assembled here so that this file holds none, for the runner's redaction to remove.
 node_host=$(printf 'ip-%s' 10-0-1-2)

@@ -28,6 +28,7 @@ The control API writes that Secret; the gateway change is only a second lookup f
   An older version never overwrites a newer one, so a slow writer cannot bring a revoked key back.
 - Plaintext entries an operator added by hand are carried over untouched.
 - It publishes right after each change and again every `resync` (15s), so a failed write is repaired by the next pass.
+  That timer has a thread of its own, so a usage pull that waits on a gateway does not hold it up.
   A pass that cannot read the database writes nothing, so a database outage leaves the last snapshot in place.
 
 Why a Secret rather than the gateway pulling a versioned snapshot over HTTP: the gateway already watches this Secret,
@@ -55,14 +56,114 @@ rows in rowid order, the file's random `ledgerId`, and `maxSeq`.
 
 The gateway never calls the API, so the API being down only delays its copy.
 
+### Reading every gateway replica
+
+Replicas do not share a ledger, so each one is a source with a cursor, a watermark and gaps of its own.
+`config/gateway-ha-metered` runs them as a StatefulSet, whose Pods keep their names, addresses and volumes, and one entry
+here reads them all:
+
+```yaml
+control-api:
+  usage:
+    replicated-sources:
+      - name: gateway            # the StatefulSet's name; replica i is the source gateway-<i>
+        replicas: 3
+        url: "http://{replica}.gateway-replicas.gpu-platform-control-plane-system.svc:8081"
+        token-file: /etc/usage-token/token
+```
+
+A window is complete only once every source has been read past its end, so what matters is what happens when the number of
+replicas changes:
+
+- **More replicas than `replicas` says.** Each pass asks the cluster's DNS for the next few names, records what it finds
+  before it reads anything, and reads it.
+  A new replica's file was created inside some billing window, and nothing before it can be vouched for, so an invoice
+  whose window is open then needs a settlement for the gap `before:<ledger>`.
+- **Fewer replicas.** The one that is gone still holds every window after its last read, because its volume may have rows
+  that nobody read.
+  Scaling back up reads them.
+  To let it go for good, an administrator says when it stopped:
+
+```
+POST /api/v1/usage/sources/gateway-2/retire   {"stoppedAt": "2026-11-03T10:15:00Z", "reason": "scaled to two"}
+```
+
+  Windows after `stoppedAt` are free of it at once.
+  The span from its last read to `stoppedAt` becomes a gap, which holds the invoices it overlaps until it is settled.
+  A source is refused with 409 while it is configured or its name has an address, and when it gave a row that ended at
+  `stoppedAt` or later.
+  A `stoppedAt` before 1970 or at it says that the source never served, as for a name that was a mistake, and leaves no gap.
+- **A replica that comes back** is read from where it was, and its retirement is taken back.
+  Its gap stays, so a window it overlaps still needs the decision.
+
+`GET /api/v1/usage/sources` lists every source with whether it holds invoices, and the log names each unconfigured one
+once.
+Moving from a single `sources` entry to `replicated-sources` leaves the old name behind, and it is retired the same way.
+A source whose URL is a Service in front of several replicas would mix their ledgers, so an entry without `{replica}` in
+its URL, or two sources of one name, stops the start.
+So does a source that has the name of any replica, even of one that does not run yet.
+
+### Settling usage the ledger cannot establish
+
+A gap (`ingest_gaps`) is a span in which rows of one gateway may be missing: time before its ledger file was created, a
+replaced file, rows pruned unread, records the gateway counted lost, or a replica retired with rows unread.
+An invoice that overlaps one stays open, because nothing can bring the rows back.
+An administrator can decide to close it as it is:
+
+1. `GET /api/v1/tenants/{t}/usage/gaps?from=&to=` lists the gaps that overlap the window.
+2. `POST /api/v1/tenants/{t}/usage/settlements` settles one of them for that tenant and window:
+
+```json
+{"source": "gateway", "gapKey": "before:4f1c", "from": "2026-11-01T00:00:00Z", "to": "2026-11-02T00:00:00Z",
+ "adjustment": "1.25", "unit": "USD", "reason": "the volume was lost in the move"}
+```
+
+- `from` and `to` are the invoice's own window; a decision for another window is not used for it.
+  Its bounds follow the rule in "Windows" below.
+- `adjustment` is what the invoice adds and is never negative; `0` accepts the usage as it was recorded.
+  It is money and not tokens, because a gap does not say which model was used, and billing prices by model.
+- A decision is never changed or taken back, by the database's own rule, so of two callers the second gets a 409.
+- A gap with no end yet is refused with 409, and one outside the window with 400.
+- Served requests without an engine token count also keep an invoice open.
+  Billing reports how many there are, and `"uncountedRequests": 3` in place of `source` and `gapKey` settles exactly that
+  many; if another arrives later, the new number needs a decision of its own.
+- `GET /api/v1/tenants/{t}/usage/settlements?from=&to=` lists the decisions for a window, for the tenant too.
+- Each decision writes one `usage.settle` row to the audit log in the same transaction.
+
+The gap itself is never changed, and `ingested_through` still stops at it.
+`GetTenantUsage` reports the time that holds with the settled gaps accepted as `settled_through`, beside the
+`settlements` it needs, so a client that knows neither field sees the window as incomplete as before.
+This API does not know which invoices are final: a decision for a finalized window is stored here, and billing never
+applies it.
+
 ## Roles
 
 | | admin | tenant-admin | viewer | usage-reader |
 |---|---|---|---|---|
-| Create tenants, read the audit log, key-snapshot status, reconcile, pull | yes | no | no | no |
+| Create tenants, read the whole audit log, key-snapshot status, reconcile, pull | yes | no | no | no |
+| Settle a usage gap, list and retire usage sources | yes | no | no | no |
 | Issue and revoke keys | any tenant | own tenant | no | no |
 | Read keys (never the secret or hash), tenant detail | any tenant | own tenant | own tenant | no |
-| Read usage totals and records (REST and gRPC) | any tenant | own tenant | own tenant | any tenant |
+| Read a tenant's deployments and its own part of the audit log, in the fields the design document lists | any tenant | own tenant | own tenant | no |
+| Chat in the console's playground, which the tenant pays for | no | own tenant | no | no |
+| Read usage totals and records (REST and gRPC), one request's records, gaps and settlements | any tenant | own tenant | own tenant | any tenant |
+
+A tenant's own accounts get the same routes with these fields less, over REST and gRPC alike:
+
+| Answer | Fields a tenant gets | Fields only the platform's accounts get |
+|---|---|---|
+| tenant | `id`, `displayName`, `createdAt` | `createdBy` |
+| key | `id`, `tenantId`, `keyPrefix`, `scopes`, `version`, `status`, `createdAt`, `revokedAt` | `createdBy`, `revokedBy` |
+| key issued or revoked | `key`, `secret`, `published` | `snapshotVersion` |
+| one request's records | `requestId`, `entries`, `truncated` | `sources`, and `source` of an entry |
+| usage gap | `from`, `to` | `source`, `key`, `records`, `reason` |
+| settlement | `tenant`, `from`, `to`, `uncountedRequests`, `adjustment`, `unit`, `settledAt` | `id`, `source`, `gapKey`, `reason`, `settledBy` |
+
+A settlement whose `uncountedRequests` is null was made on a gap.
+Over gRPC the fields a tenant does not get are empty, and `gap` is still set so that the subject is known.
+A request id that the tenant never used answers with no entries, whether or not another tenant used it.
+No entry does not prove that nothing happened: the copy may be behind, and `usage/gaps` names the spans it may be short in.
+`web/TenantAnswers.java` decides this in one place, and an answer of a type it does not list is an error and is not sent to a tenant.
 
 The usage-reader (`USAGE_READER`) is the role billing reads as: it rates every tenant, and an admin account would
 also let it issue and revoke keys and create tenants.
@@ -75,7 +176,8 @@ Basic over a configured account list, and gRPC callers send signed tokens.
 A REST token that proves nobody is a 401, a proven person whom nobody has bound is a 403, and issuer keys that cannot be
 read are a 503.
 A `PIPELINE` or `WORKLOAD` token is a 401 on REST, because REST issues keys and gRPC does not.
-`GET /api/v1/me` tells a caller whether it is an admin and which tenant it is bound to; the console asks it
+`GET /api/v1/me` tells a caller whether it is an admin, which tenant it is bound to and whether it may chat with that
+tenant's models in the console's playground, which takes the right to issue the tenant's keys; the console asks it
 (`docs/superpowers/specs/2026-12-26-console-oidc-sign-in-design.md`).
 Every decision is made in `security/Access.java` on the resolved caller, whichever way it was authenticated.
 
@@ -83,6 +185,30 @@ Every decision is made in `security/Access.java` on the resolved caller, whichev
 
 `openapi.json` is the served spec; `OpenApiSpecTest` fails when they differ (`./gradlew test -DupdateOpenApi=true`
 rewrites it).
+
+## Windows
+
+Every usage window is made by `UsageWindow`, so REST and gRPC refuse the same ones: an empty or inverted window, one longer
+than 31 days, and one with a bound finer than a microsecond.
+PostgreSQL rounds a time to the microsecond, so a window that starts 100 ns after a row would otherwise count that row.
+A bound the service makes itself, for an end left out, is cut to the microsecond and never refused.
+The position a stream resumes `after` follows the same rule.
+
+## Metrics
+
+`GET /actuator/prometheus` on the management port (`CONTROL_API_MANAGEMENT_PORT`, 8081) gives the service's meters: the HTTP
+requests by route and status, the JVM, the connection pool and the timers.
+`config/prometheus/control_api_monitor.yaml` scrapes it through the Service `control-api-metrics`, and the Service callers
+use does not name that port.
+
+- The port answers health and metrics without a credential, as the gateway's metrics port does, and serves no other endpoint
+  of the actuator and nothing of the API.
+- On the REST port there are no metrics, and `/livez` and `/readyz` are the probes; `/actuator/health` is on the management
+  port only.
+- Set to the REST port, the management port gives the metrics to nobody.
+- The gRPC calls are not in these series, and no dashboard or alert reads them yet.
+- `MetricsScrapeTest` holds the monitor, the Service, the Pod and the port to each other; no cluster has scraped this yet.
+- No NetworkPolicy of this repository selects this Pod, so none keeps Prometheus out; one that is added must admit it to 8081.
 
 ## Tracing
 
@@ -110,6 +236,9 @@ does are in `docs/superpowers/specs/2026-12-11-control-api-grpc-design.md`.
 - `key/web`, `usage/web`: the REST controllers, which hold routing and authorisation only.
 - `key/grpc`, `usage/grpc`: the Kotlin gRPC services over the same ports; `grpc/` holds the server, auth and error
   mapping they share.
+- `audit/port`, `release/port`: also the two reads a tenant's people have of themselves, implemented by
+  `AuditPagesService` and `TenantDeploymentsService`, which build every answer field by field.
+  `docs/superpowers/specs/2026-12-28-tenant-screens-design.md` lists what is shown, what is left out and why.
 - `key/persistence`, `usage/persistence`: the JDBC adapters of the reads the gRPC work added and of the ingest
   completeness mark; the older SQL is still in the services, and the key adapter reads with `ApiKeyService`'s row
   mapping rather than a copy.
@@ -128,16 +257,17 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
 - `KeyService.ResolveKey`: whose key a secret is.
   It reads Postgres, so it is not for the per-request inference path, which keeps reading the gateway's Secret.
 - `UsageService.GetTenantUsage`: the same answer as `GET /api/v1/tenants/{t}/usage`, plus `ingested_through`: the
-  earliest of the watermarks each configured gateway sent with the last page that read its ledger to its end, unset
+  earliest of the watermarks each source that is not retired sent with the last page that read its ledger to its end, unset
   while any has never sent one.
   A gateway's watermark stays below every record still queued in its recorder, so a record that lands in its ledger
   after the read cannot end before it.
   A caller that must not undercount, such as billing, waits until it passes the window's end.
+  `settled_through` and `settlements` carry an administrator's decisions, as "Settling usage" above says.
 - `UsageService.StreamUsageRecords`: one tenant's ledger rows in a window, streamed a page at a time.
   `after` resumes after a row's `(ended_at, entry_id)`, compared by the server, so a reader that kept its last row
   does not read the window again.
 - `ModelReleaseService.CreateRelease`, `StreamRollout`, `RollbackRelease`: a release is a write of
-  `spec.model.storageUri` (and optionally `spec.image`, `spec.engine.vllm.modelRevision`) that the InferenceDeployment
+  `spec.model.storageUri` (and optionally `spec.image`, `modelRevision` of `spec.engine.vllm` or `spec.engine.triton`) that the InferenceDeployment
   controller rolls out as it does any spec change; the replaced release is kept in an annotation as the one rollback
   target, and the stream reports the controller's own phase and `Available` condition for one generation.
   A tenant-bound caller may name only the namespace its tenant's GPUQuotaPolicy targets, by the gateway's rule, whose
@@ -156,6 +286,8 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   Use an `https` URL where others can read the network to the gateway, because the key crosses it; the server warns at
   start about an `http` one.
   `docs/superpowers/specs/2026-12-26-served-revision-check-design.md` has what is compared and its limits.
+  A Triton engine names no address and no revision, so its replica is read from the `model.json` its Pod was created with
+  (`docs/superpowers/specs/2026-12-28-triton-served-revision-design.md`).
   Writes need the label `platform.lkhun9311.github.io/release-owner=control-api` on the object, which its owner sets
   and the API never does; label the objects the API already releases before upgrading to this version, because an
   unlabelled one is refused, its rollback included.
@@ -175,6 +307,12 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   It also needs `get` on Pods in each tenant's namespace, for the served revision.
   The tenant bundle (`config/tenant/bundle.yaml.tmpl`) grants that to `control-api/control-api`, namespace by namespace, so
   re-apply the bundles before upgrading; in a namespace without it a rollout stays `UNVERIFIED`.
+  `GET /api/v1/tenants/{tenant}/deployments` needs `list` on `inferencedeployments` there too, beside the cluster-wide
+  `list` on `gpuquotapolicies` and `get` on namespaces above, whether or not the release service is on.
+  The bundle grants the first; without any of them the answer is a 503 with the code `deployments_unreadable`.
+  `GET /api/v1/tenants/{tenant}/training-jobs`, `/queues` and `/quota` need `list` on `mltrainingjobs` and `localqueues`
+  and `get` on `resourcequotas` there, beside the same two cluster-wide rights.
+  The bundle grants the three, so re-apply it first; without them the answer is a 503 with the code `compute_unreadable`.
   Where `config/policy` is installed, only the ServiceAccounts in the ClusterRoleBinding
   `inferencedeployment-release-writer` may change the release fields of a labelled object;
   it names `control-api/control-api`, so an API that runs under another ServiceAccount is added there, or its releases are
@@ -313,16 +451,36 @@ spec:
 - To replace the CA itself, first give clients a bundle with the old and the new CA and restart them, then change the
   issuer, and drop the old CA once the certificate it signed has been replaced.
 
+## What CI runs
+
+Each command below is the one a workflow job runs, from the directory shown.
+`hack/check-component-gates.py` fails when a job's command is missing from this list.
+
+| Gate | Directory | Command | Workflow |
+|---|---|---|---|
+| Tests | `services/control-api` | `./gradlew test --console=plain` | `control-api.yml` |
+| Stated test count | repository root | `python3 -I hack/check-control-api-test-count.py` | `control-api.yml` |
+| Kotlin lint | `services/control-api` | `./gradlew detekt --console=plain` | `jvm-gates.yml` |
+| Library scan | repository root | `python3 -I hack/vuln-scan.py jar services/control-api` | `jvm-gates.yml` |
+| Image scan | repository root | `python3 -I hack/vuln-scan.py image control-api` | `image-scan.yml` |
+
+- The lint is detekt with `detekt-baseline.xml`: the findings of the day the gate was added are listed there, and only a new one fails.
+  `./gradlew detektBaseline` rewrites the list; a change to it is reviewed like code.
+  `detekt.yml` holds the rules changed from detekt's defaults.
+- The two scans fail on a HIGH or CRITICAL finding that has a fixed version, in the jar's libraries and in the image's packages.
+  `hack/vuln-scan/trivyignore.yaml` lists what is accepted for now, each with its reason and the day that ends.
+- CodeQL analyses the Java and Kotlin of this service from a build of its own (`codeql.yml`).
+
 ## Tests
 
 ```
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-476 tests: `RequestEvidenceTest` (9, the usage rows of one request ID and what the ledger can vouch for), `PermissionTest` (36), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
-fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
+696 tests: `TenantAnswersTest` (8, which fields each role gets of every route a tenant reaches), `TenantAuditTest` (15, what a tenant reads of the audit log and that its pages stay in place), `TenantDeploymentsTest` (15, what a tenant reads of its deployments, whose namespace that is and an unreachable cluster), `TenantDeploymentStateTest` (17, what each of the controller's reasons becomes for a tenant), `TenantComputeTest` (23, the training jobs, queue and GPU quota a tenant reads, that nothing meant for the platform is in them, and a cluster that does not answer), `UsageSourcesTest` (16, every gateway replica as a source and what a changed replica count does to an invoice), `UsageSettlementTest` (12, who may settle a usage gap, what is refused, and what billing is told), `RequestEvidenceTest` (10, the usage rows of one request ID and what the ledger can vouch for), `PermissionTest` (65), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `KeySnapshotScheduleTest` (1, the resync beside a usage pull that does not come back), `MetricsPortTest` (3, what each port answers to a scrape), `MetricsOnOnePortTest` (1), `MetricsScrapeTest` (2, the ServiceMonitor against the deployed Service), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (6, the frozen
-layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2),
+layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (22), `GrpcErrorsTest` (2),
 `GrpcTokenTest` (21, signed, spoiled and unbound tokens of the three kinds of issuer on the usage and release services), `TokenCallersTest` (10, the
 issuer's keys and the refused configurations), `GrpcTlsTest` (4, the port Spring starts, dialled by trusted, untrusted, misnamed and plaintext clients), `GrpcTransportTest` (11,
 the transport settings, the refused starts, the rotation and the TLS floor), `ModelReleaseGrpcTest` (51, fabric8
@@ -331,10 +489,12 @@ release, operation IDs over restarts and two replicas, and how long they are rem
 label), `ReleaseAuditTest` (15, what the audit log holds after each call), `ReleaseReconcilerTest` (21, crashes and lost
 answers settled from the object), `ModelReleaseContractTest` (2, the release RPCs' wire golden and its streaming modifiers), `ClusterCallsTest` (3),
 `EngineCommandLineTest` (38, which model, revision and served name a container was started with, and the lines nobody can
-read), `ServedEvidenceTest` (40, the served revision design's table of evidence, row by row), `ServedRevisionTest` (32, a
+read), `ServedEvidenceTest` (53, the two served revision designs' tables of evidence, row by row), `ServedRevisionTest` (32, a
 rollout that is `READY` only once every replica serves the release),
-`KubernetesAdaptersTest` (10, the update a release sends, an unreachable or throttling apiserver, a change between read and write, a refused write
-the client does not retry, a cancelled write that sends nothing, and a Pod this API may not read or whose name is none), `ReleaseCliTest` (10, the rehearsal client's own
+`TritonRepositoryTest` (13, what a Triton replica was given to serve, and what is not read), `TritonReleaseTest` (6, a release and a rollback of a Triton
+deployment held to that, and the records from before),
+`KubernetesAdaptersTest` (12, the update a release sends, an unreachable or throttling apiserver, a change between read and write, a refused write
+the client does not retry, a cancelled write that sends nothing, a Pod this API may not read or whose name is none, and which mounted annotations count as files), `ReleaseGateTest` (39, what the release gate decides and restores when the candidate, the stream, the API or the job fails, and its exit codes), `ReleaseCliTest` (10, the rehearsal client's own
 deadlines, its one-line refusals, its refusal of an empty rollback precondition, and its usage for missing arguments).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
 

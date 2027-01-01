@@ -72,13 +72,21 @@ var (
 	// The buckets are custom because DefBuckets tops out at 10s, tuned for ordinary web requests.
 	//
 	// Token generation routinely runs far longer, so the range extends to 120s; too low a ceiling piles every slow request into +Inf and makes p99 uncomputable.
+	//
+	// It and the three latency histograms below carry no tenant label.
+	// A histogram is one series per bucket, so by tenant the four came to 61 series for every tenant and model on every
+	// replica, and nothing ever removed one.
+	// No rule, dashboard panel or console query in this repository read them by tenant.
+	// A tenant's own total latency is still in the request lines, as duration_ms on the finished line.
+	// Its first-content time and chunk gaps as series of their own are given up.
+	// The counters keep their tenant label, because a counter is one series and billing and the rate-limit panels read it.
 	requestDuration = promauto.With(metrics.Registry).NewHistogramVec(
 		prometheus.HistogramOpts{
 			Name:    metricPrefix + "request_duration_seconds",
-			Help:    "Seconds from the gateway handler's entry to its return, by tenant and model, over requests handed to a backend.",
+			Help:    "Seconds from the gateway handler's entry to its return, by model, over requests handed to a backend.",
 			Buckets: []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120},
 		},
-		[]string{"tenant", "model"},
+		[]string{"model"},
 	)
 
 	// NOTHING IN THIS PROCESS CONSUMES AN ERROR BUDGET, and no gate or autoscaler reads the latency series below.
@@ -145,10 +153,10 @@ var (
 	timeToFirstByte = promauto.With(metrics.Registry).NewHistogramVec(
 		prometheus.HistogramOpts{
 			Name:    metricPrefix + "time_to_first_byte_seconds",
-			Help:    "Seconds from the gateway handler's entry to its first successful flush toward the client (the handler's return for a response never flushed), by tenant and model; gateway-side, not client receipt; a lower bound on time-to-first-token.",
+			Help:    "Seconds from the gateway handler's entry to its first successful flush toward the client (the handler's return for a response never flushed), by model; gateway-side, not client receipt; a lower bound on time-to-first-token.",
 			Buckets: []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 1.5, 2.5, 5, 10, 30},
 		},
-		[]string{"tenant", "model"},
+		[]string{"model"},
 	)
 
 	// timeToFirstContent observes how long the gateway took to flush the first server-sent event that carries generated content.
@@ -164,10 +172,10 @@ var (
 	timeToFirstContent = promauto.With(metrics.Registry).NewHistogramVec(
 		prometheus.HistogramOpts{
 			Name:    metricPrefix + "time_to_first_content_seconds",
-			Help:    "Seconds from the gateway handler's entry to the successful flush of the first server-sent event carrying non-empty content or text, by tenant and model; 2xx event streams only; gateway-side, not client receipt.",
+			Help:    "Seconds from the gateway handler's entry to the successful flush of the first server-sent event carrying non-empty content or text, by model; 2xx event streams only; gateway-side, not client receipt.",
 			Buckets: []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 1.5, 2.5, 5, 10, 30},
 		},
-		[]string{"tenant", "model"},
+		[]string{"model"},
 	)
 
 	// interChunkGap observes the time between the flushes of consecutive content-bearing events of one streamed response.
@@ -183,10 +191,10 @@ var (
 	interChunkGap = promauto.With(metrics.Registry).NewHistogramVec(
 		prometheus.HistogramOpts{
 			Name:    metricPrefix + "inter_chunk_gap_seconds",
-			Help:    "Seconds between the successful flushes of consecutive server-sent events carrying non-empty content or text in one streamed response, by tenant and model; zero for events sent by the same flush; not time per output token.",
+			Help:    "Seconds between the successful flushes of consecutive server-sent events carrying non-empty content or text in one streamed response, by model; zero for events sent by the same flush; not time per output token.",
 			Buckets: []float64{0.001, 0.005, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 1, 2.5, 5},
 		},
-		[]string{"tenant", "model"},
+		[]string{"model"},
 	)
 
 	// preProxy observes each step the gateway takes before it hands a request to a backend, by stage.

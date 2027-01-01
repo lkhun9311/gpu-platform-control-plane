@@ -9,11 +9,27 @@ import io.micrometer.tracing.propagation.Propagator;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.task.ThreadPoolTaskSchedulerBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 @Configuration
 public class KeySnapshotConfig {
+
+    static final String RESYNC_SCHEDULER = "keySnapshotScheduler";
+
+    /**
+     * One thread for the resync alone.
+     * Every other timer shares Spring Boot's one thread, where a usage pull that waits on a gateway would delay the pass
+     * that repairs a failed key snapshot.
+     * It is no default candidate, because Spring Boot makes its own scheduler only while it finds no other, and the usage
+     * pull would then run on this one.
+     */
+    @Bean(name = RESYNC_SCHEDULER, defaultCandidate = false)
+    ThreadPoolTaskScheduler keySnapshotScheduler(ThreadPoolTaskSchedulerBuilder builder) {
+        return builder.poolSize(1).threadNamePrefix("key-snapshot-").build();
+    }
 
     /** With tracing off there is no tracer to read, so the client is built exactly as it was before tracing existed. */
     @Bean(destroyMethod = "close")

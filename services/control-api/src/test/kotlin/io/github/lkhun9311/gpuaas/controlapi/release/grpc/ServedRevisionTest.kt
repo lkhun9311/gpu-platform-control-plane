@@ -268,7 +268,7 @@ class ServedRevisionTest : PostgresTest() {
         assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_SERVED_MISMATCH, "chat-b: the engine serves revision $old")
     }
 
-    /** Triton's frontend and others name nothing there, and the command line the Pod was started with is the evidence. */
+    /** Some engines name nothing there, and the command line the Pod was started with is the evidence. */
     @Test
     fun anEngineThatNamesNoAddressIsHeldToItsPodsCommandLine() {
         replica("chat-b", artifact = "", args = listOf("--model", "chat", "--model-path", OLD))
@@ -304,7 +304,7 @@ class ServedRevisionTest : PostgresTest() {
         assertThat(follow().states).containsExactly(RolloutState.ROLLOUT_STATE_READY)
 
         // An engine this service has no grammar for proves nothing by its command line.
-        cluster.editSpec { it["engine"] = mutableMapOf("triton" to mapOf<String, Any?>()) }
+        cluster.editSpec { it["engine"] = mutableMapOf("other" to mapOf<String, Any?>()) }
         ready(2)
         assertKeptOut(follow(), RolloutState.ROLLOUT_STATE_UNVERIFIED, "is not one whose command line this service reads")
     }

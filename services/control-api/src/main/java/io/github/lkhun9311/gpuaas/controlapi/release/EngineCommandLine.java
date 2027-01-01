@@ -22,7 +22,7 @@ final class EngineCommandLine {
         VLLM("--model", "--served-model-name", true,
                 Set.of("--model", "--served-model-name", "--revision", "--tokenizer-revision", "--port", "--host", "--dtype",
                         "--max-model-len", "--max-num-seqs", "--gpu-memory-utilization", "--max-num-batched-tokens",
-                        "--scheduling-policy", "--long-prefill-token-threshold"),
+                        "--scheduling-policy", "--long-prefill-token-threshold", "--shutdown-timeout"),
                 Set.of("--enable-prefix-caching", "--no-enable-prefix-caching", "--async-scheduling", "--no-async-scheduling")),
         /** The container of a deployment without spec.engine; the controller renders no revision for it. */
         GENERIC("--model-path", "--model", false, Set.of("--model", "--model-path", "--revision", "--host"), Set.of());
@@ -84,13 +84,13 @@ final class EngineCommandLine {
                 line.words.getOrDefault("--dir", ""), line.unplaced);
     }
 
-    private record Line(Map<String, String> words, String unplaced) {
+    record Line(Map<String, String> words, String unplaced) {
         static Line unplaced(String why) {
             return new Line(Map.of(), why);
         }
     }
 
-    private static Line read(
+    static Line read(
             List<String> command, List<String> arguments, boolean positionalFirst, Set<String> values, Set<String> switches) {
         // The controller leaves the image's own entry point in place, so a command is somebody else's program.
         if (!command.isEmpty()) {

@@ -1,0 +1,66 @@
+{
+  "weight": 0,
+  "epoch": "unproven-a77a43ae.2",
+  "affected": 4,
+  "record": {
+    "release": "unproven",
+    "plan": {
+      "steps": [
+        {
+          "weight": 10,
+          "observe": 25000000000
+        },
+        {
+          "weight": 50,
+          "observe": 25000000000
+        },
+        {
+          "weight": 100,
+          "observe": 25000000000
+        }
+      ],
+      "minSamples": 20,
+      "maxErrorPermille": 50,
+      "grace": 20000000000,
+      "proofMaxAge": 60000000000
+    },
+    "candidate": {
+      "name": "m-unproven-c",
+      "uid": "c97f5194-1e93-46d6-b165-c01d8e2c1b64",
+      "digest": "1d79e21bfe1884de"
+    },
+    "stable": {
+      "name": "m-unproven",
+      "uid": "d31e384f-48df-46fe-ab79-5765d159da8d",
+      "digest": "caefe28613ec2f87"
+    },
+    "candidateArtifact": "stub://profile/m-unproven/r2?tokens=2\u0026fail-status=503",
+    "stableArtifact": "stub://profile/m-unproven/r1?tokens=2\u0026ttft-ms=5\u0026itl-ms=2\u0026say=stable",
+    "stableReplicas": 1,
+    "phase": "rolled-back",
+    "step": 0,
+    "seq": 2,
+    "gateways": [
+      "e568a27a-adbd-4209-8151-6b8dcfb2b867@1798625703.14",
+      "f3ac9235-5296-428c-847f-58a27e259cf9@1798625421.02"
+    ],
+    "stepSince": "2026-12-30T10:16:13.007293124Z",
+    "since": "2026-12-30T10:16:40.286239103Z",
+    "reason": "error-rate",
+    "cause": "error-rate",
+    "verdicts": [
+      {
+        "step": 0,
+        "weight": 10,
+        "epoch": "unproven-a77a43ae.1",
+        "verdict": "fail",
+        "reason": "error-rate",
+        "started": 4,
+        "ok": 0,
+        "failed": 4,
+        "unjudged": 0,
+        "at": "2026-12-30T10:16:16.290057564Z"
+      }
+    ]
+  }
+}

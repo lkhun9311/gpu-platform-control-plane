@@ -66,6 +66,20 @@ variable "cpu_node_count" {
   }
 }
 
+variable "cpu_capacity_type" {
+  description = "Purchasing option of the CPU node group: ON_DEMAND, or SPOT for a session that refuses a cell whose nodes changed."
+  type        = string
+
+  # On-Demand, so every session that does not pass it plans the group exactly as before this variable existed.
+  # Every product Pod runs on these nodes, so an interruption takes away the thing that is measured.
+  default = "ON_DEMAND"
+
+  validation {
+    condition     = contains(["ON_DEMAND", "SPOT"], var.cpu_capacity_type)
+    error_message = "cpu_capacity_type must be ON_DEMAND or SPOT."
+  }
+}
+
 variable "gpu_shared_node_instance_type" {
   description = "Instance type for the sharing node group M5-c runs its matrix on."
   type        = string
@@ -188,6 +202,51 @@ variable "ci_apply_role_name" {
   #
   # Empty still disables it, for a cluster deliberately built without CI access.
   default = "gpu-platform-ci-apply"
+}
+
+variable "permissions_boundary_name" {
+  description = "Name of the permissions boundary (created by infra/aws/bootstrap) put on every IAM role this root makes. Empty sets none."
+  type        = string
+
+  # The CI apply role may only make a role that carries this boundary, so infra.yml and destroy.yml pass its name.
+  #
+  # Empty by default, so a session run from a laptop plans exactly the roles it planned before this variable existed, and
+  # needs neither the policy nor a check that it covers the workload.
+  default = ""
+
+  validation {
+    # The policy's name is all that is taken, so an ARN pasted here would build a second ARN around it.
+    condition     = can(regex("^[A-Za-z0-9+=,.@_-]*$", var.permissions_boundary_name))
+    error_message = "permissions_boundary_name is a policy name, not an ARN or a path."
+  }
+}
+
+# A run that forgets the name makes roles without a boundary and says nothing else about it.
+# This is a warning and not a refusal, because a session run from a laptop leaves the name empty on purpose.
+check "permissions_boundary" {
+  assert {
+    condition     = var.permissions_boundary_name != ""
+    error_message = "permissions_boundary_name is empty, so the IAM roles of this cluster are planned without a permissions boundary. That is expected from a laptop; in CI, pass gpu-platform-ci-boundary."
+  }
+}
+
+variable "cluster_key_alias" {
+  description = "Alias of the KMS key (created by infra/aws/bootstrap) that encrypts the cluster's secrets. Empty makes a key for this cluster."
+  type        = string
+
+  # infra.yml passes it, because the CI apply role may not make a key.
+  # destroy.yml does not: a destroy removes what the state holds, and must not stop on a key it would only look up.
+  #
+  # Empty by default, so a session run from a laptop makes and removes its own key as before.
+  # EKS cannot change a cluster's key, so this value may not change while a cluster is up.
+  # The provider ignores the change on the cluster, and Terraform still removes the key it no longer needs, which is the one in use.
+  # hack/ci-check-rights.sh stops a CI apply that would do this.
+  default = ""
+
+  validation {
+    condition     = var.cluster_key_alias == "" || startswith(var.cluster_key_alias, "alias/")
+    error_message = "cluster_key_alias is empty or a name that starts with alias/."
+  }
 }
 
 variable "api_public_access_cidrs" {

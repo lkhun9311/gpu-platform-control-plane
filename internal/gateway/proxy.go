@@ -70,6 +70,11 @@ var ErrProfileViolation = errors.New("request does not match the benchmark reque
 // It mirrors ErrNoPolicy in ratelimit.go and ErrNoRoute in router.go so callers can match on it exactly.
 var ErrNoModel = errors.New("request body has no model field")
 
+// ErrFieldName is the sentinel reported when a field name the gateway may spell again, at the top level or in
+// stream_options, carries a line separator or is not UTF-8.
+// A rewrite of the body spells every name again, and these are the names it would spell longer than they came.
+var ErrFieldName = errors.New("request body has a field name with a line separator or bytes that are not UTF-8")
+
 // ErrStreamNotBoolean is the sentinel reported when the body's stream field is present and is not JSON true, false or null.
 //
 // An engine may read such a value more loosely than the gateway does and stream a request the gateway took for a single response.
@@ -185,6 +190,21 @@ func readRequestMeta(r *http.Request, profile bool) (func() (io.ReadCloser, erro
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(buf, &keys); err != nil {
 		return nil, RequestMeta{}, err
+	}
+	for name := range keys {
+		if lengtheningFieldName(name) {
+			return nil, RequestMeta{}, ErrFieldName
+		}
+	}
+	// The names inside stream_options are spelled again too, when the engine is asked for usage (requestUsage).
+	// A stream_options that is not an object is not rewritten, so it is left for the engine to refuse.
+	var options map[string]json.RawMessage
+	if raw, ok := keys["stream_options"]; ok && json.Unmarshal(raw, &options) == nil {
+		for name := range options {
+			if lengtheningFieldName(name) {
+				return nil, RequestMeta{}, ErrFieldName
+			}
+		}
 	}
 	var model string
 	if raw, ok := keys["model"]; ok {
@@ -771,6 +791,11 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, onErr func(co
 		if refusedByGateway(tlsCode) {
 			code = http.StatusServiceUnavailable
 		}
+		// The gateway ended this attempt itself, so it is not an upstream that could not be reached.
+		leaseLost := leaseEnded(r.Context())
+		if leaseLost {
+			code = http.StatusServiceUnavailable
+		}
 		onErr(code, err)
 		// The error goes to the LOG; the client gets a fixed sentence.
 		//
@@ -787,6 +812,11 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, onErr func(co
 		if grantEnded(err) {
 			w.Header().Set("Retry-After", "1")
 			writeJSONErrorCode(w, http.StatusServiceUnavailable, codeGrantEnded, grantEndedMessage)
+			return
+		}
+		if leaseLost {
+			w.Header().Set("Retry-After", "1")
+			writeJSONErrorCode(w, http.StatusServiceUnavailable, cutShortLease, cutShortMessages[cutShortLease])
 			return
 		}
 		if tlsCode != "" {
@@ -1063,7 +1093,7 @@ func (a *attemptWriter) Flush() {
 // Reporting the fact is the only way the caller can know it.
 func tryBackends(w http.ResponseWriter, r *http.Request, targets []*url.URL,
 	transport http.RoundTripper, onFailure func(code int, final bool)) (advanced bool) {
-	return tryBackendsObserved(w, r, targets, transport, onFailure, nil)
+	return tryBackendsObserved(w, r, targets, transport, onFailure, nil, nil)
 }
 
 // tryBackendsObserved is tryBackends that also reports each attempt, by its index in targets, as it begins.
@@ -1071,8 +1101,10 @@ func tryBackends(w http.ResponseWriter, r *http.Request, targets []*url.URL,
 // The routing policies count requests outstanding per backend, and a request that falls back is outstanding on the
 // backend that now serves it, not the one first chosen; onAttempt is how that count follows it.
 // Nil reports nothing.
+//
+// re is the request's right to be sent again after a backend may have received it; nil is the rule neverReachedBackend states and nothing more.
 func tryBackendsObserved(w http.ResponseWriter, r *http.Request, targets []*url.URL,
-	transport http.RoundTripper, onFailure func(code int, final bool), onAttempt func(i int)) (advanced bool) {
+	transport http.RoundTripper, onFailure func(code int, final bool), onAttempt func(i int), re *resend) (advanced bool) {
 	// Attempts are capped, and the cap is not tidiness.
 	// Each attempt gets the transport's full ResponseHeaderTimeout plus its dial timeout, and nothing spans
 	// the loop — so a model left with four stale InferenceDeployments pointing at blackholed Services would
@@ -1094,11 +1126,20 @@ func tryBackendsObserved(w http.ResponseWriter, r *http.Request, targets []*url.
 			onAttempt(i)
 		}
 		att := &attemptWriter{ResponseWriter: w, suppress: !last}
-		proxy := newReverseProxy(u, transport, func(c int, err error) {
-			att.failed = true
+		// Only an attempt that another can follow is held back until its answer begins.
+		// The last one is passed on as it comes, so a resend is never sent again.
+		var first *firstAttempt
+		via := transport
+		if re != nil && i == 0 && !last && r.GetBody != nil {
+			first = newFirstAttempt(transport, re)
+			via = first
+		}
+		var failure error
+		proxy := newReverseProxy(u, via, func(c int, err error) {
+			att.failed, failure = true, err
 			att.replayable = neverReachedBackend(err)
 			// No upstream failed: the gateway did not open the request.
-			if onFailure != nil && !grantEnded(err) {
+			if onFailure != nil && !grantEnded(err) && !leaseEnded(r.Context()) {
 				onFailure(c, last)
 			}
 		})
@@ -1133,7 +1174,8 @@ func tryBackendsObserved(w http.ResponseWriter, r *http.Request, targets []*url.
 		// The request must provably have reached no backend.
 		// Everything below this line replays a POST that consumes GPU time and is billed, so the bar is
 		// evidence rather than the absence of evidence.
-		if !att.replayable {
+		// The one exception is a request with a right to be resent, whose first attempt has ended and can no longer answer or be charged.
+		if !att.replayable && !first.mayResend(r.Context(), failure) {
 			att.release()
 			return advanced
 		}

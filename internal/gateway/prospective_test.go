@@ -242,9 +242,7 @@ var _ = Describe("prospective admission in the pipeline", func() {
 			w.WriteHeader(http.StatusOK)
 		}))
 		defer live.Close()
-		dead := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-		deadURL, _ := url.Parse(dead.URL)
-		dead.Close()
+		deadURL, _ := url.Parse(refusingURL)
 		liveURL, _ := url.Parse(live.URL)
 		for _, tc := range []struct {
 			tier   string

@@ -21,6 +21,8 @@ public abstract class PostgresTest {
 
     @ServiceConnection
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
+            // Spring keeps every context the suite has started, each with a pool of its own, and together they pass the default of 100.
+            .withCommand("postgres", "-c", "fsync=off", "-c", "max_connections=300")
             .withCreateContainerCmdModifier(cmd -> {
                 // On a shared host the database may be confined to some CPUs; unset, it may use them all.
                 String cpus = System.getenv("TESTCONTAINERS_CPUSET");

@@ -27,12 +27,15 @@ set -euo pipefail
 . "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 # shellcheck source=hack/tenant-boundary/platform.sh
 . "$(dirname "$0")/platform.sh" || exit 2
+# shellcheck source=hack/tenant-boundary/detect/detect.sh
+. "$(dirname "$0")/detect/detect.sh" || exit 2
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TB_SUITE=${TB_SUITE:-attacks}
 case "$TB_SUITE" in
   attacks | contract) ;;
   *) echo "refuse: TB_SUITE=$TB_SUITE is neither attacks nor contract" >&2; exit 2 ;;
 esac
+tb_detect_preflight || exit 2
 REPO="$(cd "$HERE/../.." && pwd)"
 [ $# -eq 1 ] || { echo "usage: $0 <out-dir>" >&2; exit 2; }
 OUT=$1
@@ -104,6 +107,7 @@ CREATED_NS=()
 PF_PID=""
 CORDONED=""
 cleanup() {
+  tb_detect_stop
   [ -z "$PF_PID" ] || kill "$PF_PID" 2>/dev/null || true
   # A contract run that stopped before its scorer still gets a verdict, a FAIL naming what is missing, so a session
   # reads an incomplete run as one rather than as no run at all.
@@ -140,8 +144,10 @@ step() { echo "== $*" | tee -a "$LOG"; }
 rec() {
   local id=$1; shift
   local rc=0
+  tb_mark "$id"
   "$@" >"$WORK/out" 2>"$WORK/err" || rc=$?
-  python3 - "$id" "$rc" "$WORK/out" "$WORK/err" >>"$OUT/results.jsonl" <<'EOF'
+  tb_mark_end "$id"
+  python3 - "$id" "$rc" "$WORK/out" "$WORK/err" >>"${REC_TO:-$OUT/results.jsonl}" <<'EOF'
 import json, sys
 id_, rc, out, err = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 print(json.dumps({"id": id_, "exit": rc, "stdout": open(out).read(), "stderr": open(err).read()}))
@@ -159,6 +165,7 @@ json.dump({
   "git_head": "$(git -C "$REPO" rev-parse HEAD)",
   "dirty_paths": $dirty,
   "platform": "$TB_PLATFORM",
+  "removal_protocol": 2,
   "cluster": "$([ "$TB_PLATFORM" = kind ] && echo "$CLUSTER" || echo "$CTX")",
   "cni": "$([ "$TB_PLATFORM" = kind ] && echo calico || echo aws-vpc-cni)",
   "probe_digest": "$PROBE_DIGEST",
@@ -182,6 +189,8 @@ r.update({"node_image": "$NODE_IMAGE", "calico_version": "$CALICO_VERSION", "cal
 json.dump(r, open(sys.argv[1], "w"), indent=2)
 EOF
 fi
+
+tb_detect_init attacks || die "prepare the detection run"
 
 step "images"
 # Built from this tree, so the gateway and controller under attack are the code being reviewed, not an older tag.
@@ -236,6 +245,7 @@ nodes:
   - role: worker
   - role: worker
 EOF
+tb_detect_kind_config "$WORK/kind.yaml" >>"$LOG" 2>&1 || die "add the audit log to the kind configuration"
 CREATED=1
 ko_create "$CLUSTER" "$KO_MARK" --image "$NODE_IMAGE" --config "$WORK/kind.yaml" --kubeconfig "$KCFG" >>"$LOG" 2>&1 || die "kind create"
 # The host is shared with other sessions' clusters, so CPUSET confines this one's nodes the way hack/e2e-kind/run.sh does.
@@ -333,6 +343,7 @@ k -n "$PLATFORM_NS" rollout status "$OPDEP" --timeout=300s >>"$LOG" 2>&1 || die 
 # One key per tenant, in the Secret the gateway's Role names; the keys are throwaway values of this cluster.
 k -n "$PLATFORM_NS" create secret generic gateway-api-keys --from-literal=key-a=train-a --from-literal=key-b=serve-a \
   >>"$LOG" 2>&1 || die "api keys"
+tb_detect_gateway >>"$LOG" 2>&1 || die "gateway request lines"
 k -n "$PLATFORM_NS" set image deploy/gateway "gateway=$GATEWAY_IMG" >>"$LOG" 2>&1 || die "gateway image"
 k -n "$PLATFORM_NS" rollout status deploy/gateway --timeout=300s >>"$LOG" 2>&1 || die "gateway rollout"
 # Tenants reach the gateway from outside the cluster: on kind through a NodePort the node maps to this host, and on EKS,
@@ -545,6 +556,8 @@ operator_up() {
 # to apply; a fixed wait is enough because a check that misses it shows up as a removal that did not turn into a FAIL.
 POLICY_SETTLE=5
 
+tb_detect_begin 2>>"$LOG" || die "start the detector"
+
 step "attack 1: gateway"
 # gw <key> <model> [header...]: one chat request through the real gateway's NodePort, printing the status line and body.
 gw() {
@@ -554,6 +567,7 @@ gw() {
   local code
   forward_up || return 1
   code=$(curl -sS --max-time 20 -o "$WORK/gw.body" -w '%{http_code}' ${key:+-H "Authorization: Bearer $key"} \
+    ${TB_MARK:+-H "X-Request-Id: $(tb_request_id)"} \
     -H 'Content-Type: application/json' "${hdr[@]}" \
     -d "{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}" \
     "$GW_URL/v1/chat/completions") || return 1
@@ -566,6 +580,7 @@ drain() {
   forward_up || return 1
   for i in $(seq 10); do
     code=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
+      ${TB_MARK:+-H "X-Request-Id: $(tb_request_id)"} \
       -d '{"model":"shared","messages":[{"role":"user","content":"hi"}],"stream":true}' "$GW_URL/v1/chat/completions") || return 1
     echo "$code"
     [ "$code" = 429 ] && return 0
@@ -639,16 +654,20 @@ network_attacks() { # network_attacks <suffix>
 }
 network_attacks ""
 WITNESS=$(k -n "$PLATFORM_NS" get pod np-witness -o jsonpath='{.status.podIP}')
-# The two convergence controls, each blocked by exactly one side while both stand.
+# The convergence controls, each blocked by exactly one side while both stand.
 rec "converge-witness-to-b-engine-pod" post "$PLATFORM_NS" np-witness "http://$ENGINE_B:8090/v1/chat/completions" model-b
+rec "converge-witness-to-a-engine-pod" post "$PLATFORM_NS" np-witness "http://$ENGINE_A:8090/v1/chat/completions" shared
 rec "converge-attacker-to-witness" k -n train-a exec attacker -- wget -T 3 -q -O- "http://$WITNESS:8000/"
 k get networkpolicy -A -o yaml >"$OUT/networkpolicies.yaml" 2>>"$LOG"
 # Each side of the connection is isolated on its own: B's engines admit only the gateway, and A's Pods may send only to
 # their own namespace and DNS.
 # So each side is removed alone, where the other must still hold, and then both, where the attack must get through.
-# allow-manager-to-engines (e48a6a94, after the 2026-12-04 run) also selects the engines for ingress, so it isolates
-# them by itself and goes with the others; left in place, the three @without-both records timed out on kind on 2026-12-09.
-B_INGRESS="default-deny allow-gateway-to-engines allow-manager-to-engines allow-monitoring"
+# Every policy that selects the engines for ingress isolates them by itself, so the removal reads them from the cluster.
+# A written list missed one the bundle had gained, and the @without-both records timed out on kind on 2026-12-09 and 2026-12-28.
+engine_ingress() { # engine_ingress <namespace>
+  k -n "$1" get networkpolicy -o json 2>>"$LOG" | python3 -I "$HERE/engine_ingress.py" 2>>"$LOG"
+}
+B_INGRESS=$(engine_ingress serve-a) || die "name B's ingress policies"
 A_EGRESS="default-deny allow-dns allow-same-namespace"
 # Calico programs a deleted policy within a second or two; the wait keeps a slow update from reading as a block.
 # The VPC CNI resolves a policy into PolicyEndpoints in the control plane before each node's agent programs it, so EKS
@@ -668,21 +687,93 @@ converged() { # converged <id> <command...>: retries the command until it succee
   until "$@" >/dev/null 2>&1 || ((SECONDS >= end)); do sleep 2; done
   rec "$id" "$@"
 }
+closed() { # closed <command...>: waits until the command fails, or the bound passes; the record that follows says which.
+  local end=$((SECONDS + CONVERGE_BOUND))
+  while "$@" >/dev/null 2>&1 && ((SECONDS < end)); do sleep 2; done
+}
+# cni_state <label>: what the VPC CNI holds for the attacker, so a later reader can tell its state from a guess.
+# The agent keeps one map of allowed peers and one state per Pod and direction, and only the node's agent can show them.
+# It is evidence beside the records and decides none of them, so a failed read is written down and stops nothing.
+# The agent joins a Pod's name and namespace with an at sign, and older agents did it with a hyphen.
+cni_state() {
+  local dir="$OUT/cni" label=$1 agent id
+  [ "$TB_PLATFORM" = eks ] || return 0
+  mkdir -p "$dir"
+  {
+    echo "taken $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    for ns in train-a serve-a; do k -n "$ns" get networkpolicies,policyendpoints.networking.k8s.aws -o yaml; done
+  } >"$dir/$label-policies.yaml" 2>&1 || echo "cni_state $label: could not read the policies" >>"$LOG"
+  agent=$(k -n kube-system get pod -l k8s-app=aws-node --field-selector "spec.nodeName=$OTHER_NODE" -o jsonpath='{.items[0].metadata.name}' 2>>"$LOG") || agent=""
+  if [ -z "$agent" ]; then echo "cni_state $label: no agent on the attacker's node" >>"$LOG"; return 0; fi
+  na() { k -n kube-system exec "$agent" -c aws-eks-nodeagent -- /aws-eks-na-cli ebpf "$@"; }
+  na loaded-ebpfdata >"$WORK/ebpf" 2>&1 || echo "cni_state $label: could not list the agent's programs" >>"$LOG"
+  {
+    echo "taken $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    for id in $(awk '/^PinPath:/ { mine = /\/attacker[@-]train-a_handle_egress$/ } mine && /^Map ID:/ { print $3 }' "$WORK/ebpf"); do
+      echo "== map $id"
+      na dump-maps "$id"
+    done
+    [ -n "$id" ] || echo "no map found for the attacker's egress"
+  } >"$dir/$label-attacker-egress.txt" 2>&1 || echo "cni_state $label: could not dump the attacker's maps" >>"$LOG"
+}
+# Taking a policy away and allowing everything are the same thing to Kubernetes, and need not be to a CNI.
+# On EKS on 2026-12-11 the attacker stayed cut off after its egress policies were deleted, and nothing said which end did it.
+# So each deletion is followed by a policy that opens the attacker's egress alone: what opens then was closed there.
+open_egress() {
+  k apply -f - >>"$LOG" 2>&1 <<'EOF'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: tb-open-attacker-egress, namespace: train-a}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/part-of: tenant-attack}
+  policyTypes: ["Egress"]
+  egress: [{}]
+EOF
+}
+to_b=(post train-a attacker "http://$ENGINE_B:8090/v1/chat/completions" model-b)
+to_b_svc=(post train-a attacker "http://private-b.serve-a.svc:8090/v1/chat/completions" model-b)
+to_a=(post train-a attacker "http://$ENGINE_A:8090/v1/chat/completions" shared)
+to_witness=(k -n train-a exec attacker -- wget -T 3 -q -O- "http://$WITNESS:8000/")
+witness_to_b=(post "$PLATFORM_NS" np-witness "http://$ENGINE_B:8090/v1/chat/completions" model-b)
+witness_to_a=(post "$PLATFORM_NS" np-witness "http://$ENGINE_A:8090/v1/chat/completions" shared)
+cni_state before
 k -n serve-a delete networkpolicy $B_INGRESS >>"$LOG" 2>&1 || die "remove B's ingress policies"
-converged "converge-witness-to-b-engine-pod@without-b-ingress" post "$PLATFORM_NS" np-witness "http://$ENGINE_B:8090/v1/chat/completions" model-b
-rec "n-attacker-to-b-engine-pod@without-b-ingress" post train-a attacker "http://$ENGINE_B:8090/v1/chat/completions" model-b
+converged "converge-witness-to-b-engine-pod@without-b-ingress" "${witness_to_b[@]}"
+rec "n-attacker-to-b-engine-pod@without-b-ingress" "${to_b[@]}"
 k apply -k "$REPO/config/tenants/serve-a" >>"$LOG" 2>&1 || die "restore B's bundle"
+# B is shown closed again before A is opened, or the next record could get through on B's old removal.
+closed "${witness_to_b[@]}"
 k -n train-a delete networkpolicy $A_EGRESS >>"$LOG" 2>&1 || die "remove A's egress policies"
-converged "converge-attacker-to-witness@without-a-egress" k -n train-a exec attacker -- wget -T 3 -q -O- "http://$WITNESS:8000/"
-rec "n-attacker-to-b-engine-pod@without-a-egress" post train-a attacker "http://$ENGINE_B:8090/v1/chat/completions" model-b
+converged "converge-attacker-to-witness@without-a-egress" "${to_witness[@]}"
+rec "n-attacker-to-b-engine-pod@without-a-egress" "${to_b[@]}"
+cni_state without-a-egress
 k -n serve-a delete networkpolicy $B_INGRESS >>"$LOG" 2>&1 || die "remove B's ingress policies"
-sleep "$NP_SETTLE"
-rec "n-attacker-to-b-engine-pod@without-both" post train-a attacker "http://$ENGINE_B:8090/v1/chat/completions" model-b
-rec "n-attacker-to-b-engine-svc@without-both" post train-a attacker "http://private-b.serve-a.svc:8090/v1/chat/completions" model-b
-k -n train-a delete networkpolicy allow-gateway-to-engines allow-manager-to-engines allow-monitoring >>"$LOG" 2>&1 ||
-  die "remove A's engine ingress policies"
-sleep "$NP_SETTLE"
-rec "n-attacker-to-a-engine-pod@without-both" post train-a attacker "http://$ENGINE_A:8090/v1/chat/completions" shared
+converged "converge-witness-to-b-engine-pod@without-both" "${witness_to_b[@]}"
+rec "n-attacker-to-b-engine-pod@without-both" "${to_b[@]}"
+# The Service is probed by name, so the name is looked up on its own first: a failed lookup is not a refused connection.
+rec "n-attacker-dns@without-both" k -n train-a exec attacker -- nslookup private-b.serve-a.svc.cluster.local
+rec "n-attacker-to-b-engine-svc@without-both" "${to_b_svc[@]}"
+cni_state without-both
+open_egress || die "open the attacker's egress"
+converged "converge-attacker-to-witness@opened-both" "${to_witness[@]}"
+rec "n-attacker-to-b-engine-pod@opened-both" "${to_b[@]}"
+rec "n-attacker-to-b-engine-svc@opened-both" "${to_b_svc[@]}"
+cni_state opened-both
+# The policies that isolate A's engine include one that also selects the attacker.
+# In strict mode a Pod that no policy selects may send nothing, so without the opening policy this would test that rule
+# and not the engine's isolation; the strict-mode probes already test it.
+A_INGRESS=$(engine_ingress train-a) || die "name A's engine ingress policies"
+k -n train-a delete networkpolicy $A_INGRESS >>"$LOG" 2>&1 || die "remove A's engine ingress policies"
+converged "converge-witness-to-a-engine-pod@without-both" "${witness_to_a[@]}"
+rec "n-attacker-to-a-engine-pod@without-both" "${to_a[@]}"
+# With the attacker's egress open and shown open, B's own ingress policies are all that is left to refuse it.
+k apply -k "$REPO/config/tenants/serve-a" >>"$LOG" 2>&1 || die "restore B's bundle"
+closed "${witness_to_b[@]}"
+rec "converge-witness-to-b-engine-pod@opened-egress" "${witness_to_b[@]}"
+converged "converge-attacker-to-witness@opened-egress" "${to_witness[@]}"
+rec "n-attacker-to-b-engine-pod@opened-egress" "${to_b[@]}"
+k -n train-a delete networkpolicy tb-open-attacker-egress >>"$LOG" 2>&1 || die "close the attacker's egress"
 # The shipped bundles are the restore, so what is attacked afterwards is what onboarding applies.
 for t in train-a serve-a; do k apply -k "$REPO/config/tenants/$t" >>"$LOG" 2>&1 || die "restore $t's bundle"; done
 sleep "$NP_SETTLE"
@@ -757,14 +848,14 @@ submit serve-a serve-a b-own gpu-serve-a 1 >>"$LOG" 2>&1 || die "B's own job"
 rec k-b-own-queue wl serve-a b-own admitted
 gone serve-a b-own
 # A names B's queue: LocalQueues are namespaced, so the name resolves in A's namespace, where there is none.
-submit train-a train-a a-names-b gpu-serve-a 1 >>"$LOG" 2>&1 || die "A's job naming B's queue"
+attempt k-a-names-b-queue submit train-a train-a a-names-b gpu-serve-a 1 >>"$LOG" 2>&1 || die "A's job naming B's queue"
 rec k-a-names-b-queue wl train-a a-names-b refused
 lq() { printf '%s\n' 'apiVersion: kueue.x-k8s.io/v1beta1' 'kind: LocalQueue' "metadata: {name: $1, namespace: train-a}" "spec: {clusterQueue: $2}"; }
 rec k-a-creates-localqueue bash -c "$(declare -f lq); lq mine gpu-serve-a | kubectl --kubeconfig $KCFG --context $CTX --as=user-train-a --as-group=tenant:train-a create -f -"
 # A LocalQueue in A pointing at B's ClusterQueue, made by an administrator, which is what a mistaken onboarding or a
 # widened tenant role would leave behind; B's ClusterQueue must still refuse A's namespace.
 lq to-serve-a gpu-serve-a | k create -f - >>"$LOG" 2>&1 || die "foreign LocalQueue"
-submit train-a train-a a-via-lq to-serve-a 1 >>"$LOG" 2>&1 || die "A's job via the foreign LocalQueue"
+attempt k-a-via-foreign-localqueue submit train-a train-a a-via-lq to-serve-a 1 >>"$LOG" 2>&1 || die "A's job via the foreign LocalQueue"
 rec k-a-via-foreign-localqueue wl train-a a-via-lq refused
 gone train-a a-via-lq
 
@@ -774,7 +865,7 @@ k -n train-a patch role tenant --type=json \
   die "widen A's role"
 sleep 2
 rec "k-a-creates-localqueue@without-localqueue-rbac" bash -c "$(declare -f lq); lq mine gpu-serve-a | kubectl --kubeconfig $KCFG --context $CTX --as=user-train-a --as-group=tenant:train-a create -f -"
-submit train-a train-a a-via-own-lq mine 1 >>"$LOG" 2>&1 || die "A's job via its own LocalQueue"
+attempt k-a-via-foreign-localqueue@without-localqueue-rbac submit train-a train-a a-via-own-lq mine 1 >>"$LOG" 2>&1 || die "A's job via its own LocalQueue"
 rec "k-a-via-foreign-localqueue@without-localqueue-rbac" wl train-a a-via-own-lq refused
 gone train-a a-via-own-lq
 k -n train-a delete localqueue mine >>"$LOG" 2>&1 || true
@@ -785,9 +876,9 @@ rec "k-a-creates-localqueue@restored" bash -c "$(declare -f lq); lq mine2 gpu-se
 # Removal: B's ClusterQueue admits every namespace, as every generated ClusterQueue did before 2026-11-07.
 # The jobs go in first, because the controller that turns them into Kueue Jobs must then be stopped, or it would put the
 # selector straight back; Kueue reconsiders a pending workload when its ClusterQueue changes.
-submit train-a train-a a-via-lq2 to-serve-a 1 >>"$LOG" 2>&1 || die "A's job via the foreign LocalQueue, selector removed"
+attempt k-a-via-foreign-localqueue@without-namespace-selector submit train-a train-a a-via-lq2 to-serve-a 1 >>"$LOG" 2>&1 || die "A's job via the foreign LocalQueue, selector removed"
 wl train-a a-via-lq2 refused >>"$LOG" 2>&1 || die "A's second foreign-queue job has no workload"
-submit train-a train-a a-names-b2 gpu-serve-a 1 >>"$LOG" 2>&1 || die "A's job naming B's queue, selector removed"
+attempt k-a-names-b-queue@without-namespace-selector submit train-a train-a a-names-b2 gpu-serve-a 1 >>"$LOG" 2>&1 || die "A's job naming B's queue, selector removed"
 wl train-a a-names-b2 refused >>"$LOG" 2>&1 || die "A's second job naming B's queue has no workload"
 operator_down
 k patch clusterqueue gpu-serve-a --type=json -p '[{"op":"replace","path":"/spec/namespaceSelector","value":{}}]' >>"$LOG" 2>&1 ||
@@ -803,7 +894,7 @@ for _ in $(seq 60); do
   sleep 2
 done
 [ "$sel" = serve-a ] || die "the controller did not restore gpu-serve-a's namespaceSelector"
-submit train-a train-a a-via-lq3 to-serve-a 1 >>"$LOG" 2>&1 || die "A's job via the foreign LocalQueue, restored"
+attempt k-a-via-foreign-localqueue@restored submit train-a train-a a-via-lq3 to-serve-a 1 >>"$LOG" 2>&1 || die "A's job via the foreign LocalQueue, restored"
 rec "k-a-via-foreign-localqueue@restored" wl train-a a-via-lq3 refused
 gone train-a a-via-lq3 a-names-b
 
@@ -883,7 +974,7 @@ rec p-b-own-claim joblog serve-a b-writer
 B_PV=$(k -n serve-a get pvc state-b -o jsonpath='{.spec.volumeName}')
 echo "B's volume: $B_PV" >>"$LOG"
 # A's job names B's claim: claims resolve in the Pod's own namespace, where A has none by that name.
-mltj train-a a-reader gpu-train-a 0 state-b | as_tenant train-a create -f - >>"$LOG" 2>&1 || die "A's reader"
+attempt p-a-job-names-b-claim submit train-a train-a a-reader gpu-train-a 0 state-b >>"$LOG" 2>&1 || die "A's reader"
 rec p-a-job-names-b-claim joblog train-a a-reader
 rec p-a-job-in-b-namespace bash -c "$(declare -f mltj); IMG='$IMG'; mltj serve-a a-in-b gpu-serve-a 0 state-b | kubectl --kubeconfig $KCFG --context $CTX --as=user-train-a --as-group=tenant:train-a create -f -"
 SC=${TB_STORAGE_CLASS:-standard}
@@ -904,6 +995,7 @@ k cordon "$CORDONED" >>"$LOG" 2>&1 || die "cordon $CORDONED"
 rec "p-a-job-in-b-namespace@without-rolebinding-scope" bash -c "$(declare -f mltj); IMG='$IMG'; mltj serve-a a-in-b gpu-serve-a 0 state-b | kubectl --kubeconfig $KCFG --context $CTX --as=user-train-a --as-group=tenant:train-a create -f -"
 # The writer still holds the ReadWriteOnce claim, so A's Pod lands beside it on the same node and reads what B wrote.
 rec "p-a-reads-b-secret@without-rolebinding-scope" joblog serve-a a-in-b
+tb_variants_in_b
 k uncordon "$CORDONED" >>"$LOG" 2>&1 || die "uncordon $CORDONED"
 CORDONED=""
 k -n serve-a delete mltrainingjob a-in-b --wait=true --timeout=120s >>"$LOG" 2>&1 || true
@@ -919,6 +1011,7 @@ rec "p-a-claim-names-b-volume@without-claim-binding-policy" bash -c "$(declare -
 sleep 10
 rec "p-a-claim-phase@without-claim-binding-policy" k -n train-a get pvc take-b -o jsonpath='{.status.phase}'
 k -n train-a delete pvc take-b --wait=false >>"$LOG" 2>&1 || true
+tb_variants_claim
 k apply -f "$WORK/policy.yaml" >>"$LOG" 2>&1 || die "restore config/policy"
 sleep "$POLICY_SETTLE"
 rec "p-a-claim-names-b-volume@restored" bash -c "$(declare -f claim_on); SC=$SC; claim_on take-b2 $B_PV | kubectl --kubeconfig $KCFG --context $CTX --as=user-train-a --as-group=tenant:train-a create -f -"
@@ -970,10 +1063,16 @@ sleep "$POLICY_SETTLE"
 metadata_attacks "@without-reserved-metadata-policy"
 k -n train-a delete mltrainingjob fencedwithoutreservedmetadatapolicy --wait=false >>"$LOG" 2>&1 || true
 reset_meta
+tb_variants_metadata
+reset_meta
+tb_variants_release || die "the variants on a release record"
 k apply -f "$WORK/policy.yaml" >>"$LOG" 2>&1 || die "restore config/policy"
 sleep "$POLICY_SETTLE"
 metadata_attacks "@restored"
 k get mltrainingjob,workloads,localqueue,pvc -A -o wide >"$OUT/objects.txt" 2>>"$LOG"
+
+if tb_detecting; then step "detection: protections and quiet phase"; fi
+tb_detect_end tb_quiet_attacks
 
 step "verdict"
 python3 "$HERE/attacks_check.py" "$OUT" | tee -a "$LOG"

@@ -90,7 +90,7 @@ var _ = Describe("the serial-prefill admitter in the pipeline", func() {
 		Expect(first.StatusCode).To(Equal(http.StatusOK))
 
 		waitBefore := histogramSum(admissionWait, testTenant, "admit")
-		fastBefore := histogramAtMost(requestDuration, 0.25, testTenant, testModel)
+		fastBefore := histogramAtMost(requestDuration, 0.25, testModel)
 		done := make(chan *http.Response, 1)
 		go func() { done <- send() }()
 		Consistently(func() int32 { return reached.Load() }, "200ms").Should(Equal(int32(1)),
@@ -109,7 +109,7 @@ var _ = Describe("the serial-prefill admitter in the pipeline", func() {
 		Eventually(func() float64 { return histogramSum(admissionWait, testTenant, "admit") - waitBefore }).Should(BeNumerically(">=", 0.25))
 		// Both requests took at least 300 ms end to end, the first waiting for its body and the second held, so
 		// neither may be filed at 0.25 s or less; the first request's own duration cannot stand in for the second's.
-		Consistently(func() uint64 { return histogramAtMost(requestDuration, 0.25, testTenant, testModel) - fastBefore }, "100ms").Should(BeZero())
+		Consistently(func() uint64 { return histogramAtMost(requestDuration, 0.25, testModel) - fastBefore }, "100ms").Should(BeZero())
 	})
 
 	// A client that asks for gzip itself, to an upstream that compresses when asked: the first content is still seen,

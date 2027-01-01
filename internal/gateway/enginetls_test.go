@@ -231,7 +231,7 @@ var _ = Describe("an engine behind mutual TLS", func() {
 
 		// The head is plain here and gone, and the fallback turns to TLS while the head is dialled.
 		s = gateway("", deployment("first", time.Hour, ""), deployment("second", 0, ""))
-		s.transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		s.transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if strings.HasPrefix(addr, "first.") {
 				turnOn("second")
 				return nil, &net.OpError{Op: "dial", Err: errors.New("refused")}
@@ -378,7 +378,7 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		Expect(first.hits()).To(BeEmpty())
 
 		s = gateway("", deployment("first", time.Hour, ""), deployment("second", 0, ""))
-		s.transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		s.transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if strings.HasPrefix(addr, "first.") {
 				edit(s, "second", rename)
 				return nil, &net.OpError{Op: "dial", Err: errors.New("refused")}
@@ -404,7 +404,7 @@ var _ = Describe("an engine behind mutual TLS", func() {
 		if reached {
 			s.SetAdmitter(AdmissionStaticCap, a)
 		}
-		s.transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		s.transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if strings.HasPrefix(addr, "first.") {
 				if change == nil {
 					Expect(s.Client.Delete(ctx, deployment("first", 0, ""))).To(Succeed())
@@ -478,7 +478,7 @@ var _ = Describe("an engine behind mutual TLS", func() {
 
 		// The same for a fallback, which turns while the first is dialled.
 		s = gateway("", deployment("first", time.Hour, ""), deployment("second", 0, ""))
-		s.transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		s.transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if strings.HasPrefix(addr, "first.") {
 				edit(s, "second", hold)
 				return nil, &net.OpError{Op: "dial", Err: errors.New("refused")}

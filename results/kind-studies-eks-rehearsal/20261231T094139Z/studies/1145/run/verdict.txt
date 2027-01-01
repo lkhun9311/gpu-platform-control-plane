@@ -1,0 +1,35 @@
+PASS      steady
+            528 of 528 requests completed, 528 rows {'gateway-0': 174, 'gateway-1': 172, 'gateway-2': 182}, invoice RECONCILED
+PASS      move-1
+            608 of 608 requests completed, 608 rows {'gateway-0': 263, 'gateway-1': 132, 'gateway-2': 213}, invoice RECONCILED
+            ready_s 15, created_s 3, scheduled_s 3, started_s 4, reader_delay_s 0.9
+            when its volume left and arrived is NO RESULT: the reader did not see both steps
+PASS      move-2
+            600 of 600 requests completed, 600 rows {'gateway-0': 220, 'gateway-1': 141, 'gateway-2': 239}, invoice RECONCILED
+            ready_s 14, created_s 2, scheduled_s 2, started_s 2, reader_delay_s 0.6
+            when its volume left and arrived is NO RESULT: the reader did not see both steps
+PASS      move-3
+            616 of 616 requests completed, 616 rows {'gateway-0': 238, 'gateway-1': 147, 'gateway-2': 231}, invoice RECONCILED
+            ready_s 16, created_s 2, scheduled_s 2, started_s 3, reader_delay_s 0.2
+            when its volume left and arrived is NO RESULT: the reader did not see both steps
+PASS      kill
+            598 of 604 requests completed, 598 rows {'gateway-0': 220, 'gateway-1': 155, 'gateway-2': 223}, invoice SETTLED
+            unaccounted: 2 cut when the process died, before the gateway could record them
+            unaccounted: 4 no answer at all, so nothing shows that a gateway served them
+PASS      replace
+            600 of 600 requests completed, 600 rows {'gateway-0': 224, 'gateway-1': 148, 'gateway-2': 228}, invoice RECONCILED
+PASS      volume-lost
+            880 of 880 requests completed, 817 rows {'gateway-0': 328, 'gateway-1': 342, 'gateway-2': 147}, invoice OPEN
+            unaccounted: 63 recorded on a volume that nobody can read
+PASS      roll
+            1424 of 1424 requests completed, 1424 rows {'gateway-0': 476, 'gateway-1': 469, 'gateway-2': 479}, invoice RECONCILED
+PASS      scale-down
+            992 of 992 requests completed, 945 rows {'gateway-0': 372, 'gateway-1': 409, 'gateway-2': 164}, invoice SETTLED
+            unaccounted: 47 recorded on a volume that nobody can read
+PASS      after
+            536 of 536 requests completed, 536 rows {'gateway-0': 282, 'gateway-1': 254}, invoice RECONCILED
+prediction 1: holds: a replaced replica gets its ledger volume back on another node
+prediction 2: holds: it is ready within 120 s of the deletion each time
+prediction 3: holds: every completed request whose row was not lost on purpose is on exactly one invoice
+prediction 4: holds: the seven cells of the kind run end as they did on kind
+PASS

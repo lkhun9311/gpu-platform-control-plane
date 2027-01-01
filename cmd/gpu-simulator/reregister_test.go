@@ -21,21 +21,32 @@ type fakeKubelet struct {
 
 	requests chan *pluginapi.RegisterRequest
 	server   *grpc.Server
+	// neverAnswer holds every registration until its connection ends, as a kubelet that dies while answering does.
+	neverAnswer bool
 }
 
-func (k *fakeKubelet) Register(_ context.Context, req *pluginapi.RegisterRequest) (*pluginapi.Empty, error) {
+func (k *fakeKubelet) Register(ctx context.Context, req *pluginapi.RegisterRequest) (*pluginapi.Empty, error) {
 	k.requests <- req
+	if k.neverAnswer {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	return &pluginapi.Empty{}, nil
 }
 
 // startFakeKubelet listens on dir/kubelet.sock, as a kubelet does once it has started.
 func startFakeKubelet(t *testing.T, dir string) *fakeKubelet {
 	t.Helper()
+	return serveFakeKubelet(t, dir, &fakeKubelet{})
+}
+
+func serveFakeKubelet(t *testing.T, dir string, k *fakeKubelet) *fakeKubelet {
+	t.Helper()
 	lis, err := net.Listen("unix", filepath.Join(dir, "kubelet.sock"))
 	if err != nil {
 		t.Fatalf("listen on fake kubelet.sock: %v", err)
 	}
-	k := &fakeKubelet{requests: make(chan *pluginapi.RegisterRequest, 16), server: grpc.NewServer()}
+	k.requests, k.server = make(chan *pluginapi.RegisterRequest, 16), grpc.NewServer()
 	pluginapi.RegisterRegistrationServer(k.server, k)
 	go func() { _ = k.server.Serve(lis) }()
 	t.Cleanup(k.server.Stop)
@@ -125,6 +136,20 @@ func startPlugin(t *testing.T, dir string) (func() error, pluginConfig) {
 	return stop, cfg
 }
 
+// emptyPluginDir removes every socket from dir, as a starting kubelet does before it listens.
+func emptyPluginDir(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read plugin dir: %v", err)
+	}
+	for _, e := range entries {
+		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !os.IsNotExist(err) {
+			t.Fatalf("empty plugin dir: %v", err)
+		}
+	}
+}
+
 // A restarted kubelet must get this plugin's registration again, from the same process, on a socket that serves.
 //
 // The kubelet restart is reproduced as the kubelet performs it: the old registration endpoint goes away, the
@@ -149,15 +174,7 @@ func TestARestartedKubeletGetsTheRegistrationAgain(t *testing.T) {
 	}
 
 	first.server.Stop()
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("read plugin dir: %v", err)
-	}
-	for _, e := range entries {
-		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !os.IsNotExist(err) {
-			t.Fatalf("empty plugin dir: %v", err)
-		}
-	}
+	emptyPluginDir(t, dir)
 	second := startFakeKubelet(t, dir)
 
 	req = awaitRegistration(t, second, 15*time.Second)
@@ -171,6 +188,29 @@ func TestARestartedKubeletGetsTheRegistrationAgain(t *testing.T) {
 
 	if err := stop(); err != nil {
 		t.Fatalf("after its context ended the plugin returned %v, want nil", err)
+	}
+}
+
+// A kubelet that restarts before it answered the registration must be given an endpoint that serves.
+//
+// The plugin is still retrying its first registration then, and the restarted kubelet has removed its socket.
+// A retry that only registers again reaches the new kubelet with an endpoint it cannot dial.
+// The test above meets this order when the first answer is slow to arrive, and then fails to dial the socket.
+//
+// Mutation that turns this red: remove the own socket check from registerWithKubeletRetry.
+func TestAKubeletThatRestartsDuringTheRegistrationGetsASocketThatServes(t *testing.T) {
+	dir := pluginDir(t)
+	first := serveFakeKubelet(t, dir, &fakeKubelet{neverAnswer: true})
+	_, cfg := startPlugin(t, dir)
+	awaitRegistration(t, first, 15*time.Second)
+
+	first.server.Stop()
+	emptyPluginDir(t, dir)
+	second := startFakeKubelet(t, dir)
+
+	awaitRegistration(t, second, 15*time.Second)
+	if n := len(listDevices(t, filepath.Join(dir, cfg.socketName))); n != cfg.count {
+		t.Fatalf("after the restart the plugin listed %d devices, want %d", n, cfg.count)
 	}
 }
 

@@ -232,7 +232,7 @@ func (t *streamTrace) resolved(model string) {
 	}
 	// The rules add clients that gave up to the streams this histogram timed, and a sum over an absent series is empty.
 	// A model whose clients all leave during an admission hold has timed none, and its lateness would then be reported nowhere.
-	timeToFirstContent.WithLabelValues(t.tenant, model)
+	timeToFirstContent.WithLabelValues(model)
 }
 
 // left is the outcome of a client that went away, by whether it had already waited past the objective for nothing.
@@ -310,6 +310,13 @@ func statusOutcome(code int) string {
 	default:
 		return streamFailed
 	}
+}
+
+// endedWhen is when the stream ended for the client, zero when nothing ended it.
+func (t *streamTrace) endedWhen() time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.endedAt
 }
 
 // finish counts the request; it runs on every way out of the handler, a panic included.

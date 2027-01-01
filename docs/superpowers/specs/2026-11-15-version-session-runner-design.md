@@ -75,6 +75,7 @@ Stop rules end the campaign as an incomplete pilot:
 - the budget check refuses;
 - the deadline is close;
 - lag invalidates the same treatment in two blocks;
+- the blocks that can still run are fewer than the valid blocks still needed (#1039, stated before any run);
 - a recorder error occurs.
 
 ## Invalidation, as the runner applies it

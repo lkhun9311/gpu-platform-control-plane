@@ -54,19 +54,19 @@ To end it, run the script again with the deployment that was rolled back, then r
 
 | Workflows | `push` trigger | On a push to `deploy` |
 |---|---|---|
-| `ci`, `lint`, `test`, `test-e2e`, `secret-scan` | every branch | would run |
-| `billing`, `control-api`, `python` | every branch, by path | would run when those paths change |
-| `codeql`, `evidence-identifiers`, `needs-rebase` | `dev`, `main` | no |
+| `ci`, `lint`, `test`, `test-e2e`, `secret-scan`, `codeql`, `evidence-identifiers`, `needs-rebase` | `dev`, `main` | no |
+| `billing`, `control-api`, `python`, `reclaim-oracle` | `dev`, `main`, by path | no |
 | `infra` | `main` | no |
 | the others | no `push` trigger | no |
 
-Three things stop a run, and any one of them is enough to stop a loop:
+Four things stop a run, and any one of them is enough to stop a loop:
 
-1. GitHub starts no workflow for a push made with `GITHUB_TOKEN`; the exceptions are `workflow_dispatch`, `repository_dispatch` and some `pull_request` events ([documentation](https://docs.github.com/en/actions/concepts/security/github_token)).
-2. The commit message ends in `[skip ci]`.
-3. The job that builds images runs only on `refs/heads/main`.
+1. No workflow has a `push` trigger for `deploy`: `hack/test/check-ci-triggers.sh` holds the `push` trigger of every workflow to `dev` and `main`.
+2. GitHub starts no workflow for a push made with `GITHUB_TOKEN`; the exceptions are `workflow_dispatch`, `repository_dispatch` and some `pull_request` events ([documentation](https://docs.github.com/en/actions/concepts/security/github_token)).
+3. The commit message ends in `[skip ci]`.
+4. The job that builds images runs only on `refs/heads/main`.
 
-A person's push to `deploy` has neither of the first two, so it runs the first group once; the third still keeps it from building images.
+A person's push to `deploy` has neither the second nor the third, and still starts nothing, because of the first.
 
 ## Which Applications read it
 

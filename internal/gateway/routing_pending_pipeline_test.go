@@ -152,12 +152,9 @@ var _ = Describe("PendingPrefill's charge through the whole pipeline", func() {
 
 	// Mutation that turns this red: drop the pending transfer in move.
 	It("moves the charge with a request that falls back, and releases it there", func() {
-		dead := httptest.NewServer(http.NotFoundHandler())
-		deadURL := dead.URL
-		dead.Close()
 		reached, toContent, toEnd := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		live := staged(reached, toContent, toEnd)
-		s := serverOn(refTo(deadURL, "a"), refTo(live.URL, "b"))
+		s := serverOn(refTo(refusingURL, "a"), refTo(live.URL, "b"))
 		gw := gatewayFor(s)
 		finished := send(context.Background(), gw)
 		Eventually(reached).Should(BeClosed())

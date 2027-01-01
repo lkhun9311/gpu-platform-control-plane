@@ -5,6 +5,10 @@ import io.github.lkhun9311.gpuaas.billing.controlapi.ControlApiUsage
 import io.github.lkhun9311.gpuaas.billing.fx.FxRates
 import io.github.lkhun9311.gpuaas.billing.fx.Krw
 import io.github.lkhun9311.gpuaas.billing.persistence.InvoiceStore
+import io.github.lkhun9311.gpuaas.billing.rating.GpuMeterSource
+import io.github.lkhun9311.gpuaas.billing.rating.GpuPriceSource
+import io.github.lkhun9311.gpuaas.billing.rating.GpuRater
+import io.github.lkhun9311.gpuaas.billing.rating.GpuRating
 import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
 import io.github.lkhun9311.gpuaas.billing.rating.MeteredRow
 import io.github.lkhun9311.gpuaas.billing.rating.Money
@@ -14,6 +18,7 @@ import io.github.lkhun9311.gpuaas.billing.rating.TokenPriceSource
 import io.github.lkhun9311.gpuaas.billing.rating.TokenRater
 import io.github.lkhun9311.gpuaas.billing.rating.UsageTotals
 import io.github.lkhun9311.gpuaas.billing.rating.reconcile
+import java.math.BigDecimal
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -79,6 +84,9 @@ class NoFxRateException(message: String) : RuntimeException(message)
 /** The control API could not vouch that its ledger held the whole window, so the invoice stays open. */
 class LedgerIncompleteException(message: String) : RuntimeException(message)
 
+/** The GPU meter's ledger cannot show what was held in the whole window, so the invoice stays open. */
+class GpuLedgerIncompleteException(message: String) : RuntimeException(message)
+
 /** Some lines carry a zero the ledger does not establish, so the invoice stays open. */
 class UncountedUsageException(message: String) : RuntimeException(message)
 
@@ -90,8 +98,8 @@ class UncountedUsageException(message: String) : RuntimeException(message)
  * - after FAILED in the rate step, it restarts that step from the cursor of its last committed chunk;
  * - after FAILED in the reconcile step (a MISMATCH, an incomplete ledger, lines with no engine count, or no exchange
  *   rate), it re-rates the whole window, because a late row is the likeliest cause and only a fresh read can add it;
- *   the upsert makes the re-rating write each line once, so lines with no engine count keep the invoice open until an
- *   operator resolves them;
+ *   the upsert makes the re-rating write each line once, so lines with no engine count, and a gap in the ledger, keep
+ *   the invoice open until an administrator settles them at the control API;
  * - after a runner died between finalizing the invoice and recording COMPLETED, the released execution's restart finds
  *   the invoice final at the same price version and ends COMPLETED without touching it.
  */
@@ -121,20 +129,69 @@ class RateUsageJobConfig(
     }
 
     @Bean
-    fun rateUsageJob(rateParamsValidator: JobParametersValidator, openInvoice: Step, rateUsage: Step, reconcileInvoice: Step): Job =
+    fun rateUsageJob(
+        rateParamsValidator: JobParametersValidator,
+        openInvoice: Step,
+        rateGpuTime: Step,
+        rateUsage: Step,
+        reconcileInvoice: Step,
+    ): Job =
         JobBuilder(JOB, jobs)
             .validator(rateParamsValidator)
             .start(openInvoice)
             .on(ALREADY_FINAL).end()
             // Named, because the catch-all below would otherwise carry a refused invoice on into rating.
             .from(openInvoice).on(ExitStatus.FAILED.exitCode).fail()
-            .from(openInvoice).on("*").to(rateUsage)
+            // GPU time goes first: a window the meter cannot vouch for is refused before a token row is read.
+            .from(openInvoice).on("*").to(rateGpuTime)
+            .next(rateUsage)
             .next(reconcileInvoice)
             .end()
             .build()
 
+    /**
+     * Rates the window's GPU time from the meter's ledger, or refuses the window.
+     *
+     * With no meter configured it does nothing, and the invoice then carries no GPU figure.
+     * A refusal leaves the invoice OPEN and is recorded as INCOMPLETE with every reason, committed on its own because
+     * the exception that fails the step rolls the step's transaction back.
+     * Otherwise the invoice's GPU lines are replaced with the ones just rated, so a rerun writes nothing twice.
+     */
     @Bean
-    fun openInvoice(store: InvoiceStore, prices: TokenPriceSource): Step = StepBuilder("openInvoice", jobs)
+    fun rateGpuTime(store: InvoiceStore, meter: GpuMeterSource, gpuPrices: GpuPriceSource): Step = StepBuilder("rateGpuTime", jobs)
+        .tasklet({ _, chunk ->
+            val p = RateParams.of(chunk.stepContext.stepExecution.jobParameters)
+            if (meter.configured) {
+                when (val rating = GpuRater.rate(p.key, meter.read(p.key), gpuPrices.prices(p.priceVersion))) {
+                    is GpuRating.Rated -> store.replaceGpuRating(p.key, p.priceVersion, rating)
+                    is GpuRating.Refused -> {
+                        val shown = rating.reasons.take(MAX_REASONS).joinToString("; ")
+                        val more = (rating.reasons.size - MAX_REASONS).takeIf { it > 0 }?.let { "; and $it more" }.orEmpty()
+                        val reason = "GPU time cannot be rated: $shown$more"
+                        TransactionTemplate(tx).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }.executeWithoutResult {
+                            // No token row was compared in this attempt, so both sides carry what the invoice holds.
+                            val billed = store.billedTotals(p.key)
+                            store.recordIncomplete(p.key, billed, billed, reason)
+                            store.setStatus(p.key, ReconcileStatus.OPEN)
+                        }
+                        throw GpuLedgerIncompleteException("invoice ${p.key} left open: $reason")
+                    }
+                }
+            } else {
+                // GPU lines of an earlier attempt were rated from a ledger that may have learned more since.
+                // Without a meter they cannot be rated again, and the invoice is not made final on them.
+                check(store.gpuRating(p.key) == null) {
+                    "invoice ${p.key} holds GPU lines of an earlier attempt and no GPU meter is configured to rate them again"
+                }
+            }
+            RepeatStatus.FINISHED
+        }, tx)
+        // Every attempt reads the meter again: its rows for a closed window can still gain a finish.
+        .allowStartIfComplete(true)
+        .build()
+
+    @Bean
+    fun openInvoice(store: InvoiceStore, prices: TokenPriceSource, meter: GpuMeterSource): Step = StepBuilder("openInvoice", jobs)
         .tasklet({ contribution, chunk ->
             val p = RateParams.of(chunk.stepContext.stepExecution.jobParameters)
             // Refused here, before any row is read, rather than discovered at the first unpriced row.
@@ -144,7 +201,10 @@ class RateUsageJobConfig(
             // that met a model the version does not list, leaves the window bound to a version nothing was rated at.
             // That version can no longer gain the price and no other version would be accepted, so an invoice with no
             // line follows the version asked for; one with a line keeps its version, because its lines are priced by it.
-            if (inv.priceVersion != p.priceVersion && store.repin(p.key, inv.priceVersion, p.priceVersion)) {
+            // An invoice with GPU lines moves only when the meter is there to rate them again in the next step.
+            if (inv.priceVersion != p.priceVersion &&
+                store.repin(p.key, inv.priceVersion, p.priceVersion, gpuRatedAgain = meter.configured)
+            ) {
                 inv = store.find(p.key) ?: error("invoice ${p.key} vanished after it was moved to version ${p.priceVersion}")
             }
             if (inv.priceVersion != p.priceVersion) {
@@ -206,14 +266,20 @@ class RateUsageJobConfig(
     }
 
     @Bean
-    fun reconcileInvoice(store: InvoiceStore, usage: ControlApiUsage, fx: FxRates): Step = StepBuilder("reconcileInvoice", jobs)
+    fun reconcileInvoice(store: InvoiceStore, usage: ControlApiUsage, fx: FxRates, meter: GpuMeterSource): Step = StepBuilder("reconcileInvoice", jobs)
         .tasklet({ _, chunk ->
             val params = RateParams.of(chunk.stepContext.stepExecution.jobParameters)
             val key = params.key
             val billed = store.billedTotals(key)
             val answer = usage.totals(key)
             val metered = answer.totals
-            val incomplete = when (val through = answer.ingestedThrough) {
+            // A gap decision counts only for a window the ledger does not prove, so a proven one is never SETTLED by it.
+            val gapDecisions = if (reaches(answer.ingestedThrough, key) || !reaches(answer.settledThrough, key)) {
+                emptyList()
+            } else {
+                answer.settlements.filter { it.gap != null }
+            }
+            val incomplete = if (gapDecisions.isNotEmpty()) null else when (val through = answer.ingestedThrough) {
                 null -> "the control API reports no ingested-through time, so its ledger may lack rows of any age"
                 else -> if (through.isBefore(key.to)) "the control API's ledger is complete only through $through, before the window's end ${key.to}" else null
             }
@@ -228,7 +294,9 @@ class RateUsageJobConfig(
                 throw LedgerIncompleteException("invoice $key left open: $incomplete")
             }
             val uncounted = store.linesNeedingAnEngineCount(key)
-            if (uncounted > 0) {
+            // Only a decision on exactly this many lines: the ledger is append-only, so the same number is the same requests.
+            val lineDecision = answer.settlements.firstOrNull { uncounted > 0 && it.uncountedRequests == uncounted }
+            if (uncounted > 0 && lineDecision == null) {
                 // Rated at zero, these lines would make a final invoice that reads as exact while it bills nothing for
                 // requests that were served; it stays OPEN, recorded as INCOMPLETE, until the rows are resolved.
                 val reason = "$uncounted lines carry no engine token count (estimated, unknown on a served request, or no " +
@@ -239,28 +307,39 @@ class RateUsageJobConfig(
                 }
                 throw UncountedUsageException("invoice $key left open: $reason")
             }
-            val outcome = reconcile(billed, metered)
+            val decisions = gapDecisions + listOfNotNull(lineDecision)
+            val adjustment = decisions.sumOf { it.adjustmentUsd }
+            val matched = reconcile(billed, metered)
+            val outcome = if (matched == ReconcileStatus.RECONCILED && decisions.isNotEmpty()) ReconcileStatus.SETTLED else matched
             // Committed on its own, because the exception below rolls back this step's transaction and the record of a
             // MISMATCH must survive it.
             TransactionTemplate(tx).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }.executeWithoutResult {
                 // A comparison another run has overtaken says nothing about the invoice as it is now, so it is not recorded.
                 store.lockReconciled(key, params.priceVersion, billed)
-                store.recordReconciliation(key, outcome, billed, metered)
-                store.setStatus(key, outcome)
+                val relied = if (outcome == ReconcileStatus.SETTLED) "settled by decisions ${decisions.map { it.id }}" else null
+                store.recordReconciliation(key, outcome, billed, metered, relied)
+                // SETTLED is written only with the decisions themselves, when the invoice becomes final below.
+                store.setStatus(key, if (outcome == ReconcileStatus.SETTLED) ReconcileStatus.OPEN else outcome)
             }
             if (outcome == ReconcileStatus.MISMATCH) {
                 throw InvoiceMismatchException(key, billed, metered)
             }
             // Checked again, because the lock above ended with its own transaction.
             store.lockReconciled(key, params.priceVersion, billed)
-            val exact = store.exactAmount(key)
+            // Read under the lock just taken, which the GPU rating's writer takes too, so it cannot change before the commit.
+            val gpu = store.gpuRating(key)
+            if (meter.configured && gpu == null) {
+                // The GPU step ran before this one in the same job, so this is a rating another run removed.
+                throw GpuLedgerIncompleteException("invoice $key has no GPU rating although a GPU meter is configured")
+            }
+            val exact = store.exactAmount(key) + adjustment + (gpu?.usdExact ?: BigDecimal.ZERO)
             val payable = Money.payable(exact)
             val date = Krw.rateDateFor(key.to)
             val rate = fx.latestOnOrBefore(date) ?: throw NoFxRateException("no USD/KRW rate stored on or before $date")
             if (Duration.between(rate.rateDate.atStartOfDay(), date.atStartOfDay()) > props.fx.maxRateAge) {
                 throw NoFxRateException("the latest USD/KRW rate on or before $date is from ${rate.rateDate}, older than ${props.fx.maxRateAge}")
             }
-            store.finalize(key, billed, exact, payable, rate.id, Krw.display(payable, rate))
+            store.finalize(key, billed, exact, payable, rate.id, Krw.display(payable, rate), decisions, gpu)
             RepeatStatus.FINISHED
         }, tx)
         .build()
@@ -268,6 +347,11 @@ class RateUsageJobConfig(
     companion object {
         const val JOB = "rateUsageJob"
         const val ALREADY_FINAL = "ALREADY_FINAL"
+
+        /** How many reasons of a GPU refusal one record spells out; a setting, not a measurement. */
+        const val MAX_REASONS = 20
         val MAX_WINDOW: Duration = Duration.ofDays(31)
+
+        private fun reaches(through: Instant?, key: InvoiceKey) = through != null && !through.isBefore(key.to)
     }
 }

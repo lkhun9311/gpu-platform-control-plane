@@ -13,7 +13,7 @@ The gateway is not the main feature; it is the runtime boundary that makes the G
 | token bucket         | per-tenant `rateLimit{requestsPerMinute,burst}` from the policy → 429                                                                |
 | model routing        | body `model` → `InferenceDeployment` with `spec.model.name == model` in the policy's `targetNamespace` (cache field index) → Service |
 | proxy                | `httputil.ReverseProxy`, streaming-safe (`FlushInterval`), 502/504 mapping, upstream 5xx passthrough                                 |
-| OpenAI compatibility | `POST /v1/chat/completions` only (ADR-3); `/v1/embeddings` deferred                                                                  |
+| OpenAI compatibility | `POST /v1/chat/completions` (ADR-3) and `GET /v1/models` for the key's tenant; `/v1/embeddings` deferred                             |
 | metrics              | 23 `gpuaas_gateway_*` series on a separate `:8081` (`internal/gateway/metrics.go`, `holdcap.go` for the per-backend mode, `routing.go` for routing) |
 | audit                | structured logs with tenant, model, `request_id` (generated if absent, forwarded + echoed)                                           |
 
@@ -21,6 +21,7 @@ The routed Service is the one named after the `InferenceDeployment`, and the con
 The gateway drops such a deployment from the head and from fallback, and answers 404 when none is left (`internal/gateway/router.go`, #703).
 A spec edit alone does not clear it, because the condition's `observedGeneration` is not compared; the controller's next look does.
 A routing record that fronts a hand-made engine Service opts back in with the annotation `platform.lkhun9311.github.io/route-to-unowned-service: "true"`; nothing adds it to an existing object.
+Only a platform operator may set, change or remove it: the admission policy `tenant-reserved-route` refuses a tenant identity that does (#841).
 This blocks routing to an **observed** conflict only.
 The controller checks the Service before its other refusals, so a later `DeploymentConflict` or `QuotaPolicyAmbiguous` does not overwrite the reason while the foreign Service stands.
 Before the first reconcile, or right after a Service is replaced, the conflict is not on record and the gateway still routes by name.
@@ -57,6 +58,7 @@ policy.spec.rateLimit       --> token-bucket config (nil → unlimited, logged +
 | input larger than the bucket can ever hold      | 413         | `payload_too_large`         |
 | no InferenceDeployment for model                | 404         | `model_not_found`           |
 | upstream connect/refused/DNS                    | 502         | `bad_gateway`               |
+| in-flight lease lost before the answer began    | 503         | `inflight_lease_lost`       |
 
 > ⚠️ **The two 413 rows share a status AND a code**, and they are different refusals: a body over the size cap
 > is turned away before admission runs, while an input larger than the bucket can ever hold IS an admission
@@ -75,12 +77,25 @@ policy.spec.rateLimit       --> token-bucket config (nil → unlimited, logged +
 > of them reads as a plausible name, which is why nobody caught them by reading. `hack/check-doc-symbols.sh`
 > now fails on a name the repository never mentions.
 | upstream timeout/deadline                       | 504         | `upstream_timeout`          |
+| the replica already holds its bound of requests | 503         | `replica_full`              |
+| the tenant already holds its share of the bound | 503         | `replica_tenant_full`       |
 | upstream HTTP 5xx                               | passthrough | (upstream body, unmodified) |
 
 The two 429 sources are deliberately distinguishable — the M5 flagship's R3/R4 comparison depends on telling them apart in logs and metrics.
 A response whose upstream has sent its headers and then nothing for five minutes is ended, because a streaming engine sends headers before its first token and nothing else bounds the silence after them; the client sees its stream close, and the gateway logs why. The bound is on silence, not on length.
 
 `rate_limited` carries `Retry-After` set to the seconds until the tenant's next token, rounded up, plus 0 or 1 at random so clients refused together do not return together; an admission 429 carries a fixed `Retry-After: 5`, since the gateway cannot compute when pressure clears.
+
+### Sending an unanswered request again
+
+By default the gateway tries a second `InferenceDeployment` of the model only when it could not connect to the first.
+`--resend-unanswered-after`, off by default, adds one more try for a request that an engine may have received and gave no byte of an answer to.
+The first attempt's connection is closed before the second is opened, so only one of them can reach the client and the usage ledger.
+A stream that has begun is never sent again.
+`--resend-share` (0.1) and `--resend-burst` (10) bound how many requests of a model that may be.
+The share is a whole number of thousandths, and any other value is refused at start, because the budget counts in thousandths and would round it.
+A request that admission charged to one backend, or whose engine an endpoint picker chose, is never sent again.
+[The design](superpowers/specs/2026-12-28-fence-and-resend-design.md) gives every phase and the limits.
 
 ## M5 extension — KV-cache-aware admission guard
 
@@ -236,7 +251,7 @@ The demo and session namespaces this page's runs used are not enrolled, so for t
 
 ```
 gpuaas_gateway_requests_total{tenant,model,code}
-gpuaas_gateway_request_duration_seconds_bucket{tenant,model}
+gpuaas_gateway_request_duration_seconds_bucket{model}
 gpuaas_gateway_rate_limited_total{tenant}
 gpuaas_gateway_upstream_errors_total{tenant,model}
 ```
@@ -245,11 +260,17 @@ M5 adds the guard series (`gpuaas_gateway_admission_decisions_total`, backend pr
 Every series this component exposes carries the `gpuaas_gateway_` prefix (`internal/gateway/metrics.go`); this
 line named it `admission_guard_decisions_total`, which matches nothing a scrape would return.
 
+The four latency histograms (`request_duration_seconds`, `time_to_first_byte_seconds`, `time_to_first_content_seconds`, `inter_chunk_gap_seconds`) are labelled by model only.
+They carried a `tenant` label before, which made 61 series for every tenant and model on every replica, and no rule, panel or console query in this repository read it.
+A query that selects one `tenant` in these four finds nothing from a gateway with this change, and one that groups by `tenant` returns a single total, so a private dashboard that does either must change before the upgrade.
+A tenant's total latency is still in the request lines, as `duration_ms` on the finished line with its `tenant`; per-tenant first-content time and chunk gap are no longer exposed as series.
+The counters (`requests_total`, `rate_limited_total`, `upstream_errors_total`, `stream_outcomes_total`) and `admission_wait_seconds` keep their `tenant` label.
+
 `request_duration_seconds` and `time_to_first_byte_seconds` start at the handler's entry, before authentication, the policy lookup, the rate-limit decision, the body read and routing, and the first byte is stamped after the first flush to the client returned without error, or just before the handler returns for a response never flushed (issue #709); before that both started at admission.
 The first byte is gateway-side: a flush that returned means the bytes left for the client's socket, not that the client read them, and for a response never flushed it is an estimate taken at the handler's return.
 Both metric names were kept across this change rather than versioned, so a panel or alert spanning it sees a step up by the pre-proxy time; compare only windows on one side of the deploy.
-`gpuaas_gateway_time_to_first_content_seconds{tenant,model}` starts at the same entry and ends at the successful flush of the first server-sent event that carries generated content: a non-empty string in a `content` or `text` key, so the role-only first chunk, a `null` or tool-call-only delta, a usage-only chunk and `[DONE]` do not count, and neither does `reasoning_content` (`internal/gateway/streamtiming.go`).
-`gpuaas_gateway_inter_chunk_gap_seconds{tenant,model}` is the time between the flushes of consecutive content-bearing events of one response; events one flush sent together are observed at zero, and one event may carry several tokens, so it is not time per output token.
+`gpuaas_gateway_time_to_first_content_seconds{model}` starts at the same entry and ends at the successful flush of the first server-sent event that carries generated content: a non-empty string in a `content` or `text` key, so the role-only first chunk, a `null` or tool-call-only delta, a usage-only chunk and `[DONE]` do not count, and neither does `reasoning_content` (`internal/gateway/streamtiming.go`).
+`gpuaas_gateway_inter_chunk_gap_seconds{model}` is the time between the flushes of consecutive content-bearing events of one response; events one flush sent together are observed at zero, and one event may carry several tokens, so it is not time per output token.
 Both are observed only for a 2xx `text/event-stream` response without a `Content-Encoding`, so a non-streaming completion, an upstream error, a compressed stream a client asked for with its own `Accept-Encoding`, and a client that left before a flush succeeded add nothing; the body is scanned as it passes, with no buffering, and an event counts only once the blank line that ends it has been flushed.
 They are the gateway's view, not the engine's TTFT and TPOT: the gateway's own pre-proxy time is in the first, the network to the client is in neither, and against a CPU stub they measure the stub's configured delay, not model latency.
 Each of those earlier steps is observed on its own in `gpuaas_gateway_pre_proxy_seconds{stage}`, with `stage` one of `auth`, `policy`, `rate_limit`, `body`, `request_record`, `backend_lookup` and `routing`; admission's hold is `admission_wait_seconds`.
@@ -263,6 +284,8 @@ Before that abort, a server-sent event stream cut by its upstream or by the idle
 On 2026-12-06 such a cut reached the end-to-end client with no `[DONE]` and no error event, so a client that checks neither would take the truncated answer as whole ([results](../results/2026-12-06-e2e-control-plane/README.md)); whether a proxy in front of the gateway passes the abort on is up to the proxy, and the event does not depend on it.
 The event is best effort and is sent only where it cannot change what the client already has: on an event boundary, before a complete `[DONE]`, to a client still connected, and to an uncompressed event stream with no `Content-Length` and no `Cache-Control: no-transform`.
 A cut in the middle of an event is left to the abort, so the absence of an error event is not proof that a stream completed; only `[DONE]`, or a non-null `finish_reason` on every choice the request asked for, is.
+When the idle bound or a lost in-flight lease ends a response, the write to the client is bounded at the same moment, so the request ends and gives back what it holds whether or not its client is reading (`internal/gateway/clientstall.go`).
+A client that reads, however slowly, keeps completing writes and is not cut by this, and the API server still has no write timeout.
 
 ### Usage ledger
 
@@ -276,7 +299,23 @@ A record holds tenant, model, status, outcome (`completed`, `cut_short`, `incomp
 
 - Tokens are the engine's `usage` object, read from the bytes that reached the client, so a request the gateway retried on another backend is metered once, on the answer the client got.
 - Every streaming request is rewritten after admission to send `stream_options.include_usage: true`, whatever the caller set, so the count does not depend on a client option. A caller that did not ask for it (`false` or absent) does not receive the usage chunk: the gateway takes that one event, empty `choices` with a `usage` object, out of its stream. Other chunks may carry `"usage": null` as an engine sends them under `include_usage`. The client's `Accept-Encoding` is dropped so the bytes stay readable.
-- `accuracy` is `engine_final` (the engine's usage on a response that ended properly), `engine_partial` (the last running usage of a stream that did not end, a lower bound), `estimated` (no usage object, so only the content events the client received are kept, in `contentEvents`) or `unknown`. Only the two engine accuracies carry tokens and cost; events are never summed into tokens.
+- An engine that is known to count while it runs is asked for a token count on every chunk as well (`stream_options.continuous_usage_stats`), so a stream cut before its usage chunk still has a count to be priced by.
+  It is asked only when every backend the request may reach is a vLLM engine the controller reports in force for the current spec, on an image a recorded exchange covers: v0.27.1 today (`internal/gateway/testdata/vllm-wire`).
+  Any other engine is sent the request without the field, because Triton's frontend refuses a field it does not know, and the same holds for a request whose fallback is such an engine.
+  A caller that did not ask for running counts does not see them: the gateway takes the `usage` object out of each chunk and leaves every other byte as the engine sent it.
+  A caller that asked for the usage chunk alone still gets that chunk, once.
+- What a cut stream is recorded as, on an engine that is asked and on one that is not:
+
+  | Cut | Asked | Not asked |
+  |---|---|---|
+  | before any chunk | `unknown` | `unknown` |
+  | after the first chunk, which carries the role and no text | `engine_partial`, the prompt and no output | `unknown` |
+  | between two chunks with text | `engine_partial`, the last count that arrived | `estimated` |
+  | after the finish and before the usage chunk | `engine_final` | `estimated` |
+
+- `accuracy` is `engine_final` (the engine's usage on a response that ended properly), `engine_partial` (the last running usage of a stream that did not end, or that ended without a count of the whole request, a lower bound), `estimated` (no usage object, so only the content events the client received are kept, in `contentEvents`) or `unknown`. Only the two engine accuracies carry tokens and cost; events are never summed into tokens.
+  vLLM counts each choice by itself while it runs, so with `n` above 1 the last running count covers one choice and stays `engine_partial` even when every choice finished.
+  A running count followed by an error event stays `engine_partial` too, although vLLM then sends `[DONE]`.
 - A stream is `completed` only when it reached `[DONE]` or a `finish_reason` on every choice the request asked for (`n`, at most 128 tracked). One that ended with a success status but neither is `incomplete`, because the status went out before the first token. An empty body and a JSON body that does not parse are `incomplete` too. So is an answer the engine aborted (`finish_reason: "abort"`): it ends as a finished one does, and the engine's own count beside it stays exact.
 - An error object from the engine, as one event of a stream or as the whole JSON body, makes the record `failed` even under a 200 and even when `[DONE]` follows; the engine's usage counts beside it are kept.
 - Cost is computed when the record is written, at the price in `--usage-prices-path` then, and stored with its `source`; a later price table does not change it. A record with no price has a null cost, which the report keeps apart from 0.
@@ -291,6 +330,19 @@ A record holds tenant, model, status, outcome (`completed`, `cut_short`, `incomp
 - `config/gateway/usage-prices.json` prices `qwen2.5-3b-instruct` at the #733 cost basis: $0.1661 per 1M output tokens at 8 req/s over the 50 s pilot window on a g5.xlarge Spot instance, and input at 0 because that method charges the whole instance-hour to output tokens. It is a cost, not a list price.
   Correction, 2026-12-23: $0.1661 counts the tokens of the requests that arrived in that window; by an estimate of the tokens emitted inside it the figure is $0.1624, and the price file keeps the registered $0.1661.
 - The capture in `hack/usage-ledger-kind/20261202T143311Z/` predates schema version 2: its counts are the version 1 fields, with counted events summed into output tokens.
+
+#### Where the ledger file has to live
+
+The control API can vouch only for time after a ledger file was created, so a replaced file leaves a gap, and billing keeps every invoice that overlaps the gap open.
+Put `--usage-ledger-path`, and `--usage-spool-dir` with it, on a volume that outlives the Pod: a PersistentVolumeClaim that the Deployment names and that a rollout does not delete.
+An `emptyDir` survives a container restart and not a new Pod, so every rollout replaces the file.
+SQLite needs a volume that one gateway process writes, so give each replica a claim of its own, and keep the `Recreate` strategy that `config/gateway/deployment.yaml` sets, because a surging Pod would wait for the claim or open the same file.
+Create the volume before the first billing window a tenant is invoiced for, because time before the file is a gap too.
+`config/gateway-ha-metered` does this for three replicas: a StatefulSet gives each one a name, a claim of its own and, through the headless Service `gateway-replicas`, an address the control API reads its ledger at.
+`config/gateway-ha` keeps no ledger, and a gateway without one writes `this gateway does not meter usage` at start-up.
+The control API side, and what a changed replica count does to an invoice, is in `services/control-api/README.md`, "Reading every gateway replica".
+Do not force-delete a replica's Pod while its node may still run it: the new Pod would open the ledger the old process still writes.
+A gap that happened anyway is closed by an administrator's decision: `services/control-api/README.md`, "Settling usage the ledger cannot establish".
 
 #### Durable spool
 
@@ -356,6 +408,60 @@ The default, `memory`, is the store above, and the manifests in `config/gateway/
 - New series: `gpuaas_gateway_ratelimit_redis_seconds`, `gpuaas_gateway_ratelimit_redis_errors_total`, `gpuaas_gateway_ratelimit_degraded_decisions_total{policy}`, `gpuaas_gateway_ratelimit_redis_available` and `gpuaas_gateway_single_gateway_refusals_total{feature}`.
 
 The kind measurement at one and three replicas, with Redis stopped and with a gateway Pod deleted under load, is `hack/gateway-shared-ratelimit/2026-11-21-run1/README.md`.
+
+### Bound on the requests one replica holds
+
+A replica keeps a goroutine, connection buffers and the request body for every completion request it has accepted and not finished.
+Nothing limited how many it held, and in the kind run `gwha-run-2` the single replica was OOM killed in each of three ramps (issue #1154).
+`--replica-max-requests=N` bounds that number for one process.
+
+- The slot is taken when the request arrives, before the key is looked up and before any of the body is read, so a slow upload counts as held.
+- The slot is given back when the handler returns: after the answer, after a stream ends, when the client leaves, when the engine fails and when the handler panics.
+- Above the bound the answer is 503 `replica_full` with `Retry-After` of one or two seconds, and the gateway never buffers the body.
+- `/readyz` and `/metrics` are never refused, so a full replica is not restarted for being full.
+- `GET /v1/models` and the diagnostics route are outside the bound, because they read no body and wait for no engine.
+- The count is each process's own, so with three replicas the fleet holds three times the bound.
+
+The flag's default is 0, which sets no bound, and the single-replica manifest in `config/gateway` sets 1024.
+The multi-replica overlay in `config/gateway-ha` sets its own arguments and no bound, because no run has tried one there.
+`hack/gateway-ha/replica-memory-kind.sh` compared that number with twice the memory limit, twice the CPU limit and `GOMEMLIMIT`, one change at a time, three ramps each ([gwmem-run-1](../hack/gateway-ha/runs/gwmem-run-1/README.md)).
+Only the bound stopped the OOM kill, and it completed more of the offered requests than the settings before it.
+Its cost is a 503 for every request over the bound, and 1024 fits short bodies only.
+
+`--replica-tenant-max-requests=M` is the most of the bound one tenant may hold, answered 503 `replica_tenant_full` above it.
+Without it one tenant can fill the replica, by uploading slowly or by streaming for a long time, and every other tenant is then refused.
+The existing limits do not cover this.
+The rate limit counts arrivals per minute and says nothing about how long a request stays.
+`--tenant-max-inflight` is taken after the body is read and the request is placed, so it does not count an upload, and it is empty by default.
+The share is checked right after the key names the tenant, which is still before the body is read.
+A request with no valid key holds a slot only until it is answered 401.
+
+Four series report it, with or without a bound: `gpuaas_gateway_replica_requests`, `gpuaas_gateway_replica_requests_peak`, `gpuaas_gateway_replica_requests_limit` and `gpuaas_gateway_replica_refusals_total{reason}`.
+The peak is the highest count since the process started, because a scrape every few seconds misses a queue that forms and drains between two readings.
+Heap and resident memory were already exposed by the Go and process collectors as `go_memstats_heap_inuse_bytes` and `process_resident_memory_bytes`.
+
+What one held request costs was measured in a gateway process on its own, three repetitions per cell ([rows and method](../experiments/gateway-held-memory/README.md)).
+Each figure is the difference between the process with nothing held and with n requests held, divided by n; the table gives the lowest and highest of the three repetitions.
+
+| Held request | n | Heap still referenced | Goroutine stacks | Resident memory |
+|---|---|---|---|---|
+| 100-byte body, engine not yet answered | 500 | 39 to 44 kB | 33 to 36 kB | 46 to 59 kB |
+| 100-byte body, stream open after its first frame | 500 | 76 to 77 kB | 30 to 31 kB | 68 to 75 kB |
+| 1 MB body, engine not yet answered | 100 | 1.06 MB | 38 to 39 kB | 1.40 to 1.98 MB |
+| 1 MB body, stream open after its first frame | 100 | 1.09 to 1.10 MB | 37 kB | 1.23 to 2.38 MB |
+| 1 MB body, half uploaded | 100 | 0.57 MB | 17 to 18 kB | 0.44 to 0.50 MB |
+| 1 MB body, all but the last byte uploaded | 100 | 1.22 to 1.23 MB | 18 to 20 kB | 1.11 to 1.14 MB |
+
+So the bound that fits a memory limit depends on the bodies.
+At the highest resident figure of the table, 2.38 MB, a bound of 64 requests is about 150 MB above the idle process, and at the 75 kB of a short stream a bound of 1024 is about 77 MB.
+
+Limits of this section:
+
+- The figures are from one machine and a gateway that reads its keys and policies from a fake client, so the idle process is not the cluster's and only the differences are reported.
+- The engine was a stub that holds the request, so a request waiting in an admission hold or mid-retry was not measured.
+- Resident memory does not fall when the heap shrinks, which is why its range is wider than the heap's.
+- Connections that have not finished sending their headers are not requests yet and are not counted; the read-header timeout of 10 s bounds how long each lasts.
+- The cluster run used short bodies and one tenant, so it says nothing of a replica full of large prompts.
 
 `--metrics-bearer-token-file` makes `/metrics` on `:8081` demand `Authorization: Bearer <token>` read from that file, answering 401 with no metric bytes otherwise; unset, `/metrics` stays open as before, and the gateway refuses to start if the flag names a missing or empty file (`internal/gateway/metricsauth.go`).
 `/readyz` on the same port stays open either way, because the kubelet's readiness and liveness probes call it without credentials; `config/prometheus/gateway_podmonitor.yaml` sends no token, so an operator who sets the flag also adds an `authorization` block referencing a Secret with the same token.

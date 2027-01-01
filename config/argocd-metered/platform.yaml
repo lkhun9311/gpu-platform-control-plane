@@ -1,0 +1,35 @@
+# The metered platform: the replicated gateway with a ledger on every replica, the store the replicas share, the
+# control API, billing and their databases, from config/platform-metered.
+#
+# It is one Application and not one per part, because the order between the parts is kept by sync waves on the objects,
+# and Argo CD waits for a wave to be healthy only inside one Application.
+# The wave of this Application itself only puts it after the definitions and the admission layer.
+#
+# It takes the place of gpu-platform-gateway, which config/argocd-metered leaves out.
+# Both render a workload named gateway behind the same Service, so a cluster runs one of the two.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gpu-platform-metered
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/lkhun9311/gpu-platform-control-plane.git
+    # The branch CI moves once a main commit's images exist, as config/argocd/operator.yaml says.
+    targetRevision: deploy
+    path: config/platform-metered
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: gpu-platform-control-plane-system
+  syncPolicy:
+    automated:
+      # A removed replica's volume claim is kept by the StatefulSet's own retention policy, not by this setting.
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

@@ -14,7 +14,7 @@ return to the previous model, through a typed API with deadlines rather than by 
 ## What a release is
 
 A release is a write of the spec fields that decide which model a deployment serves: `spec.model.storageUri`, and
-when the caller sets them, `spec.image` and `spec.engine.vllm.modelRevision`.
+when the caller sets them, `spec.image` and the `modelRevision` of `spec.engine.vllm` or `spec.engine.triton`.
 The write bumps the object's generation, the controller renders a new Pod template from it, and its existing rollout
 (`computeInfDPhase` in `internal/controller/inferencedeployment_controller.go`) reports Pending, Progressing, Ready or
 Degraded with an `Available` condition for that generation.

@@ -140,6 +140,8 @@ chmod 700 "$WORK"
 RUN_ID=$(date -u +%Y%m%dT%H%M%SZ)-$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
 RUN_ID=$(tr "[:upper:]" "[:lower:]" <<<"$RUN_ID") # Kubernetes names must be lowercase RFC 1123, and the id names a GPUQuotaPolicy.
 echo "$RUN_ID" >"$OUT/run-id.txt"
+# The load generator's path in the client Pod carries the run, so ending this run's generators spares another run's.
+LOADGEN=/tmp/loadgen-$RUN_ID
 
 # Names this run uses; every namespace is created by own_ns and refused if it exists.
 NS_T=eksint-tracing
@@ -649,7 +651,7 @@ COMMIT;" >>"$LOG" 2>&1 || { echo "could not seed the price and the rate"; return
       cx wget -q -O - -T 30 --header "Authorization: Basic $ADMIN_B64" "$API$2"
     fi
   }
-  wait_until 300 cx wget -q -O /dev/null -T 5 "$API/actuator/health/readiness" || { echo "the control API never answered ready"; return 1; }
+  wait_until 300 cx wget -q -O /dev/null -T 5 "$API/readyz" || { echo "the control API never answered ready"; return 1; }
   api POST /api/v1/tenants "{\"id\":\"$TENANT\",\"displayName\":\"EKS integration\"}" >>"$LOG" || return 1
   local KEY
   KEY=$(api POST "/api/v1/tenants/$TENANT/keys" '{"scopes":["inference"]}' | jq -r .secret) || return 1
@@ -859,7 +861,7 @@ ha_stack() {
   GW_URL=http://gwha-gateway.$NS_H.svc:8080/v1/chat/completions DIRECT_URL=http://stub.$NS_E.svc:$ENGINE_PORT/v1/chat/completions
   cx() { k -n "$NS_H" exec gwha-client -- "$@"; }
   host_ms() { python3 -c 'import time; print(f"{time.time()*1000:.3f}")'; }
-  pod_now() { cx /tmp/loadgen -now 2>>"$LOG" | tr -d '\r'; }
+  pod_now() { cx "$LOADGEN" -now 2>>"$LOG" | tr -d '\r'; }
   die() { log "${D##*/}: FAILED at: $*"; return 1; }
   # shellcheck source=hack/gateway-ha/lib.sh
   . hack/gateway-ha/lib.sh
@@ -915,8 +917,8 @@ spec:
 EOF
   kwait "$NS_H" rollout status deploy/gateway-redis --timeout=300s || return 1
   kwait "$NS_H" wait --for=condition=Ready pod/gwha-client --timeout="${CLIENT_WAIT_S}s" || return 1
-  run k -n "$NS_H" cp "$WORK/loadgen" gwha-client:/tmp/loadgen || return 1
-  run k -n "$NS_H" exec gwha-client -- sh -c 'chmod +x /tmp/loadgen && mkdir -p /tmp/runs' || return 1
+  run k -n "$NS_H" cp "$WORK/loadgen" "gwha-client:$LOADGEN" || return 1
+  run k -n "$NS_H" exec gwha-client -- sh -c "chmod +x $LOADGEN && mkdir -p /tmp/runs" || return 1
 }
 
 phase_ha() {
@@ -1009,7 +1011,7 @@ ha_event() {
 }
 ha_load() {
   local name=$1 step=$2
-  cx sh -c "nohup /tmp/loadgen -url '$GW_URL' -key key-load -model stub -rates $HA_RATE -step '$step' -timeout 30s \
+  cx sh -c "nohup $LOADGEN -url '$GW_URL' -key key-load -model stub -rates $HA_RATE -step '$step' -timeout 30s \
     -out /tmp/runs/$name.jsonl >/tmp/runs/$name.log 2>&1 &" >>"$LOG" 2>&1
 }
 ha_wait() {
@@ -1132,11 +1134,8 @@ PY
 }
 
 # kill_loadgens: ends any loadgen still running in the client Pod, so one a stopped phase or unit left behind cannot run
-# into the next; the client image has no pkill, so /proc is read directly.
-kill_loadgens() {
-  cx sh -c 'for p in /proc/[0-9]*; do case "$(tr "\0" " " <"$p/cmdline" 2>/dev/null)" in /tmp/loadgen*) kill "${p#/proc/}" ;; esac; done' \
-    >>"$LOG" 2>&1 || true
-}
+# into the next.
+kill_loadgens() { end_loadgens >>"$LOG" 2>&1 || true; }
 
 # linger_unit NAME ARM rollout|norollout: the chat and probe clients for LINGER_STEP_S, a rollout restart at
 # LINGER_RESTART_AT_S unless norollout, and a wait until every Pod the rollout replaced is gone, so a client that ended
@@ -1147,10 +1146,10 @@ linger_unit() {
   kill_loadgens
   pods_before=$(k -n "$NS_H" get pods -l app.kubernetes.io/component=gateway -o json 2>>"$LOG" | pod_summary)
   echo "$pods_before" >"$OUT/runs/$name.pods-before.json"
-  cx sh -c "nohup /tmp/loadgen -url '$GW_URL' -key key-load -model stub -rates $LINGER_RATE -step ${LINGER_STEP_S}s \
+  cx sh -c "nohup $LOADGEN -url '$GW_URL' -key key-load -model stub -rates $LINGER_RATE -step ${LINGER_STEP_S}s \
     -max-tokens $LINGER_TOKENS -ignore-eos -timeout $((LINGER_STEP_S + 60))s -out /tmp/runs/$name.chat.jsonl \
     >/tmp/runs/$name.chat.log 2>&1 &" >>"$LOG" 2>&1 || return 1
-  cx sh -c "nohup /tmp/loadgen -url '$probe_url' -key key-load -model stub -rates $PROBE_RATE -step ${LINGER_STEP_S}s \
+  cx sh -c "nohup $LOADGEN -url '$probe_url' -key key-load -model stub -rates $PROBE_RATE -step ${LINGER_STEP_S}s \
     -probe -timeout 10s -max-idle-conns 64 -out /tmp/runs/$name.probe.jsonl >/tmp/runs/$name.probe.log 2>&1 &" \
     >>"$LOG" 2>&1 || return 1
   sleep "$LINGER_RESTART_AT_S"
@@ -1259,7 +1258,7 @@ fresh_redis() {
   # The gateways reach a replaced Redis only after their connections recover, so the hold is started by a request
   # Redis actually answered, seen as the gateway saying it is recovering.
   for attempt in $(seq 1 20); do
-    cx /tmp/loadgen -url "$GW_URL" -key key-load -model stub -rates 1 -step 1s -timeout 10s \
+    cx "$LOADGEN" -url "$GW_URL" -key key-load -model stub -rates 1 -step 1s -timeout 10s \
       -out /tmp/runs/hold-start.jsonl >>"$LOG" 2>&1 || true
     hold_file="$OUT/runs/$f-hold-$attempt.jsonl"
     if run k -n "$NS_H" cp gwha-client:/tmp/runs/hold-start.jsonl "$hold_file"; then
@@ -1283,7 +1282,7 @@ fresh_redis() {
   fi
   sleep 13
   for key in key-load key-rl; do
-    cx /tmp/loadgen -url "$GW_URL" -key "$key" -model stub -rates 5 -step 2s -timeout 10s \
+    cx "$LOADGEN" -url "$GW_URL" -key "$key" -model stub -rates 5 -step 2s -timeout 10s \
       -out "/tmp/runs/tenant-check.jsonl" >>"$LOG" 2>&1 || return 1
     if ! run k -n "$NS_H" cp gwha-client:/tmp/runs/tenant-check.jsonl "$OUT/runs/$f-$key.jsonl"; then
       log "redis: tenant-check rows for $key could not be copied"
@@ -1306,9 +1305,9 @@ redis_up() {
 
 # two_loads NAME_RL NAME_CAP STEP: the rate-limited and the capped tenant's load, started together.
 two_loads() {
-  cx sh -c "nohup /tmp/loadgen -url '$GW_URL' -key key-rl -model stub -rates $HA_RATE -step '$3' -timeout 30s \
+  cx sh -c "nohup $LOADGEN -url '$GW_URL' -key key-rl -model stub -rates $HA_RATE -step '$3' -timeout 30s \
     -out /tmp/runs/$1.jsonl >/tmp/runs/$1.log 2>&1 &" >>"$LOG" 2>&1 || return 1
-  cx sh -c "nohup /tmp/loadgen -url '$GW_URL' -key key-load -model stub -rates $HA_RATE -step '$3' -timeout 30s \
+  cx sh -c "nohup $LOADGEN -url '$GW_URL' -key key-load -model stub -rates $HA_RATE -step '$3' -timeout 30s \
     -out /tmp/runs/$2.jsonl >/tmp/runs/$2.log 2>&1 &" >>"$LOG" 2>&1
 }
 

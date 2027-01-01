@@ -6,6 +6,7 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.StreamUsageRecordsRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.TenantUsage
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageRecord
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageServiceGrpc
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageSettlement
 import io.grpc.ManagedChannel
 import io.grpc.Metadata
 import io.grpc.Server
@@ -45,6 +46,11 @@ class FakeControlApi : UsageServiceGrpc.UsageServiceImplBase() {
     /** What GetTenantUsage reports as ingested_through; null leaves it unset, as a control API that cannot say would. */
     @Volatile var ingestedThrough: Instant? = CAUGHT_UP
 
+    /** What GetTenantUsage reports as settled_through and its settlements. */
+    @Volatile var settledThrough: Instant? = null
+
+    @Volatile var settlements: List<UsageSettlement> = emptyList()
+
     /** Runs after GetTenantUsage has read its rows and before it answers, as another run between the two would. */
     @Volatile var onTotals: (() -> Unit)? = null
 
@@ -60,6 +66,8 @@ class FakeControlApi : UsageServiceGrpc.UsageServiceImplBase() {
         stallAfter = null
         inputTokensSkew = 0
         ingestedThrough = CAUGHT_UP
+        settledThrough = null
+        settlements = emptyList()
         onTotals = null
         streamsOpened.set(0)
         rowsSent.set(0)
@@ -112,6 +120,8 @@ class FakeControlApi : UsageServiceGrpc.UsageServiceImplBase() {
                 .setInputTokens(rs.sumOf { it.inputTokens } + inputTokensSkew)
                 .setOutputTokens(rs.sumOf { it.outputTokens })
                 .apply { this@FakeControlApi.ingestedThrough?.let { setIngestedThrough(ts(it)) } }
+                .apply { this@FakeControlApi.settledThrough?.let { setSettledThrough(ts(it)) } }
+                .addAllSettlements(settlements)
                 .build(),
         )
         out.onCompleted()

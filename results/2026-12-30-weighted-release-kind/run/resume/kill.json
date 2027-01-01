@@ -1,0 +1,7 @@
+{
+  "at": 1798625621.545343208,
+  "podBefore": "release-steps-5548777d59-pqtg2",
+  "podAfter": "release-steps-5548777d59-g9d7r",
+  "phaseAtKill": "observing",
+  "stepAtKill": 1
+}

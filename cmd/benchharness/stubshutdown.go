@@ -32,7 +32,8 @@ const stubShutdownGrace = 20 * time.Second
 //
 // The stub used to have no signal handling, so Go's default ended the process within milliseconds of SIGTERM.
 // A stream in flight then ended with no reply, and a gateway connection kept alive to this Pod failed on its next use.
-// vLLM's server finishes its open requests on SIGTERM, and a stand-in that does not would fail a rollout vLLM survives.
+// A vLLM engine that drains is rendered with --shutdown-timeout, without which it aborts its open requests on SIGTERM.
+// So it finishes them, and a stand-in that does not would fail a rollout that engine survives.
 // Shutdown closes the listener and the idle connections, and lets each open response finish before its connection closes.
 func serveUntilSignalled(ctx context.Context, srv *http.Server, ln net.Listener, grace time.Duration) error {
 	served := make(chan error, 1)

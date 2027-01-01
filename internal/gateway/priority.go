@@ -21,8 +21,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 )
 
 // The engine priority a tier is bound to.
@@ -95,7 +98,7 @@ func rewritePriority(r *http.Request, edit func(map[string]json.RawMessage)) err
 		return fmt.Errorf("the request body is not a JSON object: %w", err)
 	}
 	edit(fields)
-	out, err := json.Marshal(fields)
+	out, err := encodeFields(fields)
 	if err != nil {
 		return err
 	}
@@ -103,4 +106,49 @@ func rewritePriority(r *http.Request, edit func(map[string]json.RawMessage)) err
 	r.Body, _ = r.GetBody()
 	r.ContentLength = int64(len(out))
 	return nil
+}
+
+// encodeFields writes a JSON object, names in order, whose values are spelled as they came.
+//
+// json.Marshal spells <, > and & and the two Unicode line separators as six-byte escapes, in the raw values too.
+// A rewritten body would then be longer than the body the caller sent and the hold budget charged.
+// Here a value is only compacted, so it is never longer than it came.
+// It means the same to the engine, because an escape and the character it stands for are the same JSON string.
+// Field names are spelled again from their decoded form, and readRequestMeta refuses the names that could come out
+// longer (lengtheningFieldName).
+func encodeFields(fields map[string]json.RawMessage) ([]byte, error) {
+	var buf bytes.Buffer
+	names := json.NewEncoder(&buf)
+	names.SetEscapeHTML(false)
+	buf.WriteByte('{')
+	for i, name := range slices.Sorted(maps.Keys(fields)) {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		if err := names.Encode(name); err != nil {
+			return nil, err
+		}
+		// Encode ends its value with a line feed, which is not part of the name.
+		buf.Truncate(buf.Len() - 1)
+		buf.WriteByte(':')
+		value := fields[name]
+		if len(value) == 0 {
+			// json.Marshal writes an empty raw value as null, and so does this.
+			value = json.RawMessage(jsonNull)
+		}
+		if err := json.Compact(&buf, value); err != nil {
+			return nil, err
+		}
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
+// lengtheningFieldName reports whether a field name could be spelled longer by encodeFields than it came.
+//
+// The encoder escapes the two line separators in a name whatever its settings, three bytes becoming six.
+// A name that was not UTF-8 was decoded with the replacement character, three bytes for each one it replaced.
+// No engine has a field with such a name, so the body is refused when it is read and no rewrite lengthens a body.
+func lengtheningFieldName(name string) bool {
+	return strings.ContainsAny(name, "\u2028\u2029\ufffd")
 }

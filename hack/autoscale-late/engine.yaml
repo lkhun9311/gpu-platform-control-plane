@@ -1,0 +1,31 @@
+# The engine every arm scales: the observe study's image, profile, revision and served name, so its capacity is the one measured there.
+# The scaling block is replaced for every arm, and none of its fields but the drain reaches the Pod's template.
+# So no switch of arms restarts an engine.
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  name: late
+  namespace: serve-a
+spec:
+  model:
+    name: qwen2.5-3b-instruct
+    storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+  image: vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+  gpuClass: a10g
+  gpuCount: 1
+  replicas: 1
+  port: 8000
+  engine:
+    vllm:
+      profile: v0.27.1-a10g
+      modelRevision: aa8e72537993ba99e69dfaafa59ed015b17504d1
+  admission:
+    mode: "Off"
+  autoscaling:
+    minReplicas: 2
+    maxReplicas: 2
+    targetWaitingPerReplica: 2
+    targetKVCacheUsagePercent: 100
+    scaleUpCooldown: 0s
+    scaleDownCooldown: 60s
+    drainSeconds: 60

@@ -44,7 +44,7 @@ die() {
 }
 
 log "cluster $CLUSTER"
-ko_create "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --image "$KO_EKS_NODE_IMAGE" >>"$LOG" 2>&1 || die "kind create"
 k apply --server-side -f https://github.com/kubernetes-sigs/kueue/releases/download/v0.18.3/manifests.yaml >>"$LOG" 2>&1 || die "kueue"
 k -n kueue-system wait --for=condition=Available deploy/kueue-controller-manager --timeout=300s >>"$LOG" 2>&1 || die "kueue Available"
 log "images"

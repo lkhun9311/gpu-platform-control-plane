@@ -109,6 +109,9 @@ type InferenceDeploymentReconciler struct {
 	// reads runs the engine readings off the reconcile workers; SetupWithManager creates it.
 	reads *engineReads
 
+	// gpuUse shares each node's count of requested GPUs among the rollouts that wait for one.
+	gpuUse gpuUses
+
 	autoscaleMu sync.Mutex
 	// lastAutoscale is when each deployment's engines were last read, so a burst of reconciles reads them once.
 	lastAutoscale map[types.NamespacedName]time.Time
@@ -123,12 +126,12 @@ func (r *InferenceDeploymentReconciler) apiReader() client.Reader {
 }
 
 // +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=inferencedeployments,verbs=get;list;watch
-// +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=inferencedeployments/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=inferencedeployments/status,verbs=update
 // +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=inferencedeployments/finalizers,verbs=update
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch
-// +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch
+// +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update
 // +kubebuilder:rbac:groups=serving.kserve.io,resources=inferenceservices,verbs=get;list;watch;create;update;patch
-// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list
+// +kubebuilder:rbac:groups="",resources=pods,verbs=list
 // +kubebuilder:rbac:groups=apps,resources=replicasets,verbs=get;list
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=delete
 // +kubebuilder:rbac:groups=inference.networking.k8s.io,resources=inferencepools,verbs=get;create;update;delete
@@ -341,6 +344,7 @@ func (r *InferenceDeploymentReconciler) reconcileServing(ctx context.Context, in
 	}
 	requeue = sooner(requeue, again)
 	setCapacityStatus(desired, infd, blocked)
+	requeue = setSilentNodeStatus(desired, infd, rollout, requeue)
 
 	if !equality.Semantic.DeepEqual(infd.Status, *desired) {
 		infd.Status = *desired
@@ -876,6 +880,7 @@ func (r *InferenceDeploymentReconciler) markDegraded(ctx context.Context, infd *
 	})
 	// Nothing was rendered, so what an earlier rendering lacked room for no longer describes this object.
 	meta.RemoveStatusCondition(&desired.Conditions, platformv1.ConditionCapacityBlocked)
+	meta.RemoveStatusCondition(&desired.Conditions, platformv1.ConditionEngineOnSilentNode)
 	// Nor may the gateway take the serving engine for a rendered one.
 	setEngineStatus(desired, infd, metav1.Condition{
 		Type: platformv1.ConditionEngineInForce, Status: metav1.ConditionFalse, Reason: infdReasonEngineDegraded, Message: msg,

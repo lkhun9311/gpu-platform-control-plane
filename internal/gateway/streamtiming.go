@@ -242,17 +242,19 @@ type streamTiming struct {
 	last time.Time
 	// firstAt is when the first content event was flushed, zero when none was.
 	firstAt time.Time
+	// maxGap is the longest wait between two flushed content events, for the request record.
+	maxGap time.Duration
 	// onFirst runs once, when firstAt is stamped; nil runs nothing.
 	// PendingPrefill releases a request's prefill charge here, so its load and these series agree on when the
 	// engine had finished the prompt.
 	onFirst func()
 }
 
-func newStreamTiming(entry time.Time, tenant, model string) *streamTiming {
+func newStreamTiming(entry time.Time, model string) *streamTiming {
 	return &streamTiming{
 		entry: entry,
-		first: timeToFirstContent.WithLabelValues(tenant, model),
-		gaps:  interChunkGap.WithLabelValues(tenant, model),
+		first: timeToFirstContent.WithLabelValues(model),
+		gaps:  interChunkGap.WithLabelValues(model),
 	}
 }
 
@@ -297,7 +299,9 @@ func (t *streamTiming) flushed(now time.Time) {
 				t.onFirst()
 			}
 		} else {
-			t.gaps.Observe(now.Sub(t.last).Seconds())
+			gap := now.Sub(t.last)
+			t.gaps.Observe(gap.Seconds())
+			t.maxGap = max(t.maxGap, gap)
 		}
 		t.last = now
 	}

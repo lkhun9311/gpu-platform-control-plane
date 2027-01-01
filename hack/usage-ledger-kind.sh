@@ -237,5 +237,6 @@ jq -n --slurpfile u "$REC/usage.json" --slurpfile s "$REC/stub-stats.json" '
 jq -e '.input_equal and .output_equal and .requests_equal' "$REC/result.json" >/dev/null \
   || die "the ledger does not match what the stub served: $(jq -c '{input_equal, output_equal, requests_equal}' "$REC/result.json")"
 
-teardown
 log "record: $REC"
+# Last, because a line logged after it would hide its status, and a cluster left behind can block the next run.
+teardown || { log "FAILED at: teardown, cluster $CLUSTER could not be deleted; see $LOG"; exit 1; }

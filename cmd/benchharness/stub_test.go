@@ -440,6 +440,35 @@ func TestTheStubIsReadyImmediatelyWhenNoDelayIsAsked(t *testing.T) {
 	}
 }
 
+// A request whose client hangs up is one the engine began and never finished.
+//
+// Mutation that turns this red: count a request as finished when it begins, or when its handler returns.
+func TestTheStubDoesNotCountAnAbandonedRequestAsFinished(t *testing.T) {
+	stats := newStubStats()
+	on := httptest.NewServer(stubMux(stubProfile{tokens: 1000, itl: time.Minute, metrics: true}, stats))
+	defer on.Close()
+	ctx, hangUp := context.WithCancel(context.Background())
+	defer hangUp()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, on.URL+"/v1/chat/completions", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hangUp()
+	_ = r.Body.Close()
+	for deadline := time.Now().Add(5 * time.Second); stats.snapshot().InFlight != 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the stub still holds a request whose client hung up")
+		}
+	}
+	if snap := stats.snapshot(); snap.RequestsServed != 1 || snap.RequestsFinished != 0 {
+		t.Errorf("began %d and finished %d requests, want 1 and 0", snap.RequestsServed, snap.RequestsFinished)
+	}
+}
+
 // The stub serves /metrics only when asked, and then in vLLM's names, so the m5c rehearsal can drive the
 // engine-metrics scrape down the path a real engine takes: a page with vllm: series, read before and after
 // a replay, whose completed-request counter moves by the requests the replay sent.
@@ -486,6 +515,10 @@ func TestTheStubServesVLLMNamedMetricsOnlyWhenAsked(t *testing.T) {
 	if !strings.Contains(after, "vllm:request_success_total 3") {
 		t.Errorf("after three requests the counter did not read 3:\n%s", after)
 	}
+	// Mutation that turns this red: count no request as finished.
+	if want := "stub:requests_finished_total 3"; !strings.Contains(after, want) {
+		t.Errorf("after three whole answers the stub's metrics lack %q:\n%s", want, after)
+	}
 	// The pool and routing scorers reconcile each engine's requests with the rows routed to it, in vLLM's HTTP counter.
 	// Mutation that turns this red: drop the line that prints it.
 	if want := `http_requests_total{handler="/v1/chat/completions",method="POST",status="2xx"} 3`; !strings.Contains(after, want) {
@@ -493,7 +526,9 @@ func TestTheStubServesVLLMNamedMetricsOnlyWhenAsked(t *testing.T) {
 	}
 	// The hold-cap product study's idle and preemption reads; an idle stub must report every one of them at zero.
 	// Mutation that turns this red: drop the line that prints them.
-	for _, s := range []string{"vllm:num_requests_running 0", "vllm:num_requests_waiting 0", "vllm:num_preemptions_total 0"} {
+	// The operator's autoscaler reads the queue only from a family that says it is a gauge, as vLLM's does.
+	for _, s := range []string{"vllm:num_requests_running 0", "vllm:num_requests_waiting 0", "vllm:num_preemptions_total 0",
+		"# TYPE vllm:num_requests_running gauge\n", "# TYPE vllm:num_requests_waiting gauge\n"} {
 		if !strings.Contains(after, s) {
 			t.Errorf("an idle stub's metrics lack %q:\n%s", s, after)
 		}
@@ -637,6 +672,42 @@ func TestApplyModelPathRefusesBadCapacityAndFinishReasons(t *testing.T) {
 		p := stubProfile{tokens: 8}
 		if err := p.applyModelPath(uri); err == nil {
 			t.Errorf("%s was accepted", uri)
+		}
+	}
+}
+
+// A stub told to fail refuses every chat request with the status it was given, and still answers what it serves and that it is ready.
+// A release rehearsal needs exactly that candidate: one every probe calls healthy and no request is answered by.
+func TestStubFailStatusFailsChatAndNothingElse(t *testing.T) {
+	p := stubProfile{model: "m", tokens: 1}
+	if err := p.applyModelPath("stub://candidate?fail-status=503"); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(stubMux(p, newStubStats()))
+	defer srv.Close()
+	post, err := http.Post(srv.URL+"/v1/chat/completions", "application/json", strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = post.Body.Close()
+	if post.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("a chat request was answered %d, want 503", post.StatusCode)
+	}
+	for _, path := range []string{"/v1/models", "/health"} {
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s answered %d, want 200", path, resp.StatusCode)
+		}
+	}
+	// Only a server error is a failure of the engine, so any other number is a typing mistake and is refused.
+	for _, bad := range []string{"200", "404", "499", "600", "5xx", ""} {
+		q := stubProfile{tokens: 1}
+		if err := q.applyModelPath("stub://candidate?fail-status=" + bad); err == nil {
+			t.Errorf("fail-status=%q was accepted", bad)
 		}
 	}
 }

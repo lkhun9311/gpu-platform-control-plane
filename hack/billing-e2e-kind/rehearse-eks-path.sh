@@ -154,6 +154,8 @@ by_digest() {
   echo "$repo@$d"
 }
 OPERATOR=$PREFIX/operator:$(git rev-parse --short=12 HEAD)
+. hack/lib/build-stages.sh || die "read hack/lib/build-stages.sh"
+drop_old_build_stages >>"$LOG" 2>&1
 run env DOCKER_BUILDKIT=0 docker build -t "$OPERATOR" -f Dockerfile . || die "operator image"
 run docker push "$OPERATOR" || die "push the operator image"
 OPERATOR=$(by_digest "$OPERATOR") || die "read the operator's digest"
