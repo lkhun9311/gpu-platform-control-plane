@@ -1,0 +1,60 @@
+# What the patch right in ../rights may be used for: the taint of a node maintenance, and nothing else of a node.
+# RBAC names no field, so the rest of the node is held here.
+# The design is docs/superpowers/specs/2027-01-02-node-maintenance-design.md.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: node-maintenance
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["nodes", "nodes/status"]
+  matchConditions:
+    - name: the-control-api
+      expression: "request.userInfo.username == 'system:serviceaccount:control-api:control-api'"
+  variables:
+    - name: taint
+      expression: "'platform.lkhun9311.github.io/maintenance'"
+    - name: before
+      expression: "oldObject.spec.?taints.orValue([])"
+    - name: after
+      expression: "object.spec.?taints.orValue([])"
+    - name: ownBefore
+      expression: "variables.before.filter(t, t.key == variables.taint)"
+    - name: own
+      expression: "variables.after.filter(t, t.key == variables.taint)"
+  validations:
+    - expression: "variables.before.filter(t, t.key != variables.taint) == variables.after.filter(t, t.key != variables.taint)"
+      message: "this identity may change no taint of a node but the one of a maintenance"
+      reason: Forbidden
+    - expression: "variables.own.size() <= 1 && variables.own.all(t, t.effect == 'NoSchedule' && t.?value.orValue('').matches('^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'))"
+      message: "the taint of a maintenance has the effect NoSchedule and the maintenance's id as its value"
+      reason: Forbidden
+    # Taking over another maintenance's taint would leave that one's node open when this one ends.
+    - expression: "variables.own.size() == 0 || variables.ownBefore.size() == 0 || variables.own == variables.ownBefore"
+      message: "the taint of one maintenance may not be turned into that of another"
+      reason: Forbidden
+    - expression: >-
+        object.spec.?unschedulable.orValue(false) == oldObject.spec.?unschedulable.orValue(false) &&
+        object.spec.?providerID == oldObject.spec.?providerID &&
+        object.spec.?podCIDR == oldObject.spec.?podCIDR &&
+        object.spec.?podCIDRs == oldObject.spec.?podCIDRs &&
+        object.metadata.?labels == oldObject.metadata.?labels &&
+        object.metadata.?annotations == oldObject.metadata.?annotations &&
+        object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences &&
+        object.metadata.?finalizers == oldObject.metadata.?finalizers &&
+        object.?status == oldObject.?status
+      message: "this identity may change nothing of a node but its taints"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: node-maintenance
+spec:
+  policyName: node-maintenance
+  validationActions: ["Deny"]

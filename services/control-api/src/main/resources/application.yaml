@@ -99,6 +99,13 @@ control-api:
     # docs/superpowers/specs/2026-12-22-release-safety-design.md for what the bound has to cover.
     release-settle-after: ${CONTROL_API_GRPC_RELEASE_SETTLE_AFTER:2m}
     release-reconcile-interval: ${CONTROL_API_GRPC_RELEASE_RECONCILE_INTERVAL:30s}
+  # Takes nodes out of service for planned work; off, because it needs rights on nodes and Pods that no other part has.
+  # docs/superpowers/specs/2027-01-02-node-maintenance-design.md says what each bound has to cover.
+  node-maintenance:
+    enabled: ${CONTROL_API_NODE_MAINTENANCE_ENABLED:false}
+    max-nodes-out: ${CONTROL_API_NODE_MAINTENANCE_MAX_NODES_OUT:1}
+    interval: ${CONTROL_API_NODE_MAINTENANCE_INTERVAL:5s}
+    settle: ${CONTROL_API_NODE_MAINTENANCE_SETTLE:60s}
 
 # Lines are JSON only when LOGGING_STRUCTURED_FORMAT_CONSOLE names a format, as config/incident-logs does.
 # The names are the gateway's, so one query finds a request in every service's lines.

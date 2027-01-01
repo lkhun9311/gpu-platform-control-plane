@@ -1,0 +1,4 @@
+# What the control API needs on the cluster to carry out node maintenances, and nothing installs it by itself.
+# It is given only once ../policy is in force.
+resources:
+- rbac.yaml

@@ -1,0 +1,5 @@
+# The first half of config/node-maintenance, and it is installed before the second.
+# ../rights lets the control API patch nodes, and this is what limits such a patch to one taint.
+# There is no kustomization over both, because one apply would let the right exist before the policy is in force.
+resources:
+- policy.yaml
