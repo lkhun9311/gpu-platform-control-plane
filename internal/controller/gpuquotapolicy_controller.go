@@ -218,6 +218,7 @@ func (r *GPUQuotaPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	}
 	desired := policy.Status.DeepCopy()
 	desired.ObservedGeneration = policy.Generation
+	reportServingCaps(desired, &policy)
 	setQuotaPhase(desired, phaseSynced)
 	meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
 		Type:               conditionSynced,
@@ -335,6 +336,7 @@ func quotaName(policyName string) string {
 func (r *GPUQuotaPolicyReconciler) markDegraded(ctx context.Context, policy *platformv1.GPUQuotaPolicy, reason, msg string) (ctrl.Result, error) {
 	desired := policy.Status.DeepCopy()
 	desired.ObservedGeneration = policy.Generation
+	reportServingCaps(desired, policy)
 	setQuotaPhase(desired, phaseDegraded)
 	meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
 		Type:               conditionSynced,
@@ -410,6 +412,14 @@ func (r *GPUQuotaPolicyReconciler) admittingCondition(ctx context.Context, polic
 		Type: conditionAdmitting, Status: metav1.ConditionTrue, Reason: reasonQueueActive,
 		Message: fmt.Sprintf("ClusterQueue %s is admitting", name),
 	}
+}
+
+// reportServingCaps copies the caps the gateway applies into status, so that observedGeneration says which ones were read.
+//
+// A Degraded policy reports them too, because the gateway reads the spec and applies them in any phase.
+func reportServingCaps(status *platformv1.GPUQuotaPolicyStatus, policy *platformv1.GPUQuotaPolicy) {
+	status.MaxOutputTokens = policy.Spec.MaxOutputTokens
+	status.MaxOpenRequests = policy.Spec.MaxOpenRequests
 }
 
 // setQuotaPhase updates the phase and bumps lastTransitionTime only when the phase changes.
