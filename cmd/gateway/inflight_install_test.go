@@ -28,6 +28,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway"
@@ -69,6 +70,26 @@ func cappedAnswer(t *testing.T, rl rateLimitFlags, f inflightFlags) (int, string
 	return w.Code, w.Body.String()
 }
 
+// failedAcquires is how often the in-flight store asked Redis for a slot and got no answer.
+func failedAcquires(t *testing.T) float64 {
+	t.Helper()
+	families, err := metrics.Registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range families {
+		if f.GetName() != "gpuaas_gateway_inflight_redis_errors_total" {
+			continue
+		}
+		for _, m := range f.GetMetric() {
+			if m.GetLabel()[0].GetValue() == "acquire" {
+				return m.GetCounter().GetValue()
+			}
+		}
+	}
+	return 0
+}
+
 // A policy can cap a tenant while the gateway runs, so the store must be there although no flag asked for one.
 // Mutation that turns this red: install nothing when the flag caps nobody.
 func TestThePolicysCapHasAStoreWithoutTheFlag(t *testing.T) {
@@ -108,9 +129,13 @@ func TestAStoreThatCannotCountStopsOnlyWhoAskedForIt(t *testing.T) {
 func TestOnlyTheFlagsCapNeedsTheClosedFailurePolicy(t *testing.T) {
 	local := redisFlags()
 	f := inflightFlags{leaseTTL: gateway.DefaultInflightLeaseTTL, keyPrefix: gateway.DefaultInflightKeyPrefix}
-	// Redis does not answer, so the store is there and refuses.
+	// Redis does not answer, so the store refuses, and only its own error count tells that from a gateway with no store.
+	before := failedAcquires(t)
 	if code, body := cappedAnswer(t, local, f); code != http.StatusServiceUnavailable || !strings.Contains(body, "inflight_unavailable") {
 		t.Errorf("the capped tenant got %d %s while Redis was down, want 503 inflight_unavailable", code, body)
+	}
+	if failedAcquires(t) == before {
+		t.Error("Redis was never asked, so the local failure policy left the gateway without a store")
 	}
 	f.caps = "*=5"
 	if _, err := installInflightLimiter(&gateway.Server{}, local, f); err == nil {
