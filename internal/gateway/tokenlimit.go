@@ -83,8 +83,6 @@ type tokenBudget struct {
 	tokens float64
 	at     time.Time
 	rate   TokenRate
-	// used is when a call last came for it, which a sweep's own refill does not move.
-	used time.Time
 }
 
 // refill adds what the time since the last call earned at the rate that was in force over it.
@@ -97,12 +95,15 @@ func (b *tokenBudget) refill(now time.Time) {
 
 // tokenBudgets is the TokenLimiter of one process.
 //
+// It forgets no tenant, unlike the request buckets, because a budget also holds the newest edit of its policy.
+// Without it an older edit that comes late would pass for the newest, however long after.
+// Only a tenant with a token rate has one, so there are no more than such tenants.
+//
 // golang.org/x/time/rate keeps the request buckets but cannot keep these: it refuses to take more than its burst, and a charge has to be taken whatever it is.
 type tokenBudgets struct {
-	// mu guards budgets and swept.
+	// mu guards budgets.
 	mu      sync.Mutex
 	budgets map[string]*tokenBudget
-	swept   time.Time
 	// now is the clock, a field so a test can move it.
 	now func() time.Time
 }
@@ -115,30 +116,13 @@ func newTokenBudgets() *tokenBudgets {
 // A tenant not seen before has a full minute, as a new request bucket is full.
 func (t *tokenBudgets) find(tenant string, rate TokenRate) *tokenBudget {
 	now := t.now()
-	t.forgetPaid(now)
 	b, ok := t.budgets[tenant]
 	if !ok {
 		b = &tokenBudget{tokens: float64(rate.PerMinute), at: now, rate: rate}
 		t.budgets[tenant] = b
 	}
 	b.refill(now)
-	b.used = now
 	return b
-}
-
-// forgetPaid drops the budgets that are full again, for the reason and at the pace of bucketRegistry.forgetIdle; the caller holds mu.
-// One that owes is kept however long its tenant stays away.
-// One that was just used is kept too, because it holds the edit in force, and a call from before that edit may still be on its way.
-func (t *tokenBudgets) forgetPaid(now time.Time) {
-	if now.Sub(t.swept) < idleSweepEvery {
-		return
-	}
-	t.swept = now
-	for tenant, b := range t.budgets {
-		if b.refill(now); b.tokens >= float64(b.rate.PerMinute) && now.Sub(b.used) >= idleSweepEvery {
-			delete(t.budgets, tenant)
-		}
-	}
 }
 
 // Budget implements TokenLimiter; this store always decides.
@@ -170,9 +154,9 @@ func (t *tokenBudgets) Charge(_ context.Context, tenant string, rate TokenRate, 
 //
 // A call that asks writes only when it brings a newer edit or finds no key, so asking costs Redis a read.
 // The edit is written also when its rate is the one in force, or an edit between the two could still come and pass for the newest.
-// A call that charges keeps the stored rate and names one only for a key that has expired.
-// The key expires once the debt is paid and the minute is full, and a missing key reads as full, so expiry forgives nothing.
-// It stays a minute more, because it holds the edit in force, and a call from before that edit waits no longer than its timeout.
+// A call that charges keeps the stored rate and names one only for a key that is not there.
+// The key does not expire, for the reason tokenBudgets forgets no tenant, so a tenant that is gone leaves one small hash behind.
+// A missing key reads as a full minute.
 //
 // KEYS[1] is the tenant's hash; ARGV[1] is the rate per minute and ARGV[2] the tokens to charge, or 0 to ask.
 // ARGV[3] and ARGV[4] are the policy and the edit that set the rate, compared as TokenRate.follows does.
@@ -210,7 +194,6 @@ if charge > 0 and s[4] then
 end
 if edited or charge > 0 then
   redis.call('HSET', KEYS[1], 'policy', policy, 'edit', string.format('%.0f', edit), 'tokens', string.format('%.17g', tokens), 'ts', string.format('%.17g', ts), 'tpm', tpm)
-  redis.call('PEXPIRE', KEYS[1], string.format('%.0f', math.min(math.ceil((tpm - tokens) * 60000 / tpm) + 60000, 1e12)))
 end
 if tokens > 0 then
   return {1, 0}
@@ -367,7 +350,7 @@ func (s *Server) chargeTokens(ctx context.Context, u *usageTrace, tenant string,
 		// A count of nothing is charged already, and the store reads zero as a question.
 		if tokens := r.InputTokens + r.OutputTokens; tokens > 0 {
 			ctx := context.WithoutCancel(ctx)
-			// A store that has forgotten a full budget makes a new one at the rate a charge names, and the rate from before an edit would give it the old minute.
+			// A store that lost its data makes a new budget at the rate a charge names, and the rate from before an edit would give it the old minute.
 			// A rate that was removed meanwhile leaves the debt of a request let in under it.
 			if now := s.tokenRateNow(ctx, tenant, rate); now.PerMinute > 0 {
 				rate = now

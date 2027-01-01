@@ -313,9 +313,9 @@ var _ = Describe("the policy's token rate in one process", func() {
 		Expect(held).To(Equal([]bool{true, true}))
 	})
 
-	// The store forgets a budget that is full again, so a charge that comes after a pause makes a new one.
+	// A store can lose its data while a request runs, and the charge then makes a new budget.
 	// Mutation that turns this red: charge at the rate the request arrived under.
-	It("starts a forgotten budget at the rate in force when a request from before the edit ends", func() {
+	It("starts a lost budget at the rate in force when a request from before the edit ends", func() {
 		e := newTokenEngine(0)
 		s, url := serve(e, 600, 0)
 		m := newTokenBudgets()
@@ -323,7 +323,7 @@ var _ = Describe("the policy's token rate in one process", func() {
 		m.now = func() time.Time { return now }
 		s.tokens = hookedTokens{TokenLimiter: m,
 			onBudget: func() { setTokenPolicy(s, "vision-policy", 60, 0, 0) },
-			onCharge: func() { now = now.Add(2 * idleSweepEvery) },
+			onCharge: func() { clear(m.budgets) },
 		}
 		Expect(ask(url, tokenBody("hi", 100, true)).code).To(Equal(http.StatusOK))
 		s.tokens = m
@@ -839,7 +839,6 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 			It("never holds more than one minute: "+name, func() {
 				l := build()
 				charge(l, "a", 600, 1)
-				// Less than idleSweepEvery, after which the memory store would forget the tenant and hide what it had saved.
 				l.age("a", 50*time.Second)
 				charge(l, "a", 600, 630)
 				expect(l, "a", 600, false, "idle time was saved up")
@@ -910,23 +909,16 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 				Expect(wait).To(BeNumerically("~", 30*time.Second, 2*time.Second), "the edit in between came late and refilled at its rate")
 			})
 		}
-		// A full budget is forgotten, and the edit in force is kept with it.
-		// Mutations that turn this red: write nothing for a question that finds no key, or expire the key as soon as the minute is full.
-		It("keeps the edit in force in Redis for a minute past a full budget", func() {
+		// Mutations that turn this red: write nothing for a question that finds no key, or let the key expire.
+		It("keeps the edit in force in Redis for as long as Redis keeps its data", func() {
 			l := newTestRedisLimiter(redisAddr, uniquePrefix(), RedisFailureClosed, 500*time.Millisecond)
 			_, _, err := l.Budget(ctx, "a", TokenRate{PerMinute: 60, Policy: "p", Edit: 2})
 			Expect(err).NotTo(HaveOccurred())
 			key := tokenKey(l.prefix, "a")
-			Expect(admin.PTTL(ctx, key).Val()).To(BeNumerically("~", time.Minute, 2*time.Second))
+			Expect(admin.PTTL(ctx, key).Val()).To(Equal(time.Duration(-1)), "-1 is a key without an expiry")
 			_, _, err = l.Budget(ctx, "a", TokenRate{PerMinute: 6000, Policy: "p", Edit: 1})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(admin.HMGet(ctx, key, "tpm", "edit").Val()).To(Equal([]any{"60", "2"}))
-		})
-		// Mutation that turns this red: expire the key as if the tenant owed nothing.
-		It("keeps a debt in Redis until it is paid and the minute is full", func() {
-			l := newTestRedisLimiter(redisAddr, uniquePrefix(), RedisFailureClosed, 500*time.Millisecond)
-			Expect(l.Charge(ctx, "a", aMinute(600), 1200)).To(Succeed())
-			Expect(admin.PTTL(ctx, tokenKey(l.prefix, "a")).Val()).To(BeNumerically("~", 180*time.Second, time.Second))
 		})
 		// The stored time is ahead here, as after Redis's clock stepped back, so no refill cuts the budget in place of the edit.
 		// Mutation that turns this red: leave the cut out of the script's edit.
@@ -971,28 +963,15 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 })
 
 var _ = Describe("the token budgets one process keeps", func() {
-	// Mutations that turn this red: forget a tenant that still owes, or never forget one.
-	It("forgets a tenant whose minute is full and keeps one that owes", func() {
-		now := time.Now()
-		m := newTokenBudgets()
-		m.now = func() time.Time { return now }
-		Expect(m.Charge(context.Background(), "owes", aMinute(60), 600)).To(Succeed())
-		Expect(m.Charge(context.Background(), "paid", aMinute(60), 30)).To(Succeed())
-		now = now.Add(2 * time.Minute)
-		_, _, _ = m.Budget(context.Background(), "someone", aMinute(60))
-		Expect(m.budgets).To(HaveKey("owes"))
-		Expect(m.budgets).NotTo(HaveKey("paid"))
-	})
-
-	// The sweep can run on the very call that comes from before an edit.
-	// Mutation that turns this red: forget a full budget that was just used.
-	It("keeps the edit in force of a tenant that was just asked about", func() {
+	// A call from before an edit can come at any time after it, also when the budget has long been full.
+	// Mutation that turns this red: forget a full budget after a while.
+	It("keeps the edit in force of a tenant that has been away", func() {
 		now := time.Now()
 		m := newTokenBudgets()
 		m.now = func() time.Time { return now }
 		_, _, _ = m.Budget(context.Background(), "a", TokenRate{PerMinute: 60, Policy: "p", Edit: 2})
-		m.swept = now.Add(-2 * idleSweepEvery)
-		now = now.Add(time.Second)
+		now = now.Add(24 * time.Hour)
+		_, _, _ = m.Budget(context.Background(), "b", aMinute(60))
 		_, _, _ = m.Budget(context.Background(), "a", TokenRate{PerMinute: 6000, Policy: "p", Edit: 1})
 		Expect(m.budgets["a"].rate.PerMinute).To(Equal(int32(60)))
 	})
