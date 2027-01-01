@@ -86,6 +86,17 @@ const traceIDMarkedVersion = 3
 // The empty string is a request with no sampled trace, so a billed row never depends on whether tracing was on.
 const traceIDColumn = `trace_id TEXT NOT NULL DEFAULT '' CHECK (trace_id = '' OR (length(trace_id) = 32 AND trace_id NOT GLOB '*[^0-9a-f]*'))`
 
+// cachedInputColumn is the second column a version 2 file gains, added in the same way and for the same reason.
+// NULL is a request whose engine did not report the count, which is not the same as a miss.
+const cachedInputColumn = `cached_input_tokens INTEGER CHECK (cached_input_tokens IS NULL OR
+	(cached_input_tokens BETWEEN 0 AND input_tokens AND accuracy IN ('engine_final', 'engine_partial')))`
+
+// addedColumns are the columns a file from an earlier build may lack.
+var addedColumns = []struct{ name, definition string }{
+	{"trace_id", traceIDColumn},
+	{"cached_input_tokens", cachedInputColumn},
+}
+
 // schema is version 3.
 //
 // entry_id is the primary key so that a write retried after an ambiguous commit leaves one row, not two.
@@ -115,6 +126,7 @@ var schema = []string{
 		started_at_unix_nanos INTEGER NOT NULL,
 		ended_at_unix_nanos   INTEGER NOT NULL,
 		` + traceIDColumn + `,
+		` + cachedInputColumn + `,
 		CHECK (length(entry_id) > 0),
 		CHECK (length(tenant) BETWEEN 1 AND 256),
 		CHECK (length(CAST(request_id AS BLOB)) <= 256),
@@ -155,6 +167,8 @@ type Record struct {
 	// InputTokens and OutputTokens are the engine's counts, and zero unless Accuracy is an engine one.
 	InputTokens  int64
 	OutputTokens int64
+	// CachedInputTokens is how many of InputTokens came from the engine's prefix cache; nil when it did not say.
+	CachedInputTokens *int64
 	// ContentEvents is how many content events reached the client, kept only for an estimated record.
 	ContentEvents int64
 	// CostUSD is the cost at the price in force when the request was recorded; nil when unknown.
@@ -177,6 +191,8 @@ type Store struct {
 	// noTraceID marks a file opened read-only from before the trace id column, whose rows read as having no trace.
 	// A file Open returns always has the column, so the zero value is right for the writer.
 	noTraceID bool
+	// noCachedInput marks such a file from before the cached input count, whose rows read as not reported.
+	noCachedInput bool
 }
 
 // maxOpenConns bounds the connections the ledger holds: one writer, and a few report readers that WAL lets run beside
@@ -258,30 +274,32 @@ func (s *Store) migrate() error {
 	if have != schemaVersion && have != traceIDMarkedVersion {
 		return fmt.Errorf("usage ledger %s is at schema version %d and this binary understands %d", s.path, have, schemaVersion)
 	}
-	return s.addTraceIDColumn()
+	return s.addColumns()
 }
 
-// addTraceIDColumn adds the trace id column to a file that lacks it and leaves the version alone.
+// addColumns adds the columns a file lacks and leaves the version alone.
 // A gateway rolled forward keeps its ledger, and with it the rows the control API has not read yet.
-// ALTER TABLE is one statement, so a crash leaves the column either added with its check or absent.
-func (s *Store) addTraceIDColumn() error {
-	has, err := hasTraceIDColumn(s.db)
-	if err != nil {
-		return fmt.Errorf("read usage ledger %s columns: %w", s.path, err)
-	}
-	if has {
-		return nil
-	}
-	if _, err := s.db.Exec(`ALTER TABLE usage_records ADD COLUMN ` + traceIDColumn); err != nil {
-		return fmt.Errorf("usage ledger %s add the trace id column: %w", s.path, err)
+// ALTER TABLE is one statement, so a crash leaves a column either added with its check or absent.
+func (s *Store) addColumns() error {
+	for _, c := range addedColumns {
+		has, err := hasColumn(s.db, c.name)
+		if err != nil {
+			return fmt.Errorf("read usage ledger %s columns: %w", s.path, err)
+		}
+		if has {
+			continue
+		}
+		if _, err := s.db.Exec(`ALTER TABLE usage_records ADD COLUMN ` + c.definition); err != nil {
+			return fmt.Errorf("usage ledger %s add the column %s: %w", s.path, c.name, err)
+		}
 	}
 	return nil
 }
 
-// hasTraceIDColumn reports whether the file's usage_records table has the trace id column.
-func hasTraceIDColumn(db *sql.DB) (bool, error) {
+// hasColumn reports whether the file's usage_records table has the column.
+func hasColumn(db *sql.DB, name string) (bool, error) {
 	var n int
-	err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('usage_records') WHERE name = 'trace_id'`).Scan(&n)
+	err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('usage_records') WHERE name = ?`, name).Scan(&n)
 	return n == 1, err
 }
 
@@ -321,8 +339,8 @@ func (s *Store) Append(recs []Record) ([]bool, error) {
 	}
 	stmt, err := tx.Prepare(`INSERT INTO usage_records (entry_id, request_id, tenant, model, status, outcome, cut_short,
 		accuracy, input_tokens, output_tokens, content_events, cost_usd, price_source,
-		started_at_unix_nanos, ended_at_unix_nanos, trace_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (entry_id) DO NOTHING`)
+		started_at_unix_nanos, ended_at_unix_nanos, trace_id, cached_input_tokens)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (entry_id) DO NOTHING`)
 	if err != nil {
 		_ = tx.Rollback()
 		return nil, fmt.Errorf("prepare usage append: %w", err)
@@ -333,9 +351,13 @@ func (s *Store) Append(recs []Record) ([]bool, error) {
 		if r.CostUSD != nil {
 			cost = *r.CostUSD
 		}
+		var cached any
+		if r.CachedInputTokens != nil {
+			cached = *r.CachedInputTokens
+		}
 		res, err := stmt.Exec(r.EntryID, r.RequestID, r.Tenant, r.Model, r.Status, r.Outcome, r.CutShort,
 			r.Accuracy, r.InputTokens, r.OutputTokens, r.ContentEvents, cost, r.PriceSource,
-			r.StartedAt.UnixNano(), r.EndedAt.UnixNano(), r.TraceID)
+			r.StartedAt.UnixNano(), r.EndedAt.UnixNano(), r.TraceID, cached)
 		if err != nil {
 			_ = stmt.Close()
 			_ = tx.Rollback()

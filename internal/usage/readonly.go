@@ -106,12 +106,16 @@ func (s *Store) checkReadable() error {
 		return fmt.Errorf("usage ledger %s is at schema version %v and this binary reads %d", s.path, have.Int64,
 			schemaVersion)
 	}
-	// An archived ledger from before the trace id column is read as it is, since this path must not write to it.
-	has, err := hasTraceIDColumn(s.db)
+	// An archived ledger from before one of the added columns is read as it is, since this path must not write to it.
+	traced, err := hasColumn(s.db, "trace_id")
 	if err != nil {
 		return fmt.Errorf("read usage ledger %s columns: %w", s.path, err)
 	}
-	s.noTraceID = !has
+	cached, err := hasColumn(s.db, "cached_input_tokens")
+	if err != nil {
+		return fmt.Errorf("read usage ledger %s columns: %w", s.path, err)
+	}
+	s.noTraceID, s.noCachedInput = !traced, !cached
 	// Exactly one identity, because a reader keys its view of the file by it and two would make that view ambiguous.
 	rows, err := s.db.Query(`SELECT id FROM ledger_identity`)
 	if err != nil {

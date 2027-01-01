@@ -158,6 +158,9 @@ func TestExportWireFormatMatchesGolden(t *testing.T) {
 	// The engine record carries a trace id and the estimated one none, so the golden pins the field and its omission.
 	traced := priced(rec("1", "t", OutcomeCompleted, 10, 20, t0), 0.5)
 	traced.TraceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+	// It carries a cached input count too, and the estimated one, whose engine reported nothing, does not.
+	hit := int64(6)
+	traced.CachedInputTokens = &hit
 	mustAppend(t, s, traced, rec("2", "t", OutcomeCutShort, 0, 7, t0))
 	// One loss row, so the control API's reader of the losses is pinned by the same file.
 	if err := s.recordLoss(context.Background(), t0, t0.Add(30*time.Second), 3, lossCounted); err != nil {

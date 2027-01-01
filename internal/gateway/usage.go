@@ -352,6 +352,7 @@ func (u *usageTrace) finish() {
 	reading := u.meter.Reading()
 	r.Accuracy, r.InputTokens, r.OutputTokens, r.ContentEvents =
 		reading.Accuracy, reading.InputTokens, reading.OutputTokens, reading.ContentEvents
+	r.CachedInputTokens = reading.CachedInputTokens
 	r.Outcome = recordOutcome(r.CutShort, r.Status, reading.EngineError, reading.Incomplete || reading.EngineAborted)
 	if r.Accuracy == usage.AccuracyEngineFinal || r.Accuracy == usage.AccuracyEnginePartial {
 		// The record keeps the price's source beside the cost, so the cost stays traceable though its model is cut.

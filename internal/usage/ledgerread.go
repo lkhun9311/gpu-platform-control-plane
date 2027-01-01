@@ -132,7 +132,10 @@ var recordFields = jsonFieldNames(reflect.TypeFor[ExportedRecord]())
 
 // requiredRecordFields are the record fields a page must carry.
 // The trace id is left out of a record that has none, so its absence is a request without a trace, not a cut page.
-var requiredRecordFields = slices.DeleteFunc(slices.Clone(recordFields), func(n string) bool { return n == "traceId" })
+// So is the cached input count of a request whose engine did not report it.
+var requiredRecordFields = slices.DeleteFunc(slices.Clone(recordFields), func(n string) bool {
+	return n == "traceId" || n == "cachedInputTokens"
+})
 
 // nullableRecordFields may be null: a null cost is an unpriced record, which the export writes as null.
 var nullableRecordFields = map[string]bool{"costUSD": true}
@@ -374,6 +377,9 @@ func meteringProblem(r ExportedRecord) string {
 	}
 	if !engine && (r.InputTokens != 0 || r.OutputTokens != 0) {
 		return "tokens on a record whose accuracy is " + r.Accuracy + ", which carries none"
+	}
+	if c := r.CachedInputTokens; c != nil && (!engine || *c < 0 || *c > r.InputTokens) {
+		return "a cached input count that is not a part of its input tokens"
 	}
 	if r.Accuracy != AccuracyEstimated && r.ContentEvents != 0 {
 		return "content events on a record that is not estimated"

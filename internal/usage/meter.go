@@ -41,6 +41,9 @@ type Reading struct {
 	// InputTokens and OutputTokens are the engine's counts, set only when Accuracy is an engine one.
 	InputTokens  int64
 	OutputTokens int64
+	// CachedInputTokens is how many of InputTokens the engine read from its prefix cache, and nil when it did not say.
+	// A miss the engine reported is 0, so nil is never read as one.
+	CachedInputTokens *int64
 	// ContentEvents is how many content events reached the client, set only when Accuracy is estimated.
 	ContentEvents int64
 	Accuracy      string
@@ -64,6 +67,23 @@ const finishAbort = "abort"
 type engineUsage struct {
 	PromptTokens     *int64 `json:"prompt_tokens"`
 	CompletionTokens *int64 `json:"completion_tokens"`
+	// Details is decoded on its own, so a malformed one cannot cost the record its token counts.
+	Details json.RawMessage `json:"prompt_tokens_details"`
+}
+
+// cached is the engine's count of prompt tokens read from its cache, and nil when it sent none that can be true.
+// vLLM sends it only when started with --enable-prompt-tokens-details, so its absence says nothing about the cache.
+func (u *engineUsage) cached() *int64 {
+	var d struct {
+		CachedTokens *int64 `json:"cached_tokens"`
+	}
+	if len(u.Details) == 0 || json.Unmarshal(u.Details, &d) != nil || d.CachedTokens == nil {
+		return nil
+	}
+	if *d.CachedTokens < 0 || *d.CachedTokens > *u.PromptTokens {
+		return nil
+	}
+	return d.CachedTokens
 }
 
 // valid reports whether the object carries both counts, each between 0 and MaxTokens.
@@ -485,6 +505,7 @@ func (m *Meter) Reading() Reading {
 		switch {
 		case m.usage != nil:
 			r.InputTokens, r.OutputTokens = *m.usage.PromptTokens, *m.usage.CompletionTokens
+			r.CachedInputTokens = m.usage.cached()
 			r.Accuracy = AccuracyEnginePartial
 			if ended && m.wholeCount() {
 				r.Accuracy = AccuracyEngineFinal
@@ -517,6 +538,7 @@ func (m *Meter) Reading() Reading {
 	// that consumed tokens is not lost.
 	if u := parseUsage(body.Usage); u != nil {
 		r.InputTokens, r.OutputTokens, r.Accuracy = *u.PromptTokens, *u.CompletionTokens, AccuracyEngineFinal
+		r.CachedInputTokens = u.cached()
 	}
 	return r
 }

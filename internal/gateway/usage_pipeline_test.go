@@ -148,6 +148,30 @@ var _ = Describe("the usage ledger", func() {
 		Expect(got.EngineFinal).To(BeNumerically("==", 1))
 	})
 
+	// Mutation that turns this red: leave CachedInputTokens out of what finish copies from the reading.
+	for details, want := range map[string]any{
+		`,"prompt_tokens_details":{"cached_tokens":16}`: int64(16),
+		`,"prompt_tokens_details":{"cached_tokens":0}`:  int64(0),
+		``: nil,
+	} {
+		It("records the cached input tokens the engine reported: "+details, func() {
+			gw := serve(nil, backend(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprintf(w, "%sdata: {\"choices\":[],\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":1%s}}\n\ndata: [DONE]\n\n", frame, prompt, details)
+			}))
+			Expect(send(gw, streamBody, "").StatusCode).To(Equal(http.StatusOK))
+			rows(1)
+			page, err := store.After(context.Background(), 0, 10)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(page.Records).To(HaveLen(1))
+			if want == nil {
+				Expect(page.Records[0].CachedInputTokens).To(BeNil())
+				return
+			}
+			Expect(page.Records[0].CachedInputTokens).To(HaveValue(Equal(want)))
+		})
+	}
+
 	// The ledger's count must not depend on a client option, and a caller that did not ask for the usage chunk must not
 	// receive it, whether it said false or nothing.
 	// This replaces a spec that pinned the opposite: include_usage false left the engine unasked and the input unknown.
