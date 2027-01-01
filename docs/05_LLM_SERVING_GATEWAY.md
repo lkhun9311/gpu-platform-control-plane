@@ -43,6 +43,7 @@ policy.spec.targetNamespace --> namespace to route InferenceDeployments in
 policy.spec.rateLimit       --> token-bucket config (nil → unlimited, logged + metric)
 policy.spec.maxOutputTokens --> most output tokens one request may ask for (absent → passed on untouched)
 policy.spec.maxOpenRequests --> most requests open at once (absent → only --tenant-max-inflight applies)
+policy.spec.tokensPerMinute --> token budget of one minute that refills at this rate (absent → no tokens are counted)
 ```
 
 ## Error contract
@@ -57,6 +58,8 @@ policy.spec.maxOpenRequests --> most requests open at once (absent → only --te
 | malformed JSON / missing model                  | 400         | `bad_request`               |
 | output limit over the policy's cap              | 400         | `output_limit`              |
 | tenant already has its cap of open requests     | 429         | `inflight_limited`          |
+| tenant used the tokens its policy allows        | 429         | `token_limited`             |
+| a rate cannot be read from the shared store     | 503         | `rate_limit_unavailable`    |
 | open requests cannot be counted                 | 503         | `inflight_unavailable`      |
 | the shared store lost its count and recovers    | 503         | `inflight_recovering`       |
 | body outside the M5-b request profile           | 422         | `profile_violation`         |
@@ -448,6 +451,63 @@ Limits:
 - A replica applies an edit when its watch delivers it, so for that moment two replicas can hold different caps.
 - A request is held to the policy it arrived under, also when it waits in admission first.
 - A slot comes back when the gateway ends a request. The engine may take a moment longer to stop work on one that was cancelled.
+
+### Tokens per minute
+
+`tokensPerMinute` in `GPUQuotaPolicy` limits the tokens of a tenant, prompt and output together (`internal/gateway/tokenlimit.go`).
+It is a budget that holds one minute's tokens and refills at the rate.
+It is kept on the store `--rate-limit-store` names, so with `redis` every replica shares it and with `memory` each process has its own.
+
+| Question | Decision | Why |
+|---|---|---|
+| When is a request charged | when it ends, with the engine's count of prompt and output | nobody knows the output before, and this is the count its usage row holds |
+| How often | once per client request, also when it was sent to a second engine | the count is read from the one answer the client got |
+| Who is admitted | every request that finds the budget above zero | |
+| What a response without an engine count costs | nothing | its usage row holds no tokens, and a guess would be a charge no row explains |
+| What a refused client is told | 429 `token_limited`, with `Retry-After` the time until the budget is above zero, in whole seconds rounded up | a client that waits that long is admitted, if no other request of its tenant was charged meanwhile |
+
+A count that the engine gave before the end is charged too.
+A stream that its client cancelled is charged for its last running count when every engine it could reach sends one, and a failed answer for the count it carried.
+The gateway asks the engine for its count also when it keeps no usage ledger, and the caller does not see a count it did not ask for.
+
+#### How far over the limit a tenant can go
+
+In any window of t minutes a tenant is served at most:
+
+```text
+tokensPerMinute x (t + 1)  +  maxOpenRequests x (maxOutputTokens + the longest prompt)
+```
+
+The 1 is the minute a full budget starts with.
+The second part is the overshoot: every open request may have been let in on the same last token.
+The gateway does not cap the prompt, so the longest prompt is what the engine's context length allows.
+The bound holds because a request asks the budget only after it has its slot, and is charged before it gives the slot back.
+Without `maxOpenRequests` or without `maxOutputTokens` there is no such bound.
+
+Going over is not forgiven: the budget goes below zero, and the tenant waits until the debt is refilled.
+
+The specs in `internal/gateway/tokenlimit_test.go` measure it with three gateways on one Redis.
+With one token left and four open requests of 60 tokens each, the budget ends at 1 - 240 = -239, one token inside the bound of 240.
+
+#### When the store fails or the policy changes
+
+- While Redis does not answer, `--rate-limit-redis-failure-policy` decides, as for `requestsPerMinute`: `local` uses a budget of each replica's own, up to N times the limit over N replicas, and `closed` answers 503 `rate_limit_unavailable`. `maxOpenRequests` is stricter and always refuses.
+- A charge that Redis did not take is not sent again, because it may have arrived. Under `local` it goes to the replica's own budget.
+- A Redis that lost its data gives a tenant a full minute again and forgets its debt, as a lost request bucket is full again. `maxOpenRequests` refuses for one lease instead.
+- An edit holds from the next request and needs no restart. Time before it is refilled at the old rate, a debt stays, and a lower rate cuts the budget to its own minute.
+- A policy without the field asks no store, and the request and its answer pass as before.
+
+`gpuaas_gateway_token_limit_decisions_total{tenant,decision}` counts `admitted`, `exhausted` and `unavailable`.
+`gpuaas_gateway_token_limit_charges_total{tenant,result}` counts `charged`, `no_count` and `lost`.
+While the last two do not grow, the tokens charged are the tokens on the tenant's usage rows.
+
+Limits:
+
+- A tenant whose clients leave before the engine gives a count is not charged for that work. Engines without a running count, and answers that are not streamed, have only the count at the end. The open-request cap and the request rate still hold, and `no_count` shows it.
+- A request that was sent while the tenant had no rate is not charged.
+- A refused request has spent a token of `requestsPerMinute`, as one refused by `maxOpenRequests` has.
+- A client that is not streaming can have its whole answer a moment before the charge, so its next request may still be let in. The bound above covers that.
+- Usage rows can be lost where the charge was not, and `gpuaas_gateway_usage_records_lost_total` counts those.
 
 ### Bound on the requests one replica holds
 
