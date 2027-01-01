@@ -291,7 +291,7 @@ The expected case takes $0.6211 an hour for a node, the quote recorded on 2026-1
 
 | | Value |
 |---|---|
-| Ceiling of a node's hour, above which nothing is bought | $0.68 |
+| Ceiling of a node's hour, above which nothing is bought | $0.75, raised from $0.68 on 2027-01-01 |
 | Cells | 24, in three repetitions |
 | Engine starts | 14, of which two are for the answer set |
 | GPU minutes expected, for each of the two nodes | 90 |
@@ -299,7 +299,7 @@ The expected case takes $0.6211 an hour for a node, the quote recorded on 2026-1
 | Smallest `TTL_MINUTES` | 488 |
 | NAT traffic | 51 GB, $3.01 |
 | Cost expected, with three hours of cluster | $5.97 |
-| Cost with every bound reached at the ceiling | $13.19 |
+| Cost with every bound reached at the ceiling | $13.92 |
 | Cap | $14 |
 
 An engine start is expected to take 140 s, as in the pool study with a larger model.
@@ -367,3 +367,11 @@ Two rules changed after that cell was seen, and before any further one:
 The verdict of the fourth cell stays no result.
 The predictions and their limits are unchanged.
 The next attempt starts again from the first repetition, and no cell of this one is added to it.
+
+## The third attempt, 2027-01-01
+
+It stopped before anything was bought.
+Spot for a g5.xlarge was $0.7014 an hour in the dearest zone, above the ceiling of $0.68, after two of the three zones had risen for five days.
+The ceiling is now $0.75, approved by the owner before the next attempt, and the cap of $14 stays.
+At $0.70 an hour the expected case costs about $6.2.
+The ceiling limits what is spent and takes part in no verdict, so the cells, the predictions and the scorer are unchanged.

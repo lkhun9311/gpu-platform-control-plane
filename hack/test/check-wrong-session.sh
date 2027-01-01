@@ -96,7 +96,7 @@ session "with a yes that names no purchase" "STUDY=wronganswers needs WRONG_CONF
 session "with a short TTL" "needs TTL_MINUTES of at least 488" TTL_MINUTES=487
 session "with KEEP_UP" "refuses KEEP_UP=yes" KEEP_UP=yes
 session "with SERVE" "would buy GPUs twice" SERVE=yes TTL_MINUTES=700
-session "with a higher price ceiling" "is not a lower price" WRONG_MAX_PRICE=0.69
+session "with a higher price ceiling" "is not a lower price" WRONG_MAX_PRICE=0.76
 session "with a price that is no number" "is not a lower price" WRONG_MAX_PRICE=0.4x
 session "with a higher cost cap" "is not a lower one" WRONG_COST_CAP=15
 session "with a cap the deadlines exceed" "above the cap of" WRONG_COST_CAP=13
@@ -105,7 +105,7 @@ session "with another mode's price setting" "does not read MAX_SPOT_PRICE" MAX_S
 for v in WRONG_REHEARSAL=1 WRONG_REHEARSAL_REPS=1 WRONG_STUB_IMAGE=x WRONG_CLIENT_IMAGE=x; do
   session "with the rehearsal's ${v%%=*}" "refuses ${v%%=*}: it belongs to the kind rehearsal" "$v"
 done
-session "with a Spot price above the ceiling in one zone" "over the ceiling" STUB_SPOT=0.69
+session "with a Spot price above the ceiling in one zone" "over the ceiling" STUB_SPOT=0.76
 session "with a Spot quota that does not hold two nodes" "more are needed" STUB_QUOTA=7.0
 session "with a credential that ends first" "the credential expires in" STUB_CRED_MINUTES=520
 gt -C "$work/origin.git" update-ref -d refs/heads/deploy

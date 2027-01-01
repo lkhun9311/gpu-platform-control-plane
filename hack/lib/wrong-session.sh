@@ -29,7 +29,7 @@ wrong_below() { awk -v p="$1" -v c="$2" 'BEGIN { exit !(p ~ /^[0-9]+(\.[0-9]+)?$
 # wrong_settings: the budgets and the ceilings, from cells.py's own bounds.
 wrong_settings() {
   local plan
-  WRONG_TYPE=g5.xlarge WRONG_PRICE_CEILING=0.68 WRONG_CAP=14
+  WRONG_TYPE=g5.xlarge WRONG_PRICE_CEILING=0.75 WRONG_CAP=14
   plan="$(python3 -B hack/wrong-answers/cells.py budget 2>&1)" && [[ "$plan" =~ ^[0-9]+\ [0-9]+$ ]] || {
     echo "could not read the cells' bounds: ${plan:0:200}"
     return 1
