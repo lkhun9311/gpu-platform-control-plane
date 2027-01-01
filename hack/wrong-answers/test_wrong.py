@@ -1086,6 +1086,38 @@ clean_cell clean-release 1 new"""
             self.assertNotIn("generation=", got.stdout)
 
 
+class Clock(unittest.TestCase):
+    """The runner's clock_bound with the client's answer made late, off or missing."""
+
+    def bound(self, client, limit=10):
+        with open(os.path.join(HERE, "run.sh"), encoding="utf-8") as f:
+            body = re.search(r"(?ms)^clock_bound\(\) \{.*?^\}$", f.read()).group(0).replace("<= 10", f"<= {limit}")
+        with tempfile.TemporaryDirectory() as root:
+            script = f"""set -euo pipefail
+in_client() {{ echo x >>"$1/asked"; n=$(wc -l <"$1/asked"); {client}; }}
+{body.replace("in_client date", 'in_client "$ROOT" date')}
+ROOT=$1 clock_bound"""
+            return subprocess.run(["bash", "-c", script, "_", root], capture_output=True, text=True, check=False)
+
+    def test_one_slow_answer_does_not_decide(self):
+        got = self.bound('[ "$n" -gt 1 ] || sleep 2.2; date +%s.%N')
+        self.assertEqual(got.returncode, 0, got)
+        self.assertLess(float(got.stdout), 1)
+
+    def test_one_failed_answer_does_not_decide(self):
+        got = self.bound('[ "$n" -gt 1 ] || return 1; date +%s.%N')
+        self.assertEqual(got.returncode, 0, got)
+        self.assertLess(float(got.stdout), 1)
+
+    def test_a_clock_that_is_off_stays_off(self):
+        got = self.bound("date -d '-5 seconds' +%s.%N; sleep 0.3", limit=1)
+        self.assertEqual(got.returncode, 0, got)
+        self.assertGreaterEqual(float(got.stdout), 5)
+
+    def test_no_answer_is_no_bound(self):
+        self.assertNotEqual(self.bound("sleep 0.3; return 1", limit=1).returncode, 0)
+
+
 class Prompts(unittest.TestCase):
     def test_the_golden_prompts_are_none_of_the_clients(self):
         with open(os.path.join(HERE, "run.sh"), encoding="utf-8") as f:

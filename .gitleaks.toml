@@ -137,4 +137,6 @@ description = "the control API image tag in recorded image lists"
 regexTarget = "match"
 regexes = [
   '''control-api:(billing-)?eksint-[0-9a-f]{12}(-[0-9]{8}T[0-9]{6}Z)?(\s|$)''',
+  # Added on 2027-01-02 for the wrong answers study's tag, its commit and the second of the build (2 matches, no secret).
+  '''control-api:wrong-[0-9a-f]{12}-[0-9]{10}(\s|$)''',
 ]

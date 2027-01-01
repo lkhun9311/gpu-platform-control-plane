@@ -1,7 +1,8 @@
 # How many wrong answers a rollout sends before a stale model is caught: registration
 
 Issue #1128.
-Status: **registered, not run.** No cell has run on a real GPU, and the kind rehearsal is no result.
+Status: **run on 2027-01-01, all seven predictions held** in the seventh attempt ([result](../../../results/2027-01-01-wrong-answers-eks/README.md)).
+The text below is as it was registered, with each later change written as one.
 It was changed on 2026-12-27, before any paid cell, after a code review and an outside review; the section on that review says what was taken and what was not.
 It was changed again on the same day, before any paid cell, after the second kind rehearsal stopped at its first cell; the section on the stale replica says how it is left behind now.
 Any change to a prediction, a bound, a rule or the order after the first paid cell is an amendment and is written as one.
@@ -15,7 +16,7 @@ A real engine could name the expected revision and hold other weights, and nobod
 
 ## Setting
 
-- Two `g5.xlarge` on Spot, one A10G each, in one EKS cluster, with the repository's own operator, gateway and control API.
+- Two `g5.xlarge`, on Spot until 2027-01-01 and On-Demand since (see the fourth attempt), one A10G each, in one EKS cluster, with the repository's own operator, gateway and control API.
 - One tenant, one deployment with one replica under one served name, vLLM 0.27.1 as the operator renders it with `rollout: Surge`.
 - The tenant's quota is two GPUs, one for each card.
 - Every release and rollback goes through `ModelReleaseService`, as the tenant's own admin.
@@ -224,7 +225,7 @@ The share of wrong answers is of the answers, and a failed request is none.
 - The runner stops at the first cell that is no result and buys no further cell.
 - A refuted cell is a result, and the study goes on.
 - A repetition starts only when the time left holds all its bounds.
-- A Spot node that is taken back or replaced ends the study before the next cell, and nothing is bought On-Demand in its place.
+- A node that is taken back or replaced ends the study before the next cell, and nothing is bought in its place.
 
 ## What the outside review asked for
 
@@ -280,7 +281,7 @@ May not be claimed:
 - The 2 s and 10 s after which connections are left again are margins and not measurements.
 - `t0` is the first reading that shows Ready, up to about a second after the change, so the wrong answers are slightly undercounted.
 - The time to detection includes the control API's 5 s between checks and the client's way through a port-forward.
-- The client's clock and the runner's are two clocks, held to 2 s of each other by one exchange in each cell.
+- The client's clock and the runner's are two clocks, held to 2 s of each other by the tightest exchange of each cell.
 - The replica in `cut` is ended by a forced deletion, which stands for a crash and not for a drain.
 - vLLM could give another text under another batch; such an answer is unknown, and over 1% of them ends the study.
 
@@ -288,18 +289,19 @@ May not be claimed:
 
 From `cells.py budget` and `hack/lib/wrong-session.sh`.
 The expected case takes $0.6211 an hour for a node, the quote recorded on 2026-12-26, and the worst case the registered ceiling.
+The table is for Spot; what On-Demand changes is under the fourth attempt.
 
 | | Value |
 |---|---|
-| Ceiling of a node's hour, above which nothing is bought | $0.68 |
+| Ceiling of a node's hour, above which nothing is bought | $0.75, raised from $0.68 on 2027-01-01 |
 | Cells | 24, in three repetitions |
 | Engine starts | 14, of which two are for the answer set |
 | GPU minutes expected, for each of the two nodes | 90 |
 | GPU minutes at every bound | 307 |
-| Smallest `TTL_MINUTES` | 488 |
+| Smallest `TTL_MINUTES` | 493 |
 | NAT traffic | 51 GB, $3.01 |
 | Cost expected, with three hours of cluster | $5.97 |
-| Cost with every bound reached at the ceiling | $13.19 |
+| Cost with every bound reached at the ceiling | $13.94 |
 | Cap | $14 |
 
 An engine start is expected to take 140 s, as in the pool study with a larger model.
@@ -328,7 +330,7 @@ The gateway of the paid run comes from the deploy branch, so this change is prom
 The paid run, after the owner's approval of that run:
 
 ```sh
-AWS_PROFILE=<the lab profile> SESSION_CONFIRM=yes STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge TTL_MINUTES=488 hack/eks-gitops-session.sh
+AWS_PROFILE=<the lab profile> SESSION_CONFIRM=yes STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge-ondemand TTL_MINUTES=493 hack/eks-gitops-session.sh
 ```
 
 ## The first attempt, 2026-12-28
@@ -367,3 +369,80 @@ Two rules changed after that cell was seen, and before any further one:
 The verdict of the fourth cell stays no result.
 The predictions and their limits are unchanged.
 The next attempt starts again from the first repetition, and no cell of this one is added to it.
+
+## The third attempt, 2027-01-01
+
+It stopped before anything was bought.
+Spot for a g5.xlarge was $0.7014 an hour in the dearest zone, above the ceiling of $0.68, after two of the three zones had risen for five days.
+The ceiling is now $0.75, approved by the owner before the next attempt, and the cap of $14 stays.
+At $0.70 an hour the expected case costs about $6.2.
+The ceiling limits what is spent and takes part in no verdict, so the cells, the predictions and the scorer are unchanged.
+
+## The fourth attempt, 2027-01-01
+
+It bought two g5.xlarge Spot nodes and ran 13 of the 24 cells before one node was taken back during `r2-clean-rollback`, 45 minutes after the scale-up.
+The study stopped there, as registered.
+
+| Cell | First repetition | Second repetition |
+|---|---|---|
+| `stale` | holds | holds |
+| `cut` | holds | holds |
+| `rollback` | holds | holds |
+| `stale-acted` | holds | holds |
+| `clean-release` | holds | holds |
+| `rollback-acted` | holds | holds |
+| `clean-rollback` | holds | no result: a node was taken back |
+
+None of the seven predictions is decided by it, because each needs its three repetitions.
+
+The owner approved On-Demand for the next attempt, before it started and after these 13 verdicts were seen.
+The way the nodes are bought takes part in no verdict, so the cells, the predictions and the scorer are unchanged.
+The next attempt starts again from the first repetition, and no cell of this one is added to it.
+
+| | On-Demand |
+|---|---|
+| List price of a node's hour, read on 2027-01-01 | $1.237 |
+| Ceiling of a node's hour | $1.24 |
+| Cost expected, with three hours of cluster | $7.82 |
+| Cost with every bound reached at the ceiling | $18.96 |
+| Cap | $19 |
+
+## The fifth attempt, 2027-01-01
+
+It ended before a GPU was bought, in the check of what the cluster shows without one.
+The engine's Pod existed, and the tenant's quota still counted no GPU 8 s later, where the five earlier sessions whose records are kept had read one.
+The check read the quota once, so it could not tell a late count from a missing one.
+It now waits up to 330 s for the count and refuses the session when it does not come, which raises the smallest `TTL_MINUTES` from 488 to 493.
+No cell ran, so nothing the predictions rest on was seen.
+
+## The sixth attempt, 2027-01-01
+
+It bought two g5.xlarge On-Demand nodes, ran six of the 24 cells and stopped at the first no result, as registered.
+
+| Cell | First repetition |
+|---|---|
+| `stale` | holds |
+| `cut` | holds |
+| `rollback` | holds |
+| `stale-acted` | holds |
+| `clean-release` | holds |
+| `rollback-acted` | no result: the client's clock may be 2.2 s from the runner's |
+
+None of the seven predictions is decided by it, because each needs its three repetitions.
+
+The sixth cell is a defect of the measurement.
+The distance of the two clocks was bounded by one exchange with the client, and that bound can be no tighter than the exchange is long.
+The five cells before it had bounds of 0.5 to 0.7 s, and this exchange took over 2 s.
+Other work was started on the runner's machine in the same minutes, which may be why it was slow.
+One slow answer could therefore end a study whose clocks were fine.
+
+One rule changed after that cell was seen, and before any further one: the exchange is repeated for up to 10 s until a bound is 1 s or less, and the tightest bound is kept.
+Each exchange is a bound of its own, so the tightest is as true as the first was.
+The limit of 2 s, the cells, the predictions and the scorer are unchanged, and the verdict of the sixth cell stays no result.
+The next attempt starts again from the first repetition, and no cell of this one is added to it.
+
+## The seventh attempt, 2027-01-01
+
+It bought two g5.xlarge On-Demand nodes and ran all 24 cells without a stop.
+Every cell holds, and so does each of the seven predictions.
+The figures, the limits and the evidence are in [the result](../../../results/2027-01-01-wrong-answers-eks/README.md).

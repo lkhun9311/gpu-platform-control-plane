@@ -25,6 +25,7 @@ case "$tool $*" in
   "aws sts get-caller-identity"*) echo 111122223333 ;;
   "aws eks describe-cluster"*) echo "ResourceNotFoundException" >&2; exit 254 ;;
   "aws ec2 describe-spot-price-history"*) printf '[["zone-a","%s"],["zone-b","0.33"]]\n' "${STUB_SPOT:-0.62}" ;;
+  "aws pricing get-products"*) python3 -c 'import json, sys; print(json.dumps({"PriceList": [json.dumps({"terms": {"OnDemand": {"a": {"priceDimensions": {"b": {"unit": "Hrs", "pricePerUnit": {"USD": sys.argv[1]}}}}}}})]}))' "${STUB_ON_DEMAND:-1.237}" ;;
   "aws ec2 describe-instance-types"*) echo 4 ;;
   "aws ec2 describe-instances"*) echo '[]' ;;
   "aws service-quotas get-service-quota"*) echo "${STUB_QUOTA:-64.0}" ;;
@@ -72,7 +73,7 @@ session() {
   : >"$calls"
   rm -rf "$work/ex/run"
   out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" LAB_ACCOUNT=111122223333 STATE_BUCKET=stub-state STATE_KMS=stub-key \
-    GPUAAS_LAB_ENV=/nonexistent SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge TTL_MINUTES=488 EXDIR="$work/ex/run" "$@" \
+    GPUAAS_LAB_ENV=/nonexistent SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge-spot TTL_MINUTES=493 EXDIR="$work/ex/run" "$@" \
     timeout 60 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
   watchdog="$(cat "$work/ex/run/ttl.pid" 2>/dev/null || true)"
@@ -91,12 +92,13 @@ session() {
 }
 
 session "without the session's confirmation" "SESSION_CONFIRM=yes is required" SESSION_CONFIRM=
-session "without the study's confirmation" "STUDY=wronganswers needs WRONG_CONFIRM=2xg5.xlarge" WRONG_CONFIRM=
-session "with a yes that names no purchase" "STUDY=wronganswers needs WRONG_CONFIRM=2xg5.xlarge" WRONG_CONFIRM=yes
-session "with a short TTL" "needs TTL_MINUTES of at least 488" TTL_MINUTES=487
+session "without the study's confirmation" "needs WRONG_CONFIRM=2xg5.xlarge-spot or 2xg5.xlarge-ondemand" WRONG_CONFIRM=
+session "with a yes that names no purchase" "needs WRONG_CONFIRM=2xg5.xlarge-spot or 2xg5.xlarge-ondemand" WRONG_CONFIRM=yes
+session "with a yes that does not say how the nodes are bought" "needs WRONG_CONFIRM=2xg5.xlarge-spot or 2xg5.xlarge-ondemand" WRONG_CONFIRM=2xg5.xlarge
+session "with a short TTL" "needs TTL_MINUTES of at least 493" TTL_MINUTES=492
 session "with KEEP_UP" "refuses KEEP_UP=yes" KEEP_UP=yes
 session "with SERVE" "would buy GPUs twice" SERVE=yes TTL_MINUTES=700
-session "with a higher price ceiling" "is not a lower price" WRONG_MAX_PRICE=0.69
+session "with a higher price ceiling" "is not a lower price" WRONG_MAX_PRICE=0.76
 session "with a price that is no number" "is not a lower price" WRONG_MAX_PRICE=0.4x
 session "with a higher cost cap" "is not a lower one" WRONG_COST_CAP=15
 session "with a cap the deadlines exceed" "above the cap of" WRONG_COST_CAP=13
@@ -105,8 +107,15 @@ session "with another mode's price setting" "does not read MAX_SPOT_PRICE" MAX_S
 for v in WRONG_REHEARSAL=1 WRONG_REHEARSAL_REPS=1 WRONG_STUB_IMAGE=x WRONG_CLIENT_IMAGE=x; do
   session "with the rehearsal's ${v%%=*}" "refuses ${v%%=*}: it belongs to the kind rehearsal" "$v"
 done
-session "with a Spot price above the ceiling in one zone" "over the ceiling" STUB_SPOT=0.69
+session "with a Spot price above the ceiling in one zone" "over the ceiling" STUB_SPOT=0.76
 session "with a Spot quota that does not hold two nodes" "more are needed" STUB_QUOTA=7.0
+# On-Demand has a ceiling and a cap of its own.
+session "On-Demand with a higher price ceiling" "is not a lower price" WRONG_CONFIRM=2xg5.xlarge-ondemand WRONG_MAX_PRICE=1.25
+session "On-Demand with a higher cost cap" "is not a lower one" WRONG_CONFIRM=2xg5.xlarge-ondemand WRONG_COST_CAP=20
+session "On-Demand with a TTL that costs more than the cap" "above the cap of" WRONG_CONFIRM=2xg5.xlarge-ondemand TTL_MINUTES=520
+session "On-Demand with a price above the ceiling" "above the ceiling of" WRONG_CONFIRM=2xg5.xlarge-ondemand STUB_ON_DEMAND=1.241
+session "On-Demand with a quota that does not hold two nodes" "is above the quota" WRONG_CONFIRM=2xg5.xlarge-ondemand STUB_QUOTA=7.0
+session "Spot under a yes to On-Demand's price" "is not a lower price" WRONG_MAX_PRICE=1.24
 session "with a credential that ends first" "the credential expires in" STUB_CRED_MINUTES=520
 gt -C "$work/origin.git" update-ref -d refs/heads/deploy
 session "with no deploy branch for Argo CD to run" "origin has no deploy branch"
@@ -122,6 +131,14 @@ if grep -q '^aws ec2 describe-spot-price-history' "$work/calls" && grep -q '^aws
   ok "the gates passed: the price was read and two g5.xlarge on Spot planned"
 else
   bad "the control did not pass the gates: $(grep FATAL "$work/ex/run/session.log")"
+fi
+session "with everything in order on On-Demand, up to the account's clusters" "could not" WRONG_CONFIRM=2xg5.xlarge-ondemand STUB_SPOT=9
+if grep -q '^aws pricing get-products' "$work/calls" && ! grep -q '^aws ec2 describe-spot-price-history' "$work/calls" && grep -q '^aws eks list-clusters' "$work/calls" &&
+  grep -q 'On-Demand in .* at \$1.237 an hour' "$work/ex/run/wrong-price.txt" &&
+  grep -q 'gpu_node_instance_type=g5.xlarge -var=gpu_max_nodes=2 -var=gpu_capacity_type=ON_DEMAND' "$work/ex/run/session.log"; then
+  ok "the gates passed: the list price was read and two g5.xlarge On-Demand planned"
+else
+  bad "the On-Demand control did not pass the gates: $(grep FATAL "$work/ex/run/session.log")"
 fi
 src="$work/ex/run/wrong-source"
 # The runner works from the pinned copy alone, so what it reads and builds must be in it.
@@ -142,7 +159,7 @@ purchase() {
   env SESSION_CONFIRM=yes ORDER="$work/order" LIB="$PWD/hack/lib/wrong-session.sh" EXDIR="$work/p" "$@" bash -uc '
 cd "$EXDIR"
 . "$LIB"
-CLUSTER=c REGION=r TRAIN_GROUP=gpu WRONG_TYPE=g5.xlarge WRONG_COMMIT=h WRONG_MAX_PRICE=0.68
+CLUSTER=c REGION=r TRAIN_GROUP=gpu WRONG_TYPE=g5.xlarge WRONG_CAPACITY=${CAPACITY:-SPOT} WRONG_COMMIT=h WRONG_MAX_PRICE=0.68
 WRONG_GPU_MIN=307 WRONG_RUN_BUDGET=1000 WAIT_GPU_NODE=1 WAIT_GPU_PLUGIN=1 SESSION_CALL=1 LEASE_KEY=l GPU_TTL_FILE=$EXDIR/ttl GPU_INSTANCES_FILE=$EXDIR/instances
 KILL_AT=$(($(date +%s) + ${LEFT_MIN:-600} * 60)) TTL_ROLE_ARN=x SCALED_UP="" GPU_ARMED=""
 log() { :; }; ok() { echo "ok $*" >>"$EXDIR/said"; }; bad() { echo "bad $*" >>"$EXDIR/said"; }
@@ -168,6 +185,8 @@ expect() {
 before="image runner prepare money rebalance-off arm 307 lease phase scale-up buy phase s0 qualify 2 nodes of 1"
 purchase
 expect "the purchase comes after the preparation, the price, the deadline and the lease, and every later call is bounded" "$before phase node-uids phase wronganswers runner run on a-1,b-2 phase spot-check spot returned 0 scaled=1 armed=1"
+purchase CAPACITY=ON_DEMAND
+expect "On-Demand goes the same way without the rebalance step" "${before/ rebalance-off/} phase node-uids phase wronganswers runner run on a-1,b-2 phase spot-check spot returned 0 scaled=1 armed=1"
 purchase NO_GPUS=1
 expect "nodes that do not report their GPUs end the run before anything is measured" "$before returned 1 scaled=1 armed=1"
 grep -q '^bad S0: .*released now' "$work/p/said" && ok "and the session says that it releases them" || bad "S0 did not say that the nodes are released"

@@ -425,6 +425,8 @@ WAIT_SERVE_SYNC="${WAIT_SERVE_SYNC:-300}"
 # on a host that pulled nothing through a NAT.
 WAIT_SERVE_READY="${WAIT_SERVE_READY:-1500}"
 WAIT_SERVE_RECOVER="${WAIT_SERVE_RECOVER:-1500}"
+# A Pod created in the same second as its quota may be counted only by the quota controller's next full pass, which comes every five minutes.
+WAIT_SERVE_CHARGED="${WAIT_SERVE_CHARGED:-330}"
 
 # The tier serve-a's policy resolves to: no tier annotation is standard, and standard binds priority 1
 # (internal/gateway/priority.go). The gateway now binds it on every rendered engine, Off included, so the priority
@@ -881,12 +883,26 @@ serve_rehearse() {
   fi
   ok "the engine Pod was created: $pod"
   sleep 5
-  local phase cond used
-  phase="$(k -n "$SERVE_NS" get pod "$pod" -o jsonpath='{.status.phase}' 2>/dev/null)"
-  cond="$(k -n "$SERVE_NS" get pod "$pod" -o jsonpath='{.status.conditions[?(@.type=="PodScheduled")].message}' 2>/dev/null)"
+  local phase cond used now_pod now_uid now
   # The policy's own quota, by the name the controller gives it, not whichever quota lists first.
-  used="$(k -n "$SERVE_NS" get resourcequota "gpuquota-$SERVE_POLICY" -o jsonpath='{.status.used.requests\.nvidia\.com/gpu}' 2>/dev/null)"
-  say "   phase=$phase used=$used scheduling: $cond"
+  local asked=$SECONDS
+  while :; do
+    used="$(k -n "$SERVE_NS" get resourcequota "gpuquota-$SERVE_POLICY" -o jsonpath='{.status.used.requests\.nvidia\.com/gpu}' 2>/dev/null)" || used=""
+    [[ "$used" == 1 ]] && break
+    ((SECONDS - asked < WAIT_SERVE_CHARGED)) || break
+    sleep 3
+  done
+  # Read after the wait, because an engine that was replaced during it would lend its charge to the one that was seen before.
+  read -r now_pod now_uid _ <<<"$(engine_pod)" || true
+  if [[ "$now_uid" != "$uid" ]]; then
+    bad "the engine Pod $pod (uid $uid) is not the one engine Pod any more (now ${now_pod:-none or several}, uid ${now_uid:-none}), so the quota's count may be another Pod's"
+    return 0
+  fi
+  now="$(k -n "$SERVE_NS" get pod "$pod" -o jsonpath='{.metadata.uid}|{.status.phase}|{.status.conditions[?(@.type=="PodScheduled")].message}' 2>/dev/null)" || now=""
+  IFS='|' read -r now_uid phase cond <<<"$now" || true
+  # A StatefulSet can give the same name to another Pod between the two readings.
+  [[ "$now_uid" == "$uid" ]] || { phase="" cond="the Pod was not read, or is another one"; }
+  say "   phase=$phase used=$used after $((SECONDS - asked))s scheduling: $cond"
   if [[ "$phase" == Pending && "$cond" == *affinity* ]]; then
     ok "Pending for node affinity, as a cluster with no GPU node must leave it"
   else
@@ -895,7 +911,7 @@ serve_rehearse() {
   if [[ "$used" == 1 ]]; then
     ok "charged against gpuquota-$SERVE_POLICY (requests.nvidia.com/gpu used=1, and this is the namespace's one engine Pod)"
   else
-    bad "gpuquota-$SERVE_POLICY does not show the engine charged (used=${used:-unreadable})"
+    bad "gpuquota-$SERVE_POLICY does not show the engine charged within ${WAIT_SERVE_CHARGED}s (used=${used:-unreadable})"
   fi
   local m
   m="$(admission_state | cut -d' ' -f1 || true)"
