@@ -815,6 +815,9 @@ class Refuses(unittest.TestCase):
                     s.of_the_loss(*args)
                 # The gap that counts every missing line holds the loss wherever its ends are.
                 self.assertEqual(s.of_the_loss(*args[:-1], 2), [g])
+                # A check that counts no missing line makes no gap the one that counts them all.
+                with self.assertRaisesRegex(s.NoResult, "too short to tell"):
+                    s.of_the_loss(*args[:-1], 0)
 
     # Mutations that turn this red: take a record without an answer for a store that is down.
     def test_a_question_without_an_answer_or_an_error(self):
@@ -823,6 +826,9 @@ class Refuses(unittest.TestCase):
             lambda w: {**w, "held": {"team-a": 1}, "error": "URLError"},
             lambda w: {**w, "cutoff": w["t"]} if "error" in w else w,
             lambda w: {**w, "old": {"team-a": 1}} if "error" in w else w,
+            # A failure that names nothing could be an answer whose text was lost.
+            lambda w: {**w, "error": None} if "error" in w else w,
+            lambda w: {**w, "error": " "} if "error" in w else w,
         ):
             c = Cell("store")
             c.edit["watch.jsonl"] = lambda watch, change=change: [change(w) if FAULT <= w["t"] < RESTORED else w for w in watch]
@@ -945,6 +951,19 @@ class Refuses(unittest.TestCase):
             c = Cell("healthy")
             c.edit["samples.json"] = lambda p, first=first: (p["failed"]["data"]["result"][0].update(values=[[first, "0"], [END + 5, "0"]]), p)[1]
             self.no_result(c, "does not go back to the start")
+        # An evaluation 15 s before the first one that is seen would be of a process whose count is gone.
+        for seen, lost in ((T0 + 20, True), (T0 + 8, False)):
+            c = Cell("healthy")
+            c.unscraped = lambda name, t, seen=seen: name == "evaluated" and t < seen
+            if lost:
+                self.no_result(c, "does not go back to the start")
+            else:
+                c.score()
+        for name in ("evaluated", "failed"):
+            for change in (lambda r: r + r, lambda r: []):
+                c = Cell("healthy")
+                c.edit["samples.json"] = lambda p, name=name, change=change: (p[name]["data"].update(result=change(p[name]["data"]["result"])), p)[1]
+                self.no_result(c, "are not one series")
         c = Cell("healthy")
         c.failures = "NaN"
         self.no_result(c, "failed or was not recorded")

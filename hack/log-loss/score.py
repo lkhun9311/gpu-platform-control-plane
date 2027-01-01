@@ -34,6 +34,8 @@ WATCH_GAP_S = 15
 SCRAPE_GAP_S, FOUND_S = 31, 60
 # An evaluation shows with the scrape after it, so one that is missed leaves up to 45 s between two that are seen.
 EVAL_GAP_S = 46
+# The rules are evaluated every 15 s at a fixed moment of that time, so at most one evaluation falls between two that are this close.
+EVERY_S = 16
 # The age at which the alert about the check itself begins to count.
 CHECKED_S = 60
 # The check judges nothing younger than this, so it can judge a recovery only this long after it; settle and quiet in internal/incident/lines.go.
@@ -176,7 +178,7 @@ def ended(watch):
     The next one was asked only after it, so it had ended by then, and nothing bounds the last one.
     """
     # A record that is neither an answer nor a failure would pass for a failure, and so for a store that was down.
-    if any(("held" in w) == ("error" in w) or ("error" in w and ("old" in w or "cutoff" in w)) for w in watch):
+    if any(("held" in w) == ("error" in w) or ("error" in w and ("old" in w or "cutoff" in w or not isinstance(w["error"], str) or not w["error"].strip())) for w in watch):
         raise NoResult("a question to the store has neither an answer nor an error, or parts of both")
     after = [*(w["t"] for w in watch[1:]), float("inf")]
     return [{"until": t, **w} for w, t in zip(watch, after)]
@@ -293,6 +295,9 @@ def told(d, meta, cell):
         seen = [since, *inside, until]
         if not inside or any(b - a > SCRAPE_GAP_S for a, b in zip(seen, seen[1:])):
             raise NoResult(f"Prometheus did not read {name!r} for the whole cell, so its silence says nothing")
+    # Two series would be of two processes or two groups, and one of them says nothing of the other's evaluations.
+    if any(len(series[name]) != 1 for name in ("evaluated", "failed")):
+        raise NoResult("the evaluations of the log alerts are not one series, so their count is not of one process")
     # The value is the time of the evaluation itself, so a scrape that repeats an old one adds nothing.
     ran = sorted({float(v[1]) for s in series["evaluated"] for v in s["values"]})
     seen = [meta["begin"], *(t for t in ran if meta["begin"] < t <= meta["end"]), meta["end"]]
@@ -304,7 +309,8 @@ def told(d, meta, cell):
     failed = [v for s in series["failed"] for v in s["values"]]
     if any(float(v) != 0 for _, v in failed) or not any(t >= meta["end"] for t, _ in failed):
         raise NoResult("an evaluation of the log alerts failed or was not recorded")
-    if min(t for t, _ in failed) > meta["begin"] + SCRAPE_GAP_S:
+    # An evaluation of a process before it would be lost with its count, so the first one seen has to be the first of the cell.
+    if min(t for t, _ in failed) > meta["begin"] + SCRAPE_GAP_S or min(ran) > meta["begin"] + EVERY_S:
         raise NoResult("the count of failed evaluations does not go back to the start of the cell, so Prometheus may have started again")
     # The number that is judged, and the time of the check it is from, which one scrape shows together.
     # While the store does not answer, the check goes on showing the numbers it had.
@@ -406,7 +412,7 @@ def of_the_loss(report, pod, sent, sure, lines, missing):
     # A report without a time looks through a week, and a gap it names there at the time of the loss is named all the same.
     held = [g for g in named if g.since <= until and since < g.until]
     # Within what a report cuts off, a gap can begin after the loss or end before it, and only one that counts every missing line then holds it for certain.
-    if held and not any(g.surely_meets(since, until) or g.lines >= max(missing, 1) for g in held):
+    if held and not any(g.surely_meets(since, until) or (missing >= 1 and g.lines >= missing) for g in held):
         raise NoResult("the report cuts its times too short to tell the gap of the loss from another one")
     if held:
         return held
