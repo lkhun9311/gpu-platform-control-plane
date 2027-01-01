@@ -96,7 +96,8 @@ public class MaintenanceReconciler {
             case RETURNING -> {
                 // The decision can be old by now, when no replica ran after it was stored.
                 String failed = failed(m, node);
-                if (node.blockedFor(m.id()) && !failed.isEmpty()) {
+                // The taint can be gone already, and a node that is not healthy goes out again then too.
+                if (!failed.isEmpty()) {
                     move(m, Phase.VERIFYING, failed);
                 } else if (lifted(m, node)) {
                     move(m, Phase.RETURNED, "");

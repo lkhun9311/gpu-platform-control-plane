@@ -63,6 +63,7 @@ A failed check keeps the node out and names the reason.
 The time starts again after a pause of more than half the settle time between two looks, because nobody knows what held while no replica ran.
 A node that lost the taint was open for work, so it counts as one that fails a check.
 The checks are read once more before the taint goes, and a node that fails them then goes back to `VERIFYING`.
+The same holds when the taint is already off and the row is not closed yet.
 These checks read what the cluster reports, and no GPU work is run.
 
 ## States
@@ -148,7 +149,7 @@ A node that already lost its GPUs reports none, so for that one the number has t
 
 | Where | What | Result |
 |---|---|---|
-| Database and a cluster in memory | R1 to R5, R7 to R15, R17, R19 | `MaintenanceReconcilerTest`, 25 tests |
+| Database and a cluster in memory | R1 to R5, R7 to R15, R17, R19 | `MaintenanceReconcilerTest`, 26 tests |
 | The same, 150 random sequences | the service dies or a second replica runs a whole pass at any write | each maintenance ends once and no taint is left |
 | A stand-in for the apiserver | R5, R6, R7 and how its answers are read | `KubernetesNodesTest`, 8 tests |
 | REST | R16 and wrong requests | `NodeMaintenanceApiTest`, 3 tests |

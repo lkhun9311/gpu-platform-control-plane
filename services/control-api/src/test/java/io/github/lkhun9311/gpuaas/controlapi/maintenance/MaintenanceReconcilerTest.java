@@ -319,6 +319,26 @@ class MaintenanceReconcilerTest extends PostgresTest {
     }
 
     @Test
+    void r11ANodeThatFailsWithoutTheTaintGoesOutAgain() {
+        Maintenance m = inMaintenance("gpu-1");
+        service.complete(ROOT, m.id());
+        passes(1);
+        settleTimePasses(m);
+        passes(1);
+        assertThat(now(m).phase()).isEqualTo(Phase.RETURNING);
+        cluster.taint("gpu-1", null);
+        cluster.health("gpu-1", false, 4);
+        passes(2);
+        assertThat(now(m).phase()).isEqualTo(Phase.VERIFYING);
+        assertThat(cluster.taint("gpu-1")).isEqualTo(m.id().toString());
+        cluster.health("gpu-1", true, 4);
+        passes(1);
+        settleTimePasses(m);
+        passes(2);
+        assertThat(now(m).phase()).isEqualTo(Phase.RETURNED);
+    }
+
+    @Test
     void r12AReplacedOrMissingNodeIsLeftAlone() {
         Maintenance m = inMaintenance("gpu-1");
         cluster.add("gpu-1", 4);
