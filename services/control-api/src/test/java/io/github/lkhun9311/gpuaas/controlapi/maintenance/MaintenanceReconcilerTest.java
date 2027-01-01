@@ -246,6 +246,20 @@ class MaintenanceReconcilerTest extends PostgresTest {
     }
 
     @Test
+    void r11AFailureThatAnotherReplicaSawStopsTheReturn() {
+        Maintenance m = inMaintenance("gpu-1");
+        service.complete(ROOT, m.id());
+        passes(1);
+        settleTimePasses(m);
+        Maintenance read = now(m);
+        assertThat(store.checked(read, true, "", SETTLE)).as("this replica saw the time reached").isTrue();
+        store.checked(read, false, "the node is not Ready", SETTLE);
+        assertThat(store.move(read, Phase.RETURNING, "")).isFalse();
+        assertThat(now(m).phase()).isEqualTo(Phase.VERIFYING);
+        assertThat(now(m).checksSince()).isNull();
+    }
+
+    @Test
     void r11TimeWithoutAReplicaDoesNotCount() {
         Maintenance m = inMaintenance("gpu-1");
         service.complete(ROOT, m.id());

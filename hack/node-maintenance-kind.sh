@@ -29,6 +29,7 @@ TAINT=platform.lkhun9311.github.io/maintenance
 FAULT=platform.lkhun9311.github.io/gpu-fault
 W1=$CLUSTER-worker W2=$CLUSTER-worker2 W3=$CLUSTER-worker3
 SETTLE=60
+SLEEPER=sleeper:$TAG
 CREATED=""
 FAILED=0
 mkdir -p "$REC" || exit 1
@@ -96,6 +97,8 @@ if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then die "a kind cluster
 step "1. the image"
 (cd services/control-api && ./gradlew bootJar --max-workers=4 --console=plain) >>"$LOG" 2>&1 || die "bootJar"
 DOCKER_BUILDKIT=0 docker build --cpuset-cpus "$CPUSET" --build-arg TARGETARCH=amd64 -t "control-api:$TAG" services/control-api >>"$LOG" 2>&1 || die "image"
+# Built again as a local image of one platform, because kind imports every platform an image names and a pull leaves only one.
+DOCKER_BUILDKIT=0 docker build -t "$SLEEPER" - >>"$LOG" 2>&1 <<<$'FROM busybox:1.37.0\nLABEL rehearsal=node-maintenance' || die "sleeper image"
 
 step "2. the cluster"
 cat >"$WORK/kind.yaml" <<EOF
@@ -113,7 +116,7 @@ EOF
 CREATED=1
 ko_create "$CLUSTER" "$KO_MARK" --image "$KO_EKS_NODE_IMAGE" --config "$WORK/kind.yaml" >>"$LOG" 2>&1 || die "kind create"
 for n in $(kind get nodes --name "$CLUSTER"); do docker update --cpuset-cpus "$CPUSET" "$n" >>"$LOG" 2>&1 || die "confine $n"; done
-for i in "control-api:$TAG" busybox:1.37.0; do kind load docker-image "$i" --name "$CLUSTER" >>"$LOG" 2>&1 || die "load $i"; done
+for i in "control-api:$TAG" "$SLEEPER"; do kind load docker-image "$i" --name "$CLUSTER" >>"$LOG" 2>&1 || die "load $i"; done
 for n in "$W1" "$W2" "$W3"; do gpus "$n" 4 || die "GPUs of $n"; done
 
 step "3. what runs on the workers"
@@ -131,7 +134,7 @@ spec:
       terminationGracePeriodSeconds: 1
       topologySpreadConstraints:
         - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: web}}}
-      containers: [{name: c, image: "busybox:1.37.0", imagePullPolicy: Never, command: [sleep, "86400"]}]
+      containers: [{name: c, image: "$SLEEPER", imagePullPolicy: Never, command: [sleep, "86400"]}]
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
@@ -144,7 +147,7 @@ metadata: {name: bare, namespace: work}
 spec:
   nodeName: $W1
   terminationGracePeriodSeconds: 1
-  containers: [{name: c, image: "busybox:1.37.0", imagePullPolicy: Never, command: [sleep, "86400"]}]
+  containers: [{name: c, image: "$SLEEPER", imagePullPolicy: Never, command: [sleep, "86400"]}]
 EOF
 k -n work rollout status deploy/web --timeout=180s >>"$LOG" 2>&1 || die "web"
 k -n work wait --for=condition=Ready pod/bare --timeout=60s >>"$LOG" 2>&1 || die "bare"

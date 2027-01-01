@@ -54,6 +54,7 @@ public interface MaintenanceStore {
 
     /**
      * Stores whether every check of the return holds now, and starts the time again when one does not.
+     * A failure after a time that held makes a new version, so nobody moves the maintenance on by what it read before.
      *
      * @return whether they have all held for {@code settle}, by the database's clock
      */
