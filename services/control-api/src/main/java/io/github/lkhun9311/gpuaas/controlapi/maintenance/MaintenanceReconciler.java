@@ -8,11 +8,8 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -43,19 +40,10 @@ public class MaintenanceReconciler {
 
     public void reconcile() {
         store.admit(props.maxNodesOut());
-        List<Maintenance> open = store.open();
-        // The nodes are read after the rows, so a node that a row was just written for is never missing here.
-        List<Node> nodes;
-        try {
-            nodes = cluster.list();
-        } catch (ClusterUnavailableException e) {
-            log.warn("node maintenances wait until the Kubernetes API answers: {}", e.getMessage());
-            return;
-        }
-        Map<String, Node> byName = nodes.stream().collect(Collectors.toMap(Node::name, Function.identity()));
-        for (Maintenance m : open) {
+        for (Maintenance m : store.open()) {
             try {
-                step(m, byName.get(m.nodeName()));
+                // Read for each one just before its step, because a long drain before it would make a shared reading old.
+                step(m, cluster.find(m.nodeName()).orElse(null));
             } catch (ClusterUnavailableException e) {
                 // Every other one would wait for the same apiserver.
                 log.warn("node maintenances wait until the Kubernetes API answers: {}", e.getMessage());
@@ -65,7 +53,11 @@ public class MaintenanceReconciler {
                 log.error("maintenance {} of node {} made no step; the next pass tries again", m.id(), m.nodeName(), e);
             }
         }
-        sweep(nodes);
+        try {
+            sweep(cluster.list());
+        } catch (ClusterUnavailableException e) {
+            log.warn("taints of closed node maintenances stay until the Kubernetes API answers: {}", e.getMessage());
+        }
     }
 
     private void step(Maintenance m, Node node) {
@@ -135,7 +127,12 @@ public class MaintenanceReconciler {
     /** Evicts what has to go, and answers whether nothing was left to evict. */
     private boolean drained(Maintenance m) {
         List<String> left = new ArrayList<>();
-        for (Pod p : cluster.podsOn(m.nodeName())) {
+        List<Pod> pods = cluster.podsOn(m.nodeName());
+        // The Pods are found by the node's name, so the node is read after them: were it another one by now, they could be its own.
+        if (cluster.find(m.nodeName()).filter(n -> n.uid().equals(m.nodeUid())).isEmpty()) {
+            return false;
+        }
+        for (Pod p : pods) {
             if (p.stays()) {
                 continue;
             }

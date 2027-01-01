@@ -278,5 +278,7 @@ api GET /node-maintenances >"$REC/maintenances.json"
 for m in "$A" "$B" "$C" "$D"; do api GET "/node-maintenances/$m"; echo; done >"$REC/steps.jsonl"
 k -n "$CNS" logs -l app=control-api --tail=-1 --prefix 2>/dev/null | grep -E 'maintenance' >"$REC/service.log"
 teardown
+# The record is committed, and the build prints where this tree is.
+sed -i "s#$HOME#<home>#g" "$LOG"
 log "\n$(grep -c ^PASS "$REC/checks.tsv") passed, $(grep -c ^FAIL "$REC/checks.tsv") failed; $REC"
 exit "$FAILED"

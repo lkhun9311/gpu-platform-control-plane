@@ -3,7 +3,7 @@
 - Date: 2027-01-02
 - Issue: #1243
 - Code: `services/control-api`, package `maintenance`
-- State: in development; what is verified is listed at the end
+- State: built and off by default; what is verified is listed at the end
 
 ## Question
 
@@ -145,4 +145,18 @@ A node that already lost its GPUs reports none, so for that one the number has t
 
 ## Verified
 
-Nothing yet.
+| Where | What | Result |
+|---|---|---|
+| Database and a cluster in memory | R1 to R5, R7 to R15, R17, R19 | `MaintenanceReconcilerTest`, 23 tests |
+| The same, 150 random sequences | the service dies or a second replica runs a whole pass at any write | each maintenance ends once and no taint is left |
+| A stand-in for the apiserver | R5, R6, R7 and how its answers are read | `KubernetesNodesTest`, 8 tests |
+| REST | R16 and wrong requests | `NodeMaintenanceApiTest`, 3 tests |
+| A real apiserver | R18, and that a patch of a changed or replaced node is refused | `internal/controller/node_maintenance_policy_test.go`, 4 specs |
+| kind with three workers | the whole flow with a kill in the drain, a stopped kubelet and two replicas | 36 of 36 checks, `hack/node-maintenance-kind/runs/20270101T162843Z` |
+
+In the kind run the service called a node with a stopped kubelet not Ready 49 seconds after the stop.
+The settle time of 60 seconds leaves 11 seconds there, so a cluster with a longer node grace period needs a longer one.
+One run is one sample of that time.
+
+The GPUs of the kind run are numbers in the nodes' status.
+No GPU node has gone through this yet.

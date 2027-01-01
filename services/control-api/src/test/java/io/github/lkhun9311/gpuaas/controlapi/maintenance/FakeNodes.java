@@ -90,6 +90,7 @@ class FakeNodes implements Nodes {
 
     @Override
     public List<Pod> podsOn(String node) {
+        hook.at("before pods");
         return List.copyOf(pods.getOrDefault(node, List.of()));
     }
 

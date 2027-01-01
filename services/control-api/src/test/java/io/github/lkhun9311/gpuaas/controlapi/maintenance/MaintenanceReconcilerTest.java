@@ -305,6 +305,42 @@ class MaintenanceReconcilerTest extends PostgresTest {
     }
 
     @Test
+    void r12ANodeReplacedDuringThePassKeepsItsPods() {
+        request("gpu-1");
+        passes(1);
+        cluster.hook = call -> {
+            if (call.equals("before pods")) {
+                cluster.hook = c -> {};
+                cluster.add("gpu-1", 4);
+                cluster.pod("gpu-1", "new", false, true);
+            }
+        };
+        passes(2);
+        assertThat(cluster.podsOn("gpu-1")).extracting("name").containsExactly("new");
+        assertThat(cluster.evicted).isEmpty();
+    }
+
+    @Test
+    void r11ANodeIsCheckedAsItIsAfterASlowDrainBeforeIt() {
+        limit(2);
+        Maintenance slow = inMaintenance("gpu-1");
+        Maintenance m = inMaintenance("gpu-2");
+        service.complete(ROOT, m.id());
+        passes(1);
+        settleTimePasses(m);
+        cluster.hook = call -> {
+            if (call.equals("before pods")) {
+                cluster.hook = c -> {};
+                cluster.health("gpu-2", false, 4);
+            }
+        };
+        passes(1);
+        assertThat(now(slow).phase()).isEqualTo(Phase.IN_MAINTENANCE);
+        assertThat(now(m).phase()).isEqualTo(Phase.VERIFYING);
+        assertThat(now(m).blockedBy()).isEqualTo("the node is not Ready");
+    }
+
+    @Test
     void aForeignMaintenanceTaintIsNotTaken() {
         cluster.taint("gpu-1", "somebody");
         Maintenance m = request("gpu-1");
@@ -356,9 +392,10 @@ class MaintenanceReconcilerTest extends PostgresTest {
     @Test
     void r15AStalledReplicasTaintIsTakenOffLater() {
         Maintenance m = request("gpu-1");
+        List<String> late = new ArrayList<>();
         cluster.hook = call -> {
             if (call.equals("before block")) {
-                cluster.hook = c -> {};
+                cluster.hook = c -> late.add(c + " " + cluster.taint("gpu-1"));
                 // While this replica stalls, the maintenance is cancelled and another replica closes it.
                 service.cancel(ROOT, m.id());
                 new MaintenanceReconciler(cluster, store, props).reconcile();
@@ -366,9 +403,9 @@ class MaintenanceReconcilerTest extends PostgresTest {
             }
         };
         passes(1);
-        assertThat(cluster.taint("gpu-1")).as("the case the sweep is for").isEqualTo(m.id().toString());
-        passes(1);
+        assertThat(late).as("the case the sweep is for").contains("after block " + m.id());
         assertThat(cluster.taint("gpu-1")).isNull();
+        cluster.hook = c -> {};
 
         String unknown = UUID.randomUUID().toString();
         cluster.taint("gpu-1", unknown);
