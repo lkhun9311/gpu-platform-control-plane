@@ -42,7 +42,7 @@ late_settings() {
   LATE_GPU_MIN=$(((LATE_GPU_BUDGET + 59) / 60 + 5))
   # What Argo CD and the operator may still owe after the baseline, each with its own bound and before a GPU is bought:
   # the pinned build, serve-sync, serve-rehearse and its request, then in prepare the objects, the client Pod and the gateway's route.
-  LATE_WAIT_BUDGET=$((DEPLOY_SYNC_WAIT + 2 * ${WAIT_SERVE_SYNC:-300} + 120 + LATE_OBJECT_BOUND + 60 + 120))
+  LATE_WAIT_BUDGET=$((DEPLOY_SYNC_WAIT + 2 * ${WAIT_SERVE_SYNC:-300} + ${WAIT_SERVE_CHARGED:-330} + 120 + LATE_OBJECT_BOUND + 60 + 120))
   # An hour for the build, the baseline and the destroy, as the other studies allow, and ten minutes between the two clocks.
   LATE_MIN_TTL=$((LATE_GPU_MIN + 70 + (LATE_WAIT_BUDGET + 59) / 60))
 }

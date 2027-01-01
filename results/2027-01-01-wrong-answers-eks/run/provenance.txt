@@ -1,0 +1,5 @@
+commit=5a0b79aa0669939efc2ae96b22d664f19adb346b
+target=eks
+operator=<registry>/gpu-platform-operator@sha256:7bf134078c1329b6ec5511db4de9a31165ec174ca5d37340d6eeb23683814393
+gateway=<registry>/gpu-platform-gateway@sha256:6c788cd002a8feb804b17644826a262422b5ba21b120ad109ef3b6d39658b650
+control-api=<registry>/gpu-platform-e2e/control-api@sha256:8a107f97e8996cf30cf532f75300669f6861d679c783dffb74105a2e65fa8171

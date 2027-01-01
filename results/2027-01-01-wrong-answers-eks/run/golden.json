@@ -1,0 +1,34 @@
+{
+ "Describe the smell of rain.": {
+  "new": "The aroma of rain is a unique and enchanting one that evokes memories of",
+  "old": "The smell of rain is often described as fresh and clean, with a hint of"
+ },
+ "Explain what a thermostat does.": {
+  "new": "A thermostat is an essential device in many homes and buildings that regulates the temperature of",
+  "old": "A thermostat is an electronic device that regulates the temperature of a room or building by"
+ },
+ "Give me advice for a first day at work.": {
+  "new": "As an AI language model, I don't have personal experiences or emotions like humans",
+  "old": "Starting a new job can be both exciting and daunting. Here are some tips to"
+ },
+ "Name two fruits and say how they differ.": {
+  "new": "Sure! Here are two common fruits:\n\n1. **Apple** - Apple is",
+  "old": "Apple and banana are two common fruits that can be compared in terms of their differences"
+ },
+ "What makes a good map?": {
+  "new": "A good map is one that accurately represents the geographical features and natural landscapes of a",
+  "old": "A good map is one that accurately represents the terrain and features of an area,"
+ },
+ "Why do cities build parks?": {
+  "new": "Cities around the world have built numerous parks to provide residents with recreational spaces and opportunities",
+  "old": "Cities often build parks for several important reasons:\n\n1. **Public Recreation**: Parks"
+ },
+ "Write a short note to a friend.": {
+  "new": "Dear [Friend's Name],\n\nI hope this message finds you well. I wanted",
+  "old": "Dear [Friend's Name],\n\nI hope this message finds you well! I wanted"
+ },
+ "Write one sentence about bridges.": {
+  "new": "A bridge is a structure that connects two or more geographical areas, allowing people to",
+  "old": "Bridges connect us to different places and help people cross over obstacles, such"
+ }
+}

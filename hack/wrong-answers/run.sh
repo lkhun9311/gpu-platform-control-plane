@@ -444,10 +444,19 @@ p = [p["metadata"]["uid"] for p in json.load(sys.stdin)["items"] if p["metadata"
 print(p[0]) if len(p) == 1 else sys.exit(1)' "$STRAY_UID"
 }
 own_alone() { own_pod >/dev/null && k -n "$NS" get pods -l "app.kubernetes.io/instance=$NAME" -o json | python3 -I -c 'import json, sys; sys.exit(len(json.load(sys.stdin)["items"]) != 1)'; }
+# How far the client's clock can be from this one: the tightest of the exchanges, because each is a bound and a slow answer only widens its own.
+# Another one is begun only within 10 s, which CALLS_S has room for.
 clock_bound() {
-  local a b c
-  a=$(date +%s.%N) b=$(in_client date +%s.%N) c=$(date +%s.%N) || return 1
-  python3 -I -c 'import sys; a, b, c = map(float, sys.argv[1:]); print(round(max(abs(b - a), abs(c - b)), 3))' "$a" "$b" "$c"
+  local a b c times=() began=$SECONDS
+  while ((SECONDS - began <= 10)); do
+    a=$(date +%s.%N) && b=$(in_client date +%s.%N) && c=$(date +%s.%N) || continue
+    times+=("$a" "$b" "$c")
+    python3 -I -c 'import sys; a, b, c = map(float, sys.argv[1:]); sys.exit(max(abs(b - a), abs(c - b)) > 1)' "$a" "$b" "$c" && break
+  done
+  python3 -I -c '
+import sys
+t = list(map(float, sys.argv[1:]))
+print(round(min(max(abs(b - a), abs(c - b)) for a, b, c in zip(t[::3], t[1::3], t[2::3])), 3))' "${times[@]}"
 }
 begin() { # DIR
   mkdir -p "$1"
