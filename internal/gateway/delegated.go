@@ -545,14 +545,14 @@ func (s *Server) place(ctx context.Context, r *http.Request, g *grant) (placemen
 // The picker is asked before the slot is taken, because a slot stands for a request being served and this one may yet be refused.
 // So a slow picker costs a tenant none of its cap, whose reservation stays the last refusal.
 // The placement and the lease are always safe to give back.
-func (s *Server) placeAndReserve(rs *requestSpan, w http.ResponseWriter, r *http.Request, g *grant, tenant, model, rid string) (placement, InflightLease, bool) {
+func (s *Server) placeAndReserve(rs *requestSpan, w http.ResponseWriter, r *http.Request, g *grant, tenant, model string, openCap int) (placement, InflightLease, bool) {
 	for range placeRounds {
 		pl, err := s.place(rs.ctx, r, g)
 		if err != nil {
 			s.refusePick(rs.ctx, w, tenant, model, err)
 			return placement{}, noLease{}, false
 		}
-		lease, ok := s.acquireInflight(rs.ctx, w, tenant, model, rid)
+		lease, ok := s.acquireInflight(rs.ctx, w, tenant, model, openCap)
 		if !ok {
 			return pl, noLease{}, false
 		}
