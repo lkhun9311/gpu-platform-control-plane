@@ -142,6 +142,7 @@ func setTokenPolicy(s *Server, name string, perMinute, output, open int32) {
 	ExpectWithOffset(1, s.Client.Get(context.Background(), client.ObjectKey{Name: name}, &p)).To(Succeed())
 	p.Spec.RateLimit = nil
 	p.Spec.TokensPerMinute, p.Spec.MaxOutputTokens, p.Spec.MaxOpenRequests = perMinute, output, open
+	p.Generation++ // The API server's part, which the fake client leaves out.
 	ExpectWithOffset(1, s.Client.Update(context.Background(), &p)).To(Succeed())
 }
 
@@ -190,18 +191,23 @@ type hookedTokens struct {
 	onBudget, onCharge func()
 }
 
-func (h hookedTokens) Budget(ctx context.Context, tenant string, perMinute int32) (bool, time.Duration, error) {
+func (h hookedTokens) Budget(ctx context.Context, tenant string, rate TokenRate) (bool, time.Duration, error) {
 	if h.onBudget != nil {
 		h.onBudget()
 	}
-	return h.TokenLimiter.Budget(ctx, tenant, perMinute)
+	return h.TokenLimiter.Budget(ctx, tenant, rate)
 }
 
-func (h hookedTokens) Charge(ctx context.Context, tenant string, perMinute int32, tokens int64) error {
+func (h hookedTokens) Charge(ctx context.Context, tenant string, rate TokenRate, tokens int64) error {
 	if h.onCharge != nil {
 		h.onCharge()
 	}
-	return h.TokenLimiter.Charge(ctx, tenant, perMinute, tokens)
+	return h.TokenLimiter.Charge(ctx, tenant, rate, tokens)
+}
+
+// aMinute is a rate without an edit to its name, for a spec that does not order edits.
+func aMinute(tokens int32) TokenRate {
+	return TokenRate{PerMinute: tokens}
 }
 
 // ratedTokens notes the rate each question and each charge came with.
@@ -210,14 +216,14 @@ type ratedTokens struct {
 	asked, charged *[]int32
 }
 
-func (r ratedTokens) Budget(ctx context.Context, tenant string, perMinute int32) (bool, time.Duration, error) {
-	*r.asked = append(*r.asked, perMinute)
-	return r.TokenLimiter.Budget(ctx, tenant, perMinute)
+func (r ratedTokens) Budget(ctx context.Context, tenant string, rate TokenRate) (bool, time.Duration, error) {
+	*r.asked = append(*r.asked, rate.PerMinute)
+	return r.TokenLimiter.Budget(ctx, tenant, rate)
 }
 
-func (r ratedTokens) Charge(ctx context.Context, tenant string, perMinute int32, tokens int64) error {
-	*r.charged = append(*r.charged, perMinute)
-	return r.TokenLimiter.Charge(ctx, tenant, perMinute, tokens)
+func (r ratedTokens) Charge(ctx context.Context, tenant string, rate TokenRate, tokens int64) error {
+	*r.charged = append(*r.charged, rate.PerMinute)
+	return r.TokenLimiter.Charge(ctx, tenant, rate, tokens)
 }
 
 // waitingAdmitter stands for an admission control that held the request while during ran.
@@ -259,7 +265,7 @@ var _ = Describe("the policy's token rate in one process", func() {
 				Expect(a.body).NotTo(ContainSubstring(`"usage"`), "the caller did not ask for the count")
 			}
 			Eventually(func() bool {
-				ok, _, err := s.tokens.Budget(ctx, testTenant, 1)
+				ok, _, err := s.tokens.Budget(ctx, testTenant, aMinute(1))
 				return err == nil && !ok
 			}).Should(BeTrue())
 			Expect(ask(url, tokenBody("hi", 50, stream)).limited()).To(BeTrue())
@@ -359,7 +365,7 @@ var _ = Describe("the policy's token rate in one process", func() {
 	// Mutation that turns this red: read no policy as no rate.
 	It("keeps the rate the request arrived under when no policy can be read", func() {
 		s, _ := serve(newTokenEngine(0), 60, 0)
-		Expect(s.tokenRateNow(ctx, "nobody", 60)).To(Equal(int32(60)))
+		Expect(s.tokenRateNow(ctx, "nobody", aMinute(60))).To(Equal(aMinute(60)))
 	})
 
 	// Mutation that turns this red: keep the slot of a request the budget refused.
@@ -734,14 +740,14 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 			l.cooldown = cooldown
 			allowed := func() bool {
 				GinkgoHelper()
-				ok, _, err := l.Budget(ctx, "a", 600)
+				ok, _, err := l.Budget(ctx, "a", aMinute(600))
 				Expect(err).NotTo(HaveOccurred())
 				return ok
 			}
 			p.setCut(true)
 			Expect(allowed()).To(BeTrue(), "the replica's own budget is full")
 			p.setCut(false)
-			Expect(l.Charge(ctx, "a", 600, 1200)).To(Succeed())
+			Expect(l.Charge(ctx, "a", aMinute(600), 1200)).To(Succeed())
 			Expect(admin.HGet(ctx, tokenKey(l.prefix, "a"), "tokens").Float64()).To(BeNumerically("==", -600), "charged once")
 			p.setCut(true)
 			Expect(allowed()).To(BeFalse(), "the budget that decides never saw the 1200 tokens")
@@ -754,7 +760,7 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 			l.mu.Unlock()
 			Expect(allowed()).To(BeFalse(), "Redis holds the same debt")
 			Expect(l.down.Load()).To(BeFalse())
-			Expect(l.Charge(ctx, "a", 600, 6000)).To(Succeed())
+			Expect(l.Charge(ctx, "a", aMinute(600), 6000)).To(Succeed())
 			Expect(l.localTokens.budgets["a"].tokens).To(BeNumerically("~", -600, 50), "a charge after the outage went to both")
 		},
 		Entry("inside the cooldown", time.Hour),
@@ -801,13 +807,13 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 		for name, build := range stores {
 			has := func(l TokenLimiter, tenant string, perMinute int32) (bool, time.Duration) {
 				GinkgoHelper()
-				ok, wait, err := l.Budget(ctx, tenant, perMinute)
+				ok, wait, err := l.Budget(ctx, tenant, aMinute(perMinute))
 				Expect(err).NotTo(HaveOccurred())
 				return ok, wait
 			}
 			charge := func(l TokenLimiter, tenant string, perMinute int32, n int64) {
 				GinkgoHelper()
-				Expect(l.Charge(ctx, tenant, perMinute, n)).To(Succeed())
+				Expect(l.Charge(ctx, tenant, aMinute(perMinute), n)).To(Succeed())
 			}
 			expect := func(l TokenLimiter, tenant string, perMinute int32, want bool, why string) {
 				GinkgoHelper()
@@ -865,11 +871,35 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 				charge(l, "a", 6000, 5300)
 				expect(l, "a", 6000, true, "the time after the edit refilled at the old rate")
 			})
+			// A question can wait for the store, or for its lock, while another one puts an edit into force.
+			// Mutations that turn this red: let an older edit replace a newer one, answer it at its own rate, or refuse the first edit of a policy made anew.
+			It("keeps the newer edit when an older question comes late: "+name, func() {
+				l := build()
+				ask := func(r TokenRate) (bool, time.Duration) {
+					GinkgoHelper()
+					ok, wait, err := l.Budget(ctx, "a", r)
+					Expect(err).NotTo(HaveOccurred())
+					return ok, wait
+				}
+				before, edit := TokenRate{PerMinute: 6000, Policy: "p", Edit: 3}, TokenRate{PerMinute: 60, Policy: "p", Edit: 4}
+				ask(before)
+				Expect(l.Charge(ctx, "a", before, 1)).To(Succeed())
+				ask(edit)
+				Expect(l.Charge(ctx, "a", before, 120)).To(Succeed())
+				ok, wait := ask(before)
+				Expect(ok).To(BeFalse())
+				Expect(wait).To(BeNumerically("~", time.Minute, 2*time.Second), "a debt of 60 takes a minute at the rate in force")
+				l.age("a", 30*time.Second)
+				_, wait = ask(edit)
+				Expect(wait).To(BeNumerically("~", 30*time.Second, 2*time.Second), "the time since refilled at the old rate")
+				_, wait = ask(TokenRate{PerMinute: 30, Policy: "another", Edit: 1})
+				Expect(wait).To(BeNumerically("~", time.Minute, 4*time.Second), "a policy made anew starts its edits again")
+			})
 		}
 		// Mutation that turns this red: expire the key as if the tenant owed nothing.
 		It("keeps a debt in Redis until it is paid and the minute is full", func() {
 			l := newTestRedisLimiter(redisAddr, uniquePrefix(), RedisFailureClosed, 500*time.Millisecond)
-			Expect(l.Charge(ctx, "a", 600, 1200)).To(Succeed())
+			Expect(l.Charge(ctx, "a", aMinute(600), 1200)).To(Succeed())
 			Expect(admin.PTTL(ctx, tokenKey(l.prefix, "a")).Val()).To(BeNumerically("~", 121*time.Second, time.Second))
 		})
 		// The stored time is ahead here, as after Redis's clock stepped back, so no refill cuts the budget in place of the edit.
@@ -878,7 +908,7 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 			l := newTestRedisLimiter(redisAddr, uniquePrefix(), RedisFailureClosed, 500*time.Millisecond)
 			key := tokenKey(l.prefix, "a")
 			Expect(admin.HSet(ctx, key, "tokens", 6000, "ts", time.Now().Add(time.Hour).UnixMicro(), "tpm", 6000).Err()).To(Succeed())
-			_, _, err := l.Budget(ctx, "a", 600)
+			_, _, err := l.Budget(ctx, "a", aMinute(600))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(admin.HGet(ctx, key, "tokens").Float64()).To(BeNumerically("==", 600))
 		})
@@ -887,9 +917,9 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 			for name, build := range stores {
 				l := build()
 				for range 5 {
-					Expect(l.Charge(ctx, "a", 1, 2*usage.MaxTokens)).To(Succeed(), name)
+					Expect(l.Charge(ctx, "a", aMinute(1), 2*usage.MaxTokens)).To(Succeed(), name)
 				}
-				ok, wait, err := l.Budget(ctx, "a", 1)
+				ok, wait, err := l.Budget(ctx, "a", aMinute(1))
 				Expect(err).NotTo(HaveOccurred(), name)
 				Expect(ok).To(BeFalse(), name)
 				Expect(wait).To(Equal(maxTokenWait), name)
@@ -920,10 +950,10 @@ var _ = Describe("the token budgets one process keeps", func() {
 		now := time.Now()
 		m := newTokenBudgets()
 		m.now = func() time.Time { return now }
-		Expect(m.Charge(context.Background(), "owes", 60, 600)).To(Succeed())
-		Expect(m.Charge(context.Background(), "paid", 60, 30)).To(Succeed())
+		Expect(m.Charge(context.Background(), "owes", aMinute(60), 600)).To(Succeed())
+		Expect(m.Charge(context.Background(), "paid", aMinute(60), 30)).To(Succeed())
 		now = now.Add(2 * time.Minute)
-		_, _, _ = m.Budget(context.Background(), "someone", 60)
+		_, _, _ = m.Budget(context.Background(), "someone", aMinute(60))
 		Expect(m.budgets).To(HaveKey("owes"))
 		Expect(m.budgets).NotTo(HaveKey("paid"))
 	})

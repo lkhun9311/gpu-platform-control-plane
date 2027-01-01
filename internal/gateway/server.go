@@ -1050,12 +1050,12 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	defer pl.abandon()
 	defer lease.Release()
 	// Read once here, after every wait, so the question, the count and the charge agree on whether the tenant has a rate.
-	perMinute := s.tokenRateNow(ctx, tenant, policy.Spec.TokensPerMinute)
+	rate := s.tokenRateNow(ctx, tenant, tokenRateOf(policy))
 	// A token rate is charged with the engine's count, which has to be asked for and read also when no ledger is kept.
-	ut = ut.metered(perMinute)
+	ut = ut.metered(rate.PerMinute)
 	// Runs before the slot above is given back, and also when the response ends in a panic.
-	defer s.chargeTokens(ctx, ut, tenant, perMinute)
-	ok = ok && s.holdToTokenRate(rs, w, tenant, meta.Model, perMinute)
+	defer s.chargeTokens(ctx, ut, tenant, rate)
+	ok = ok && s.holdToTokenRate(rs, w, tenant, meta.Model, rate)
 	if !ok {
 		// The picker, the in-flight cap or the token rate refused, so no backend is asked and the head's bucket gets its tokens back.
 		// A reservation needs nothing here, because the deferred release above already returns it.
