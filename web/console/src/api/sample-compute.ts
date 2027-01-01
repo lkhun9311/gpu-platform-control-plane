@@ -166,6 +166,17 @@ export function sampleCompute(source: DataSource, deployments: Deployment[], own
       }),
     listTenantQueues: () => give({ truncated: false, items: [{ name: "training", state: "OPEN", gpusUsed: 1, waiting: 1, admitted: 1, message: null }] }),
     getTenantQuota: () => give({ state: "ACTIVE", gpuLimit: 8, gpusUsed: 6, usedFrom: "NAMESPACE", requestsPerMinute: 600, burst: 60, message: null }),
+    getUsagePanel: (of) =>
+      give({
+        tenant: of,
+        from: "2026-12-01T00:00:00Z",
+        to: "2027-01-01T00:00:00Z",
+        limits: { source: OK, value: { state: "ACTIVE", gpuLimit: 8, gpusUsed: 6, requestsPerMinute: 600, burst: 60, maxOutputTokens: 4096, maxOpenRequests: null, message: null } },
+        requestRate: { source: OK, value: { perMinute: 212.5, windowSeconds: 120 } },
+        budget: { source: OK, value: { monthlyUsd: "50.00" } },
+        charged: { source: OK, value: { chargedUsd: "42.18", invoices: 3, notCounted: 1, through: "2026-12-04T00:00:00Z" } },
+        tokens: { source: OK, value: { requests: 1840, inputTokens: 2410300, outputTokens: 611200, cache: { reportingRows: 1702, silentRows: 138, inputTokens: 2301100, cachedTokens: 1288600 } } },
+      }),
     listTenants: () => give(["a", "b", "c"].map((x) => ({ id: `tenant-${x}`, displayName: { a: "Assistant team", b: "Code team", c: "Search team" }[x] ?? x, createdAt: "2026-11-02T01:00:00Z", createdBy: "platform-admin" }))),
     listKeys: (of) =>
       give({

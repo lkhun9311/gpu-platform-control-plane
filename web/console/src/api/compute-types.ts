@@ -363,6 +363,45 @@ export interface TenantQuota {
   message: string | null;
 }
 
+// A part is one source's share of an answer, and its value is null when that source did not answer.
+export interface Part<T> {
+  source: SourceState;
+  value: T | null;
+}
+
+export interface CacheUse {
+  reportingRows: number;
+  // The rows that say nothing of the cache.
+  silentRows: number;
+  // Both are of the reporting rows alone, and null when there is none.
+  inputTokens: number | null;
+  cachedTokens: number | null;
+}
+
+// UsagePanel is what one tenant may use and has used; from and to are the calendar month in UTC its money and tokens are of.
+export interface UsagePanel {
+  tenant: string;
+  from: string;
+  to: string;
+  limits: Part<{
+    // ACTIVE, PENDING or PROBLEM.
+    state: string;
+    gpuLimit: number | null;
+    gpusUsed: number | null;
+    requestsPerMinute: number | null;
+    burst: number | null;
+    maxOutputTokens: number | null;
+    maxOpenRequests: number | null;
+    message: string | null;
+  }>;
+  // The requests the rate limit let through, averaged over the window.
+  requestRate: Part<{ perMinute: number | null; windowSeconds: number }>;
+  budget: Part<{ monthlyUsd: string | null }>;
+  // chargedUsd is the sum of the month's final invoices, and null until there is one.
+  charged: Part<{ chargedUsd: string | null; invoices: number; notCounted: number; through: string | null }>;
+  tokens: Part<{ requests: number; inputTokens: number; outputTokens: number; cache: CacheUse }>;
+}
+
 type Read<T> = Promise<Sourced<T>>;
 
 // ComputeApi reads the GPU side of the platform and its records.
@@ -378,6 +417,7 @@ export interface ComputeApi {
   listTenantTraining(signal?: AbortSignal): Read<{ truncated: boolean; items: TenantTrainingJob[] }>;
   listTenantQueues(signal?: AbortSignal): Read<{ truncated: boolean; items: TenantQueue[] }>;
   getTenantQuota(signal?: AbortSignal): Read<TenantQuota>;
+  getUsagePanel(tenant: string, signal?: AbortSignal): Read<UsagePanel>;
   listTenants(signal?: AbortSignal): Read<Tenant[]>;
   listKeys(tenant: string, signal?: AbortSignal): Read<KeyList>;
   getKeySnapshot(signal?: AbortSignal): Read<KeySnapshot>;

@@ -1513,6 +1513,78 @@ progress::-moz-progress-bar {
   text-align: center;
 }
 
+/* Limits and budget */
+
+.meters {
+  display: grid;
+  gap: 20px;
+}
+
+.meters + .meters,
+.usage-panel > .state + .meters {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+.meters-title {
+  margin: 24px 0 12px;
+}
+
+.meter-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+}
+
+.meter-head .status {
+  margin-left: auto;
+}
+
+.meter {
+  height: 10px;
+  margin: 8px 0 6px;
+  overflow: hidden;
+  border: 1px solid var(--field);
+  border-radius: 5px;
+}
+
+.meter b {
+  display: block;
+  height: 100%;
+  background: var(--part-1);
+}
+
+.meter-near b {
+  background: var(--warn);
+}
+
+.meter-at b,
+.meter-over b {
+  background: var(--bad-bar);
+}
+
+.usage-brief {
+  display: grid;
+  gap: 10px;
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+}
+
+.usage-brief h2,
+.usage-brief h3 {
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.usage-brief .meters {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 14px 28px;
+}
+
 /* Alarms, logs and requests */
 
 .two {

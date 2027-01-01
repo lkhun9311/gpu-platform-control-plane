@@ -1,0 +1,274 @@
+import type { ReactNode } from "react";
+import type { ConsoleApi } from "../api/client";
+import type { CacheUse, UsagePanel as Panel } from "../api/compute-types";
+import type { RequestRecord } from "../api/types";
+import { fmtUsdText } from "../money";
+import { fmtDay, fmtShortWhen } from "../time";
+import { LEVEL_TONE, cacheOf, fmtShare, hitRate, levelOf, shareOf, type Level } from "../usage-panel";
+import { usePoll } from "../usePoll";
+import { ErrorState, Facts, LoadingState, NotKnown, SourceLine, StatusPill, Term, Updated, answered, fmtInt } from "./common";
+
+export const PANEL_POLL_MS = 30000;
+
+const LIMIT_WORDS: Record<Level, string> = { calm: "Within the limit", near: "Near the limit", at: "At the limit", over: "Over the limit" };
+const BUDGET_WORDS: Record<Level, string> = { calm: "Within the budget", near: "Near the budget", at: "At the budget", over: "Over the budget" };
+
+const NO_LIMIT = "No limit set";
+const perMinute = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+
+interface Row {
+  name: string;
+  // What is used of what, in words, so that the bar adds nothing that only an eye can read.
+  value: string;
+  // Null where there is no limit or the use is not known, and then there is no bar.
+  share: number | null;
+  words: Record<Level, string>;
+  hint?: string;
+  // Why a figure is missing, when its source did not answer.
+  missing?: ReactNode;
+}
+
+// Bar is drawn only from a known share; a bar at 0 for an unknown one would say that nothing is used.
+function Bar({ name, share, text }: { name: string; share: number; text: string }) {
+  const filled = Math.min(Math.max(share, 0), 1) * 100;
+  return (
+    <div className={`meter meter-${levelOf(share)}`} role="meter" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(filled)} aria-valuetext={text}>
+      <b style={{ width: `${filled}%` }} />
+    </div>
+  );
+}
+
+function Rows({ rows, label }: { rows: Row[]; label: string }) {
+  return (
+    <ul className="meters" aria-label={label}>
+      {rows.map((r) => {
+        const level = r.share === null ? undefined : levelOf(r.share);
+        const text = r.share === null ? r.value : `${r.value}, ${fmtShare(r.share)}`;
+        return (
+          <li key={r.name}>
+            <div className="meter-head">
+              <h3>{r.name}</h3>
+              <span>{text}</span>
+              {level && <StatusPill tone={LEVEL_TONE[level]}>{r.words[level]}</StatusPill>}
+            </div>
+            {r.share !== null && <Bar name={r.name} share={r.share} text={`${text}. ${level ? r.words[level] : ""}`} />}
+            {r.hint && <p className="sub">{r.hint}</p>}
+            {r.missing}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+// reason is the server's words for a part that did not answer, without the source's key, which the title says already.
+const reason = <T,>({ source }: { source: { state: string; detail?: string }; value: T | null }) => ({ ...source, detail: source.detail?.replace(/^[a-z ]+: /, "") });
+
+// refill says when a rate limit has room again: it is a bucket that fills all the time, so it has no hour at which it starts anew.
+function refill(rpm: number, burst: number | null): string {
+  const every = rpm >= 60 ? `${perMinute.format(rpm / 60)} requests a second` : `one request every ${perMinute.format(60 / rpm)} seconds`;
+  return `Refills by ${every}${burst === null ? "" : `, up to ${fmtInt(burst)} at once`}.`;
+}
+
+function rateRow(p: Panel): Row {
+  const name = "Requests a minute";
+  const limit = p.limits.value?.requestsPerMinute ?? null;
+  const rate = p.requestRate.value;
+  if (limit === null) return { name, value: NO_LIMIT, share: null, words: LIMIT_WORDS };
+  const used = rate?.perMinute ?? null;
+  const missing = answered(p.requestRate.source) ? undefined : <NotKnown what="The request rate is" source={reason(p.requestRate)} />;
+  return {
+    name,
+    value: used === null ? `limit ${fmtInt(limit)}, use ${missing ? "not known" : "not reported"}` : `${perMinute.format(used)} of ${fmtInt(limit)}`,
+    share: shareOf(used, limit),
+    words: LIMIT_WORDS,
+    hint: `${rate && used !== null ? `Average of the last ${rate.windowSeconds / 60} minutes. ` : ""}${refill(limit, p.limits.value?.burst ?? null)}`,
+    missing,
+  };
+}
+
+function gpuRow({ gpuLimit, gpusUsed }: { gpuLimit: number | null; gpusUsed: number | null }): Row {
+  const name = "GPUs";
+  if (gpuLimit === null) return { name, value: NO_LIMIT, share: null, words: LIMIT_WORDS };
+  return {
+    name,
+    value: gpusUsed === null ? `limit ${fmtInt(gpuLimit)}, use not reported` : `${fmtInt(gpusUsed)} of ${fmtInt(gpuLimit)}`,
+    share: shareOf(gpusUsed, gpuLimit),
+    words: LIMIT_WORDS,
+    hint: "A GPU is free again when the work on it ends.",
+  };
+}
+
+function limitRows(p: Panel): Row[] {
+  const limits = p.limits.value;
+  if (limits === null) return [];
+  const cap = (name: string, value: number | null, unit: string, hint: string): Row => ({
+    name,
+    value: value === null ? NO_LIMIT : `${fmtInt(value)} ${unit}`,
+    share: null,
+    words: LIMIT_WORDS,
+    hint: value === null ? undefined : hint,
+  });
+  return [
+    gpuRow(limits),
+    rateRow(p),
+    // A limit on tokens a minute gets its row here, once the quota has one.
+    cap("Open requests", limits.maxOpenRequests, "at once", "How many are open now is not reported. Each one that ends makes room."),
+    cap("Output tokens", limits.maxOutputTokens, "for each request", "It holds for each request alone, so nothing of it is used up."),
+  ];
+}
+
+function budgetRow(p: Panel): Row {
+  const budget = p.budget.value;
+  const charged = p.charged.value;
+  const amount = charged?.chargedUsd ?? null;
+  const limit = budget?.monthlyUsd ?? null;
+  const spent = amount === null ? (charged === null ? "charge not known" : "nothing charged yet") : `${fmtUsdText(amount)}${limit === null ? " charged" : ""}`;
+  const of = limit === null ? (budget === null ? ", budget not known" : `. ${NO_LIMIT}`) : amount === null ? `, budget ${fmtUsdText(limit)}` : ` of ${fmtUsdText(limit)}`;
+  return {
+    name: "Budget of this month",
+    value: `${spent}${of}`,
+    // The numbers are for the bar and its state only, and the amounts stay the text they came as.
+    share: amount === null || limit === null ? null : shareOf(Number(amount), Number(limit)),
+    words: BUDGET_WORDS,
+    hint: `Starts anew on ${fmtShortWhen(p.to)} UTC. No request is refused or slowed by it.`,
+    missing: (
+      <>
+        {!answered(p.budget.source) && <NotKnown what="The budget is" source={reason(p.budget)} />}
+        {!answered(p.charged.source) && <NotKnown what="The amount charged is" source={reason(p.charged)} />}
+      </>
+    ),
+  };
+}
+
+const invoices = (n: number) => `${fmtInt(n)} invoice${n === 1 ? "" : "s"}`;
+
+function ChargedFrom({ charged }: { charged: NonNullable<Panel["charged"]["value"]> }) {
+  const { invoices: final, notCounted, through } = charged;
+  return (
+    <p className="footnote">
+      {final > 0 && through ? `The amount is the sum of ${fmtInt(final)} final invoice${final === 1 ? "" : "s"}, up to ${fmtShortWhen(through)} UTC.` : "No invoice of this month is final yet."}
+      {notCounted > 0 && ` ${invoices(notCounted)} of this month ${notCounted === 1 ? "has" : "have"} no final amount and ${notCounted === 1 ? "is" : "are"} not in it.`}
+    </p>
+  );
+}
+
+const rateText = (c: CacheUse): string => {
+  const rate = hitRate(c);
+  return rate === null ? "not reported" : fmtShare(rate);
+};
+
+function silence(c: CacheUse): string {
+  const all = c.reportingRows + c.silentRows;
+  const records = `${fmtInt(all)} record${all === 1 ? "" : "s"}`;
+  if (all === 0) return "no records yet";
+  if (c.silentRows === 0) return `the count is in ${all === 1 ? "the one record" : `all ${records}`}`;
+  return `${fmtInt(c.silentRows)} of ${records} ${c.silentRows === 1 ? "does not carry the count and is" : "do not carry the count and are"} left out`;
+}
+
+// UsagePanel is a tenant's limits, its budget and its tokens of this month.
+// Each part says for itself when its source did not answer, and the others stay.
+export function UsagePanel({ api, tenant }: { api: ConsoleApi; tenant: string }) {
+  const poll = usePoll((signal) => api.getUsagePanel(tenant, signal), PANEL_POLL_MS, `usage-panel:${tenant}`);
+  const p = poll.data?.data;
+  const tokens = p?.tokens.value;
+  return (
+    <section className="panel usage-panel" aria-labelledby="usage-panel-h">
+      <div className="panel-head">
+        <h2 id="usage-panel-h">Limits and budget of {tenant}</h2>
+        <Updated at={poll.updatedAt} loading={poll.loading} onRefresh={poll.refresh} />
+      </div>
+      {poll.error && <ErrorState error={poll.error} staleSince={poll.updatedAt} onRetry={poll.refresh} />}
+      {p === undefined && poll.loading && <LoadingState label="Loading the limits and the budget" tiles={0} />}
+      {p && (
+        <>
+          {answered(p.limits.source) ? <Rows label="Limits" rows={limitRows(p)} /> : <NotKnown what="The limits are" source={reason(p.limits)} />}
+          {p.limits.value?.message && <p className="footnote">{p.limits.value.message}</p>}
+          <Rows label="Budget" rows={[budgetRow(p)]} />
+          {p.charged.value && <ChargedFrom charged={p.charged.value} />}
+          {tokens ? (
+            <>
+              <h3 className="meters-title">Tokens since {fmtDay(p.from)}</h3>
+              <Facts
+                items={[
+                  { label: "Input tokens", value: fmtInt(tokens.inputTokens), hint: `in ${fmtInt(tokens.requests)} usage record${tokens.requests === 1 ? "" : "s"}` },
+                  { label: "Output tokens", value: fmtInt(tokens.outputTokens) },
+                  { label: "Cache hit rate", value: rateText(tokens.cache), hint: silence(tokens.cache) },
+                ]}
+              />
+              <p className="footnote">
+                The cache hit rate is the share of input tokens the model server read from its <Term k="prefixCache" />. A refused request has a record and no count.
+              </p>
+            </>
+          ) : (
+            <NotKnown what="The tokens of this month are" source={reason(p.tokens)} />
+          )}
+          <SourceLine source={poll.data?.source} />
+        </>
+      )}
+    </section>
+  );
+}
+
+// UsageBrief is the same in one line for each figure, for beside a chat.
+// replies holds the usage records of each ended reply, and undefined for a reply whose record has not come.
+export function UsageBrief({ api, tenant, replies }: { api: ConsoleApi; tenant: string; replies: (RequestRecord[] | undefined)[] }) {
+  const poll = usePoll((signal) => api.getUsagePanel(tenant, signal), PANEL_POLL_MS, `usage-panel:${tenant}`);
+  const p = poll.data?.data;
+  return (
+    <aside className="usage-brief" aria-label="Usage">
+      <Session replies={replies} />
+      {/* The chat works without these, so a failure is one line here and never stands in its way. */}
+      {poll.error && <p className="sub">The limits and the budget are not known now.</p>}
+      {p && (
+        <>
+          <h2>{tenant}</h2>
+          <Rows
+            label="Limits and budget"
+            rows={[...(p.limits.value === null ? [] : [rateRow(p)]), budgetRow(p)].map(({ name, value, share, words }) => ({ name, value, share, words }))}
+          />
+          {p.limits.value === null && <p className="sub">The limits are not known now.</p>}
+          {/* A new tab, because leaving the chat ends the conversation. */}
+          <a href="#/usage" target="_blank" rel="noreferrer">
+            All limits<span className="visually-hidden"> (opens a new tab)</span>
+          </a>
+        </>
+      )}
+    </aside>
+  );
+}
+
+// sumTold is null when one record does not carry the figure, because the rest would pass for the whole.
+const sumTold = (records: RequestRecord[], f: (r: RequestRecord) => number | null) =>
+  records.reduce<number | null>((a, r) => {
+    const v = f(r);
+    return a === null || v === null ? null : a + v;
+  }, 0);
+
+function Session({ replies }: { replies: (RequestRecord[] | undefined)[] }) {
+  const records = replies.flatMap((r) => r ?? []);
+  const waiting = replies.filter((r) => r === undefined).length;
+  const cache = cacheOf(records);
+  const tokens = (f: (r: RequestRecord) => number | null) => {
+    const sum = sumTold(records, f);
+    return records.length === 0 ? "—" : sum === null ? "not reported" : fmtInt(sum);
+  };
+  return (
+    <>
+      <h2>This session</h2>
+      <Facts
+        small
+        items={[
+          { label: "Tokens in", value: tokens((r) => r.inputTokens) },
+          { label: "Tokens out", value: tokens((r) => r.outputTokens) },
+          { label: "Cache hit rate", value: records.length === 0 ? "—" : rateText(cache), hint: records.length === 0 ? undefined : silence(cache) },
+        ]}
+      />
+      {waiting > 0 && (
+        <p className="sub">
+          {fmtInt(waiting)} {waiting === 1 ? "reply has" : "replies have"} no usage record yet and {waiting === 1 ? "is" : "are"} not in these.
+        </p>
+      )}
+    </>
+  );
+}

@@ -7,7 +7,7 @@ import { LIVE, fakeApi, never } from "../test-helpers";
 import { Chat, greeting } from "./Chat";
 
 const RECORD: RequestRecord = {
-  id: "e1", model: "small", status: 200, outcome: "completed", inputTokens: 5, outputTokens: 1234, costUSD: 0.0000123,
+  id: "e1", model: "small", status: 200, outcome: "completed", inputTokens: 5, outputTokens: 1234, cachedInputTokens: 4, costUSD: 0.0000123,
   startedAt: "2026-12-28T00:00:00Z", endedAt: "2026-12-28T00:00:01Z", traceId: null,
 };
 
@@ -95,6 +95,23 @@ describe("Chat", () => {
     expect(getRequestUsage).toHaveBeenCalledTimes(asked);
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     expect(getRequestUsage).toHaveBeenCalledTimes(asked + 1);
+  });
+
+  // Mutations that turn it red: keep a reply's records to the reply; leave the session as it was after New chat.
+  it("adds up the session from the replies' usage records and starts anew with a new chat", async () => {
+    const d = driver();
+    render(<Chat api={d.api} />);
+    const session = async (label: string) => within(await screen.findByRole("complementary", { name: "Usage" })).getByText(label).parentElement as HTMLElement;
+    for (const [text, id] of [["first", "console-1"], ["second", "console-2"]] as const) {
+      await say(text);
+      d.start(id);
+      await d.end(COMPLETE);
+    }
+    await waitFor(async () => expect(await session("Tokens out")).toHaveTextContent("2,468"));
+    expect(await session("Tokens in")).toHaveTextContent("10");
+    expect(await session("Cache hit rate")).toHaveTextContent("80%the count is in all 2 records");
+    await userEvent.click(screen.getByRole("button", { name: "New chat" }));
+    expect(await session("Tokens out")).toHaveTextContent("Tokens out—");
   });
 
   it("says that tokens were not counted and that a model has no price, and shows no zero", async () => {

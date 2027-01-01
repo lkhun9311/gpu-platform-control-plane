@@ -137,6 +137,7 @@ const SAMPLE_RECORD: RequestRecord = {
   outcome: "completed",
   inputTokens: 21,
   outputTokens: 34,
+  cachedInputTokens: 16,
   costUSD: 0.0000089,
   startedAt: "2026-12-04T09:59:58Z",
   endedAt: "2026-12-04T10:00:00Z",
