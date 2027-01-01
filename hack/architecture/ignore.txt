@@ -12,8 +12,10 @@ tf:bootstrap/aws_s3_bucket_policy	a setting of the drawn state bucket
 crd:GPUQuotaPolicy#spec.gpuClass	a label for reports, not a path
 crd:GPUQuotaPolicy#spec.maxOpenRequests	a second source of the cap the drawn in-flight step applies
 crd:GPUQuotaPolicy#spec.maxOutputTokens	a check on the request inside the drawn gateway, which adds no path
+crd:GPUQuotaPolicy#spec.tokensPerMinute	a second limit in the drawn rate limit step, on the same store
 crd:GPUQuotaPolicy#status.maxOpenRequests	repeats the spec field, for the generation the controller read
 crd:GPUQuotaPolicy#status.maxOutputTokens	repeats the spec field, for the generation the controller read
+crd:GPUQuotaPolicy#status.tokensPerMinute	repeats the spec field, for the generation the controller read
 crd:GPUQuotaPolicy#status.lastTransitionTime	bookkeeping every status carries
 crd:GPUQuotaPolicy#status.observedGeneration	bookkeeping every status carries
 crd:GpuSharingBenchmark#spec.gpuClass	a label for reports, not a path
@@ -101,6 +103,7 @@ go:internal/gateway/prospective.go	an admission arm of a study
 go:internal/gateway/replicabound.go	a limit on the requests one replica holds, a part of the drawn gateway
 go:internal/gateway/requestlog.go	the lines the gateway logs of each request, which take no path of their own
 go:internal/gateway/tenantcaps.go	reads the caps of the drawn policy; the drawn in-flight step applies the one on open requests
+go:internal/gateway/tokenlimit.go	the token rate of the drawn policy, on the drawn rate limit store
 go:internal/gateway/weighted.go	the release in weighted steps, which only an operator starts; it is drawn when the control API calls it
 go:internal/gateway/requestrecord.go	a per-request log of the studies, off by default
 go:internal/gateway/resend.go	a second attempt at the drawn forwarding when the first stays silent, off by default

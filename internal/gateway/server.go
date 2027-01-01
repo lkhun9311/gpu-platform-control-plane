@@ -107,6 +107,8 @@ type Server struct {
 	buckets *bucketRegistry
 	// limiter, when set, decides in place of buckets; it is the shared store InitSharedRateLimiter installs.
 	limiter RateLimiter
+	// tokens keeps the token budgets on the same store as the request buckets; while it is nil a tenant with a token rate is refused.
+	tokens TokenLimiter
 	// sharedStore is true when the rate limit is shared through Redis, which is the declaration that more than one replica may run.
 	// It is what makes the gateway refuse the per-process features those replicas would each apply on their own.
 	sharedStore bool
@@ -272,14 +274,17 @@ func (s *Server) markReady() { s.ready.Store(true) }
 // MarkReady is the exported entry point for the binary to flip readiness after the cache's first sync.
 func (s *Server) MarkReady() { s.markReady() }
 
-// InitRateLimiter installs the per-tenant token bucket registry.
+// InitRateLimiter installs the per-tenant token bucket registry, and the token budgets beside it.
 //
 // Why this method exists.
 //
 // Both the buckets field and bucketRegistry are unexported, so cmd/gateway/main.go cannot populate them via a struct literal.
 //
 // Keeping the type unexported means the bucket internals can change without touching the assembly code.
-func (s *Server) InitRateLimiter() { s.buckets = newBucketRegistry() }
+func (s *Server) InitRateLimiter() {
+	s.buckets = newBucketRegistry()
+	s.tokens = newTokenBudgets()
+}
 
 // InitSharedRateLimiter installs the Redis store every replica shares, and returns the function that closes its pool.
 // It does not contact Redis, so a gateway starting during an outage serves by the failure policy rather than not at all.
@@ -289,6 +294,7 @@ func (s *Server) InitSharedRateLimiter(cfg RedisRateLimitConfig) (func() error, 
 		return nil, err
 	}
 	s.useSharedLimiter(l)
+	s.tokens = l
 	return l.Close, nil
 }
 
@@ -624,6 +630,9 @@ func (s *Server) settlePriority(w http.ResponseWriter, r *http.Request, tr *requ
 	return nil
 }
 
+// codeRateLimitUnavailable refuses a request whose tenant's rate could not be read from the store.
+const codeRateLimitUnavailable = "rate_limit_unavailable"
+
 // takeRateToken takes a token from the tenant's bucket, or answers the refusal and returns false.
 // It is a step of chatCompletions kept in its own function so the handler stays under the complexity bound.
 //
@@ -649,7 +658,7 @@ func (s *Server) takeRateToken(ctx context.Context, rs *requestSpan, w http.Resp
 		log.FromContext(ctx).Error(err, "rate limit could not be decided; refusing")
 		w.Header().Set("Retry-After", "1")
 		requests.WithLabelValues(tenant, "", strconv.Itoa(http.StatusServiceUnavailable)).Inc()
-		writeJSONErrorCode(w, http.StatusServiceUnavailable, "rate_limit_unavailable",
+		writeJSONErrorCode(w, http.StatusServiceUnavailable, codeRateLimitUnavailable,
 			"the shared rate limit store is unavailable and this gateway refuses rather than serving unmetered")
 		return false
 	}
@@ -1043,13 +1052,20 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.refuseAdmission(w, tenant, meta.Model, reason)
 		return
 	}
-	// Who serves is settled and the in-flight slot is taken here, the last two places a request can be refused.
+	// Who serves is settled and the in-flight slot is taken here, and the token budget is asked while it is held, the last places a request can be refused.
 	pl, lease, ok := s.placeAndReserve(rs, w, r, newGrant(targets, pinnedToHead(res, reason)), tenant, meta.Model, s.openCap(tenant, policy))
 	// Both run on every way out, the pick last: one that was finished below is left as it is.
 	defer pl.abandon()
 	defer lease.Release()
+	// Read once here, after every wait, so the question, the count and the charge agree on whether the tenant has a rate.
+	rate := s.tokenRateNow(ctx, tenant, tokenRateOf(policy))
+	// A token rate is charged with the engine's count, which has to be asked for and read also when no ledger is kept.
+	ut = ut.metered(rate.PerMinute)
+	// Runs before the slot above is given back, and also when the response ends in a panic.
+	defer s.chargeTokens(ctx, ut, tenant, rate)
+	ok = ok && s.holdToTokenRate(rs, w, tenant, meta.Model, rate)
 	if !ok {
-		// The picker or the in-flight cap refused, so no backend is asked and the head's bucket gets its tokens back.
+		// The picker, the in-flight cap or the token rate refused, so no backend is asked and the head's bucket gets its tokens back.
 		// A reservation needs nothing here, because the deferred release above already returns it.
 		refundAdmission(admitter, meta, targets[0], reason, start)
 		return

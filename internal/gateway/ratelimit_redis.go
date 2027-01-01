@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -77,6 +78,11 @@ func (c RedisRateLimitConfig) Validate() error {
 	}
 	if c.KeyPrefix == "" {
 		return errors.New("the redis rate limit store needs a key prefix")
+	}
+	// Without the colon, the request bucket of a tenant whose name starts with ".tokens:" is another tenant's token budget.
+	if !strings.HasSuffix(c.KeyPrefix, ":") {
+		return fmt.Errorf("the redis rate limit key prefix %q must end in a colon, which keeps request buckets and token budgets apart: use %q",
+			c.KeyPrefix, c.KeyPrefix+":")
 	}
 	if c.Timeout <= 0 {
 		return fmt.Errorf("the redis rate limit timeout must be above zero, got %s", c.Timeout)
@@ -161,6 +167,8 @@ type redisLimiter struct {
 	policy  RedisFailurePolicy
 	// local decides under the local policy while Redis cannot, with the memory store's own code.
 	local *bucketRegistry
+	// localTokens is local for the token budgets.
+	localTokens *tokenBudgets
 	// mu guards the breaker's state, so Decide reads it whole and a call's result changes it whole.
 	mu sync.Mutex
 	// openUntil is the time before which this replica does not call Redis, the breaker after a failure.
@@ -206,12 +214,13 @@ func newRedisLimiter(cfg RedisRateLimitConfig) (*redisLimiter, error) {
 	// Created on the first fallback instead, it would be first scraped already at 1, and rate over it reads 0.
 	redisDegraded.WithLabelValues(string(cfg.FailurePolicy))
 	return &redisLimiter{
-		client:   client,
-		prefix:   cfg.KeyPrefix,
-		timeout:  cfg.Timeout,
-		policy:   cfg.FailurePolicy,
-		local:    newBucketRegistry(),
-		cooldown: redisBreakerCooldown,
+		client:      client,
+		prefix:      cfg.KeyPrefix,
+		timeout:     cfg.Timeout,
+		policy:      cfg.FailurePolicy,
+		local:       newBucketRegistry(),
+		localTokens: newTokenBudgets(),
+		cooldown:    redisBreakerCooldown,
 	}, nil
 }
 
@@ -224,42 +233,55 @@ func (l *redisLimiter) Decide(ctx context.Context, tenant string, rl *platformv1
 	if rl == nil {
 		return true, 0, nil
 	}
+	res, err := l.runDecision(ctx, tokenBucketScript, l.prefix+tenant,
+		strconv.FormatInt(int64(rl.RequestsPerMinute), 10), strconv.FormatInt(int64(rl.Burst), 10))
+	switch {
+	case err != nil:
+		return false, 0, err
+	case res == nil:
+		return l.degraded(tenant, rl)
+	}
+	return res[0] == 1, time.Duration(res[1]) * time.Microsecond, nil
+}
+
+// runDecision runs a deciding script on one key and returns its two values, or nil when the failure policy has to decide.
+// An error is the caller leaving, which decides nothing.
+func (l *redisLimiter) runDecision(ctx context.Context, script *redis.Script, key string, args ...any) ([]int64, error) {
 	gen, open := l.admit()
-	// The span is the gateway's rate_limit stage, so a slow or refused decision says which store made it and whether the breaker had already given up on Redis.
+	// The span is the gateway's step for this limit, so a slow or refused decision says which store made it and whether the breaker had already given up on Redis.
 	span := trace.SpanFromContext(ctx)
 	span.SetAttributes(attribute.String("ratelimit.store", "redis"), attribute.Bool("ratelimit.breaker_open", open))
 	if open {
 		span.SetAttributes(attribute.String("ratelimit.decided_by", l.decidedWithoutRedis()))
-		return l.degraded(tenant, rl)
+		return nil, nil
 	}
 	callCtx, cancel := context.WithTimeout(ctx, l.timeout)
 	defer cancel()
 	start := time.Now()
-	res, err := tokenBucketScript.Run(callCtx, l.client, []string{l.prefix + tenant},
-		strconv.FormatInt(int64(rl.RequestsPerMinute), 10), strconv.FormatInt(int64(rl.Burst), 10)).Int64Slice()
+	res, err := script.Run(callCtx, l.client, []string{key}, args...).Int64Slice()
 	redisSeconds.Observe(time.Since(start).Seconds())
 	if err != nil {
 		// A caller that left is not a Redis failure, and tripping the breaker on it would degrade every other tenant.
 		if ctx.Err() != nil {
-			return false, 0, ctx.Err()
+			return nil, ctx.Err()
 		}
 		redisErrors.Inc()
 		l.trip(ctx, gen, err)
 		// The kind only, because a Redis error names the store's address (review of #741).
 		span.SetAttributes(attribute.String("error.type", tracing.ErrorType(err)))
 		span.SetAttributes(attribute.String("ratelimit.decided_by", l.decidedWithoutRedis()))
-		return l.degraded(tenant, rl)
+		return nil, nil
 	}
 	if len(res) != 2 {
 		// Only a different script could answer this, so it is a fault in this binary and is treated as Redis failing.
 		redisErrors.Inc()
-		l.trip(ctx, gen, fmt.Errorf("token bucket script returned %d values, want 2", len(res)))
+		l.trip(ctx, gen, fmt.Errorf("rate limit script returned %d values, want 2", len(res)))
 		span.SetAttributes(attribute.String("ratelimit.decided_by", l.decidedWithoutRedis()))
-		return l.degraded(tenant, rl)
+		return nil, nil
 	}
 	l.answered(ctx, gen)
 	span.SetAttributes(attribute.String("ratelimit.decided_by", "redis"))
-	return res[0] == 1, time.Duration(res[1]) * time.Microsecond, nil
+	return res, nil
 }
 
 // decidedWithoutRedis names what decides while Redis cannot: the replica's own bucket under local, or nothing under closed.

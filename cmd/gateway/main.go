@@ -257,7 +257,8 @@ func main() {
 	flag.StringVar(&rateLimit.caFile, "rate-limit-redis-ca-file", "",
 		"redis store: PEM file of the CAs that may sign the Redis certificate; empty uses the system's. Needs --rate-limit-redis-tls.")
 	flag.StringVar(&rateLimit.redis.KeyPrefix, "rate-limit-redis-key-prefix", gateway.DefaultRedisKeyPrefix,
-		"redis store: prefix of every tenant's key; the tenant name follows it.")
+		"redis store: prefix of every tenant's request bucket; the tenant name follows it. Must end in a colon. Token budgets "+
+			"are kept under the same prefix with .tokens before that colon, so no other prefix on this Redis may begin with either.")
 	flag.DurationVar(&rateLimit.redis.Timeout, "rate-limit-redis-timeout", gateway.DefaultRedisTimeout,
 		"redis store: bound on one call, dial included; a call past it is a Redis failure.")
 	flag.StringVar((*string)(&rateLimit.redis.FailurePolicy), "rate-limit-redis-failure-policy", string(gateway.RedisFailureLocal),
@@ -905,6 +906,7 @@ type inflightFlags struct {
 // A deployment that moved its rate limit keys to share a Redis with another has said it shares one, and left at the
 // default the in-flight keys of both would still be one set of slots.
 // A prefix that begins the other could make a tenant's key of one store read as a key of the other.
+// The rate limit has two, one for the request buckets and one for the token budgets.
 func checkInflightKeyPrefix(rateLimitPrefix, inflightPrefix string) error {
 	if inflightPrefix == "" {
 		return errors.New("--tenant-inflight-redis-key-prefix must not be empty")
@@ -913,9 +915,11 @@ func checkInflightKeyPrefix(rateLimitPrefix, inflightPrefix string) error {
 		return fmt.Errorf("--rate-limit-redis-key-prefix is %q, so set --tenant-inflight-redis-key-prefix too: "+
 			"at its default every deployment on this Redis would share in-flight slots", rateLimitPrefix)
 	}
-	if strings.HasPrefix(rateLimitPrefix, inflightPrefix) || strings.HasPrefix(inflightPrefix, rateLimitPrefix) {
-		return fmt.Errorf("--tenant-inflight-redis-key-prefix %q and --rate-limit-redis-key-prefix %q overlap", inflightPrefix,
-			rateLimitPrefix)
+	for _, used := range []string{rateLimitPrefix, gateway.TokenKeyPrefix(rateLimitPrefix)} {
+		if strings.HasPrefix(used, inflightPrefix) || strings.HasPrefix(inflightPrefix, used) {
+			return fmt.Errorf("--tenant-inflight-redis-key-prefix %q overlaps %q, which --rate-limit-redis-key-prefix %q puts keys under",
+				inflightPrefix, used, rateLimitPrefix)
+		}
 	}
 	return nil
 }
