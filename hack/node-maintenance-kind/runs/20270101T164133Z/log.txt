@@ -1,0 +1,198 @@
+
+===== 0. preflight (16:41:33) =====
+commit=099fdc79b8a166ec44041d5c042cfe5dfc53c839
+settle=60s interval=2s max-nodes-out=1
+
+===== 1. the image (16:41:33) =====
+> Task :checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :protobufDummy UP-TO-DATE
+> Task :extractIncludeProto UP-TO-DATE
+> Task :extractProto UP-TO-DATE
+> Task :generateProto UP-TO-DATE
+> Task :processProtoResources UP-TO-DATE
+> Task :processResources UP-TO-DATE
+> Task :copyOtelAgent UP-TO-DATE
+> Task :compileKotlin
+> Task :compileJava
+> Task :classes
+> Task :resolveMainClassName
+> Task :bootJar
+
+[Incubating] Problems report is available at: file://<home>/workspace/temp/runs/node-maint/services/control-api/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.8.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 994ms
+10 actionable tasks: 4 executed, 6 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.8.0/userguide/configuration_cache_enabling.html
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  138.4MB
+Step 1/7 : FROM eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b
+ ---> 29a28010cbba
+Step 2/7 : RUN useradd --system --uid 65532 control-api
+ ---> Using cache
+ ---> 055afb8db448
+Step 3/7 : COPY build/libs/control-api-0.1.0.jar /app/control-api.jar
+ ---> f98a35cadeee
+Step 4/7 : COPY build/otel/opentelemetry-javaagent.jar /app/otel/opentelemetry-javaagent.jar
+ ---> 9cd7a7d961fb
+Step 5/7 : USER 65532
+ ---> Running in 092dd5042a71
+ ---> Removed intermediate container 092dd5042a71
+ ---> 29d0ba78c0f3
+Step 6/7 : EXPOSE 8080 9090
+ ---> Running in 358157aa594c
+ ---> Removed intermediate container 358157aa594c
+ ---> 5d2de639cc08
+Step 7/7 : ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/control-api.jar"]
+ ---> Running in 3d36c3acdcab
+ ---> Removed intermediate container 3d36c3acdcab
+ ---> e1080cdac535
+[Warning] One or more build-args [TARGETARCH] were not consumed
+Successfully built e1080cdac535
+Successfully tagged control-api:node-maintenance-kind
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  2.048kB
+Step 1/2 : FROM busybox:1.37.0
+ ---> a7dbc319b143
+Step 2/2 : LABEL rehearsal=node-maintenance
+ ---> Using cache
+ ---> 3f06a77b7aaa
+Successfully built 3f06a77b7aaa
+Successfully tagged sleeper:node-maintenance-kind
+
+===== 2. the cluster (16:41:40) =====
+Creating cluster "node-maintenance" ...
+ • Ensuring node image (kindest/node:v1.35.8) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.35.8) 🖼️
+ • Preparing nodes 📦 📦 📦 📦   ...
+ ✓ Preparing nodes 📦 📦 📦 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Joining worker nodes 🚜  ...
+ ✓ Joining worker nodes 🚜
+Set kubectl context to "kind-node-maintenance"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-node-maintenance
+
+Have a question, bug, or feature request? Let us know! https://kind.sigs.k8s.io/#community 🙂
+node-maintenance-worker3
+node-maintenance-worker
+node-maintenance-worker2
+node-maintenance-control-plane
+Image: "control-api:node-maintenance-kind" with ID "sha256:e1080cdac535525507dec9d63687bbbd17598a202cf8c63832b01c2b1c764d2c" not yet present on node "node-maintenance-worker3", loading...
+Image: "control-api:node-maintenance-kind" with ID "sha256:e1080cdac535525507dec9d63687bbbd17598a202cf8c63832b01c2b1c764d2c" not yet present on node "node-maintenance-worker", loading...
+Image: "control-api:node-maintenance-kind" with ID "sha256:e1080cdac535525507dec9d63687bbbd17598a202cf8c63832b01c2b1c764d2c" not yet present on node "node-maintenance-worker2", loading...
+Image: "control-api:node-maintenance-kind" with ID "sha256:e1080cdac535525507dec9d63687bbbd17598a202cf8c63832b01c2b1c764d2c" not yet present on node "node-maintenance-control-plane", loading...
+Image: "sleeper:node-maintenance-kind" with ID "sha256:3f06a77b7aaa34af2bc133cf5df02866803161755c6110f6947e75f56161ff57" not yet present on node "node-maintenance-worker3", loading...
+Image: "sleeper:node-maintenance-kind" with ID "sha256:3f06a77b7aaa34af2bc133cf5df02866803161755c6110f6947e75f56161ff57" not yet present on node "node-maintenance-worker", loading...
+Image: "sleeper:node-maintenance-kind" with ID "sha256:3f06a77b7aaa34af2bc133cf5df02866803161755c6110f6947e75f56161ff57" not yet present on node "node-maintenance-worker2", loading...
+Image: "sleeper:node-maintenance-kind" with ID "sha256:3f06a77b7aaa34af2bc133cf5df02866803161755c6110f6947e75f56161ff57" not yet present on node "node-maintenance-control-plane", loading...
+node/node-maintenance-worker patched
+node/node-maintenance-worker2 patched
+node/node-maintenance-worker3 patched
+
+===== 3. what runs on the workers (16:42:05) =====
+namespace/work created
+deployment.apps/web created
+poddisruptionbudget.policy/web created
+pod/bare created
+Waiting for deployment "web" rollout to finish: 0 of 6 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 1 of 6 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 2 of 6 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 3 of 6 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 4 of 6 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 5 of 6 updated replicas are available...
+deployment "web" successfully rolled out
+pod/bare condition met
+
+===== 4. the policy, then the rights, then the control API (16:42:13) =====
+namespace/control-api created
+validatingadmissionpolicy.admissionregistration.k8s.io/node-maintenance created
+validatingadmissionpolicybinding.admissionregistration.k8s.io/node-maintenance created
+clusterrole.rbac.authorization.k8s.io/control-api-node-maintenance created
+clusterrolebinding.rbac.authorization.k8s.io/control-api-node-maintenance created
+node/node-maintenance-worker3 unlabeled
+secret/control-api-db created
+secret/usage-token created
+secret/control-api-grpc-tls created
+secret/control-api-config created
+namespace/no-gateway created
+Warning: resource namespaces/control-api is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.
+namespace/control-api configured
+serviceaccount/control-api created
+role.rbac.authorization.k8s.io/control-api-key-writer created
+rolebinding.rbac.authorization.k8s.io/control-api-key-writer created
+service/control-api created
+service/control-api-metrics created
+service/postgres created
+persistentvolumeclaim/postgres created
+deployment.apps/control-api created
+deployment.apps/postgres created
+Waiting for deployment "postgres" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are available...
+deployment "postgres" successfully rolled out
+Waiting for deployment "control-api" rollout to finish: 0 of 1 updated replicas are available...
+deployment "control-api" successfully rolled out
+
+===== 5. two requests, one node at a time (16:42:50) =====
+
+===== 6. the service is killed in the drain (16:42:54) =====
+Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
+pod "control-api-86bc9ff84c-xt892" force deleted from control-api namespace
+pod "bare" deleted from work namespace
+Waiting for deployment "control-api" rollout to finish: 0 of 1 updated replicas are available...
+deployment "control-api" successfully rolled out
+node/node-maintenance-worker untainted
+deployment.apps/web scaled
+Waiting for deployment "web" rollout to finish: 6 out of 9 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 6 of 9 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 7 of 9 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 8 of 9 updated replicas are available...
+deployment "web" successfully rolled out
+
+===== 7. the kubelet is down when the work is called done (16:43:05) =====
+{"id":"6542c02a-20bd-47c0-8a1c-196a48d2de0a","node":"node-maintenance-worker","phase":"VERIFYING","phaseAt":"2027-01-01T16:43:05.905119Z","blockedBy":"","reason":"driver update","expectedGpus":4,"requestedBy":"root","requestedAt":"2027-01-01T16:42:50.350632Z"}not_ready_after_seconds=47
+node/node-maintenance-worker condition met
+node/node-maintenance-worker patched
+node/node-maintenance-worker patched
+node/node-maintenance-worker tainted
+node/node-maintenance-worker untainted
+returned_after_seconds=65
+
+===== 8. two replicas, a budget that holds, and a cancel (16:45:01) =====
+deployment.apps/control-api scaled
+Waiting for deployment "control-api" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "control-api" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "control-api" rollout to finish: 1 of 2 updated replicas are available...
+deployment "control-api" successfully rolled out
+{"id":"62699bd7-3f29-4bf4-9c89-981b86606a2d","node":"node-maintenance-worker2","phase":"VERIFYING","phaseAt":"2027-01-01T16:45:12.642905Z","blockedBy":"","reason":"driver update","expectedGpus":4,"requestedBy":"root","requestedAt":"2027-01-01T16:42:50.375331Z"}poddisruptionbudget.policy/web patched
+{"id":"2006a43c-927b-4441-bb67-94b173332e7e","node":"node-maintenance-worker3","phase":"CANCELLING","phaseAt":"2027-01-01T16:46:16.368778Z","blockedBy":"","reason":"memory","expectedGpus":4,"requestedBy":"root","requestedAt":"2027-01-01T16:45:05.461998Z"}poddisruptionbudget.policy/web patched
+
+===== 9. a node that is made again (16:46:18) =====
+node "node-maintenance-worker3" deleted
+
+===== 10. what the cluster refuses the service's account (16:46:40) =====
+739beb251e82d73b046ef8266a842147537b05dd4b038ac7e7a9c1ddded584ba
+78e0d5b4c38e5f6802c76c91337f8bc142248778ade805cb0348e586b5916329
+8e2ee583573ab021c38d45cd16e7d5ed1e6e1c0410395f033f6da835f58dd725
+a6ee46cbc69288ba4bdd935ef13433e957f82259bc132995de7904cbf927eee2
+
+36 passed, 0 failed; hack/node-maintenance-kind/runs/20270101T164133Z
