@@ -173,12 +173,19 @@ EOF
 k -n "$CNS" create secret generic control-api-config --from-file=application.yaml="$WORK/application.yaml" >>"$LOG" 2>&1 || die "config"
 # The key writer's Role is for a gateway's namespace, which this cluster does not have, so the Secret is not written either.
 k create namespace no-gateway >>"$LOG" 2>&1
-sed -e "s/GATEWAY_NS/no-gateway/g" -e "s/control-api:TAG/control-api:$TAG/" services/control-api/deploy/kind.yaml >"$WORK/deploy.yaml" || die "manifests"
-k apply -f "$WORK/deploy.yaml" >>"$LOG" 2>&1 || die "control API"
-k -n "$CNS" set env deploy/control-api CONTROL_API_KEY_SNAPSHOT_ENABLED=false >>"$LOG" 2>&1 || die "snapshot off"
-for d in postgres control-api; do
-  k -n "$CNS" patch deploy "$d" --type=merge -p '{"spec":{"template":{"spec":{"nodeSelector":{"node-role.kubernetes.io/control-plane":""},"tolerations":[{"key":"node-role.kubernetes.io/control-plane","operator":"Exists"}]}}}}' >>"$LOG" 2>&1 || die "place $d"
-done
+mkdir "$WORK/deploy"
+sed -e "s/GATEWAY_NS/no-gateway/g" -e "s/control-api:TAG/control-api:$TAG/" \
+  -e '/CONTROL_API_KEY_SNAPSHOT_ENABLED/s/"true"/"false"/' services/control-api/deploy/kind.yaml >"$WORK/deploy/deploy.yaml" || die "manifests"
+# Placed before the first Pod exists, because the database's volume stays on the node where that one started.
+cat >"$WORK/deploy/kustomization.yaml" <<EOF
+resources: [deploy.yaml]
+patches:
+  - target: {kind: Deployment}
+    patch: |
+      - {op: add, path: /spec/template/spec/nodeSelector, value: {node-role.kubernetes.io/control-plane: ""}}
+      - {op: add, path: /spec/template/spec/tolerations, value: [{key: node-role.kubernetes.io/control-plane, operator: Exists}]}
+EOF
+k apply -k "$WORK/deploy" >>"$LOG" 2>&1 || die "control API"
 for d in postgres control-api; do k -n "$CNS" rollout status "deploy/$d" --timeout=300s >>"$LOG" 2>&1 || die "$d rollout"; done
 until_is 60 '"UP"' curl -s "$API/readyz" || die "not ready"
 
