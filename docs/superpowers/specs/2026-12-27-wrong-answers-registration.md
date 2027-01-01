@@ -280,7 +280,7 @@ May not be claimed:
 - The 2 s and 10 s after which connections are left again are margins and not measurements.
 - `t0` is the first reading that shows Ready, up to about a second after the change, so the wrong answers are slightly undercounted.
 - The time to detection includes the control API's 5 s between checks and the client's way through a port-forward.
-- The client's clock and the runner's are two clocks, held to 2 s of each other by one exchange in each cell.
+- The client's clock and the runner's are two clocks, held to 2 s of each other by the tightest exchange of each cell.
 - The replica in `cut` is ended by a forced deletion, which stands for a crash and not for a drain.
 - vLLM could give another text under another batch; such an answer is unknown, and over 1% of them ends the study.
 
@@ -413,3 +413,29 @@ The engine's Pod existed, and the tenant's quota still counted no GPU 8 s later,
 The check read the quota once, so it could not tell a late count from a missing one.
 It now waits up to 330 s for the count and refuses the session when it does not come, which raises the smallest `TTL_MINUTES` from 488 to 493.
 No cell ran, so nothing the predictions rest on was seen.
+
+## The sixth attempt, 2027-01-01
+
+It bought two g5.xlarge On-Demand nodes, ran six of the 24 cells and stopped at the first no result, as registered.
+
+| Cell | First repetition |
+|---|---|
+| `stale` | holds |
+| `cut` | holds |
+| `rollback` | holds |
+| `stale-acted` | holds |
+| `clean-release` | holds |
+| `rollback-acted` | no result: the client's clock may be 2.2 s from the runner's |
+
+None of the seven predictions is decided by it, because each needs its three repetitions.
+
+The sixth cell is a defect of the measurement.
+The distance of the two clocks was bounded by one exchange with the client, and that bound can be no tighter than the exchange is long.
+The five cells before it had bounds of 0.5 to 0.7 s, and this exchange took over 2 s.
+Other work was started on the runner's machine in the same minutes, which may be why it was slow.
+One slow answer could therefore end a study whose clocks were fine.
+
+One rule changed after that cell was seen, and before any further one: the exchange is repeated for up to 10 s until a bound is 1 s or less, and the tightest bound is kept.
+Each exchange is a bound of its own, so the tightest is as true as the first was.
+The limit of 2 s, the cells, the predictions and the scorer are unchanged, and the verdict of the sixth cell stays no result.
+The next attempt starts again from the first repetition, and no cell of this one is added to it.
