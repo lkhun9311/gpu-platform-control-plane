@@ -5,7 +5,7 @@
 #   bash hack/test/check-serve-rehearse.sh
 #
 # The quota controller counts a Pod some time after it was created, and one reading ended a paid session on a count that was only late.
-# The other checks of serve-rehearse fail here, because the stub answers none of them, so each case reads only the quota's line.
+# The later checks of serve-rehearse fail here, because the stub answers none of them, so each case reads only the lines of the Pod and its quota.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 
@@ -27,7 +27,12 @@ case "$*" in
     total=$(wc -l <"$STUB_DIR/answers")
     sed -n "$((n < total ? n : total))p" "$STUB_DIR/answers" | tr -d '\n'
     ;;
-  *"get pod -l"*) echo '{"items":[{"metadata":{"name":"engine","uid":"u1"},"status":{"phase":"Pending"}}]}' ;;
+  *"get pod -l"*)
+    uid=u1
+    [[ ! -s "$STUB_DIR/replaced" || ! -s "$STUB_DIR/reads" ]] || uid=$(cat "$STUB_DIR/replaced")
+    echo '{"items":[{"metadata":{"name":"engine","uid":"'"$uid"'"},"status":{"phase":"Pending"}}]}'
+    ;;
+  *"get pod engine"*) cat "$STUB_DIR/pod" 2>/dev/null || echo "u1|Pending|0/2 nodes match Pod's node affinity/selector" ;;
   *) exit 97 ;;
 esac
 EOF
@@ -40,6 +45,9 @@ run_case() {
   local dir="$work/$1" wait="$2"
   shift 2
   mkdir -p "$dir"
+  # REPLACED is the uid the engine has once the quota was read, and POD what its own record says then.
+  printf '%s' "${REPLACED:-}" >"$dir/replaced"
+  [[ -z "${POD:-}" ]] || printf '%s' "$POD" >"$dir/pod"
   printf '%s\n' "$@" >"$dir/answers"
   : >"$dir/reads"
   PATH="$work/bin:$PATH" CONTEXT=stub-ctx EXDIR="$dir" WAIT_SERVE_SYNC=1 WAIT_SERVE_CHARGED="$wait" STUB_DIR="$dir" \
@@ -62,5 +70,17 @@ if says unreadable "$NOT_CHARGED 2s (used=unreadable)"; then ok "a quota that ca
 
 run_case more 2 2
 if says more "$NOT_CHARGED 2s (used=2)"; then ok "a quota charged with more than the one engine is refused"; else bad "a count of 2 was not refused: $(tail -5 "$work/more/out.txt")"; fi
+
+PENDING="ok   Pending for node affinity"
+if says late "$PENDING"; then ok "the scheduling of the engine that was charged is read"; else bad "the Pod was not read: $(tail -5 "$work/late/out.txt")"; fi
+
+REPLACED=u2 run_case replaced 30 0 1
+if says replaced "FAIL the engine Pod engine (uid u1) is not the one engine Pod any more" && ! says replaced "$CHARGED" && ! says replaced "$PENDING"; then ok "a count that may be a replacement's is refused"; else bad "a replaced engine was not refused: $(tail -5 "$work/replaced/out.txt")"; fi
+
+POD="u2|Pending|node affinity" run_case renamed 2 1
+if says renamed "FAIL expected Pending for node affinity" && ! says renamed "$PENDING"; then ok "the state of another Pod of the same name is not taken"; else bad "another Pod's state was taken: $(tail -5 "$work/renamed/out.txt")"; fi
+
+POD="u1|Running|" run_case started 2 1
+if says started "FAIL expected Pending for node affinity, got phase=Running"; then ok "an engine that was scheduled during the wait is refused"; else bad "a scheduled engine was not refused: $(tail -5 "$work/started/out.txt")"; fi
 
 ((fails == 0)) || { echo "$fails check(s) failed"; exit 1; }
