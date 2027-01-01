@@ -371,10 +371,10 @@ var _ = Describe("GPUQuotaPolicy Controller", func() {
 
 		// Mutations that turn this red: leave reportServingCaps out of either status path, or let it keep a cap the spec no longer has.
 		It("reports the serving caps, also while Degraded, and drops one that is removed", func() {
-			setCaps := func(output, open int32) {
+			setCaps := func(output, open, tokens int32) {
 				got := &platformv1.GPUQuotaPolicy{}
 				Expect(k8sClient.Get(ctx, key, got)).To(Succeed())
-				got.Spec.MaxOutputTokens, got.Spec.MaxOpenRequests = output, open
+				got.Spec.MaxOutputTokens, got.Spec.MaxOpenRequests, got.Spec.TokensPerMinute = output, open, tokens
 				Expect(k8sClient.Update(ctx, got)).To(Succeed())
 				reconcileUntilSteady()
 			}
@@ -384,19 +384,25 @@ var _ = Describe("GPUQuotaPolicy Controller", func() {
 				Expect(got.Status.ObservedGeneration).To(Equal(got.Generation))
 				return got.Status
 			}
-			setCaps(512, 4)
+			setCaps(512, 4, 6000)
 			Expect(status().MaxOutputTokens).To(Equal(int32(512)))
 			Expect(status().MaxOpenRequests).To(Equal(int32(4)))
+			Expect(status().TokensPerMinute).To(Equal(int32(6000)))
 
 			By("taking the ResourceQuota away from the policy, which degrades it")
 			rq := &corev1.ResourceQuota{}
 			Expect(k8sClient.Get(ctx, rqKey, rq)).To(Succeed())
 			rq.OwnerReferences = nil
 			Expect(k8sClient.Update(ctx, rq)).To(Succeed())
-			setCaps(0, 2)
+			setCaps(0, 2, 0)
 			Expect(status().Phase).To(Equal(phaseDegraded))
 			Expect(status().MaxOutputTokens).To(BeZero())
 			Expect(status().MaxOpenRequests).To(Equal(int32(2)))
+			Expect(status().TokensPerMinute).To(BeZero())
+
+			By("setting the token rate while it is Degraded")
+			setCaps(0, 2, 90)
+			Expect(status().TokensPerMinute).To(Equal(int32(90)))
 		})
 
 		// A cap of 0 reads as none allowed and would be stored as no cap, so the API refuses it.
@@ -412,6 +418,7 @@ var _ = Describe("GPUQuotaPolicy Controller", func() {
 			Entry("no output", "maxOutputTokens", int64(0)),
 			Entry("no open request", "maxOpenRequests", int64(0)),
 			Entry("negative open requests", "maxOpenRequests", int64(-1)),
+			Entry("no tokens per minute", "tokensPerMinute", int64(0)),
 		)
 
 		It("round-trips the optional rateLimit", func() {
