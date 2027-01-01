@@ -16,6 +16,7 @@ import dataclasses
 import datetime
 import glob
 import json
+import math
 import os
 import re
 import sys
@@ -166,9 +167,13 @@ def complete(meta, cell, lines, watch):
 
 def count(value):
     """How many lines the store said it held of all tenants."""
-    if not isinstance(value, dict) or not all(type(n) in (int, float) and n >= 0 for n in value.values()):
+    if not isinstance(value, dict) or not all(finite(n) and n >= 0 for n in value.values()):
         raise NoResult("an answer of the store has no usable count")
     return sum(value.values())
+
+
+def finite(value):
+    return type(value) in (int, float) and math.isfinite(value)
 
 
 def ended(watch):
@@ -183,6 +188,14 @@ def ended(watch):
     # Every cell reads the watch, and a question that lost a part of its answer may have lost another.
     if any("held" in w and not {"old", "cutoff", "until"} <= w.keys() for w in watch):
         raise NoResult("the watch did not count the old lines apart")
+    # A cell that compares no counts would let an answer without values pass for one that was read.
+    for w in watch:
+        if "held" in w:
+            count(w["held"]), count(w["old"])
+        if not all(finite(w[k]) for k in ("t", "cutoff", "until") if k in w) or w.get("until", w["t"]) < w["t"] or w.get("cutoff", w["t"]) > w["t"]:
+            raise NoResult("a question to the store has no usable time")
+    if any(b["t"] < a["t"] for a, b in zip(watch, watch[1:])):
+        raise NoResult("the questions to the store are not in order")
     after = [*(w["t"] for w in watch[1:]), float("inf")]
     return [{"until": t, **w} for w, t in zip(watch, after)]
 
@@ -301,6 +314,10 @@ def told(d, meta, cell):
     # Two series would be of two processes or two groups, and one of them says nothing of the other's evaluations.
     if any(len(series[name]) != 1 for name in ("evaluated", "failed")):
         raise NoResult("the evaluations of the log alerts are not one series, so their count is not of one process")
+    # Equal times alone would pair the evaluations of one Prometheus with the count of another.
+    of = [{k: v for k, v in series[name][0]["metric"].items() if k != "__name__"} for name in ("evaluated", "failed")]
+    if of[0] != of[1] or not of[0].get("instance"):
+        raise NoResult("the evaluations of the log alerts and their failures are not of one Prometheus")
     # One scrape reads both, so a time that only one of them has is of another process or of samples that were lost.
     # The failures are asked for last and can have scrapes that came after the other answer.
     read = [{v[0] for v in series[name][0]["values"]} for name in ("evaluated", "failed")]
@@ -317,7 +334,8 @@ def told(d, meta, cell):
     if any(float(v) != 0 for _, v in failed) or not any(t >= meta["end"] for t, _ in failed):
         raise NoResult("an evaluation of the log alerts failed or was not recorded")
     # An evaluation of a process before it would be lost with its count, so the first one seen has to be the first of the cell.
-    if min(ran) > meta["begin"] + EVERY_S:
+    # One from before the cell says nothing of that, because the process that ran it may have ended since.
+    if min((t for t in ran if t >= meta["begin"]), default=math.inf) > meta["begin"] + EVERY_S:
         raise NoResult("the count of failed evaluations does not go back to the start of the cell, so Prometheus may have started again")
     # The number that is judged, and the time of the check it is from, which one scrape shows together.
     # While the store does not answer, the check goes on showing the numbers it had.
@@ -345,18 +363,12 @@ class Gap:
     pod: str
     since: float
     until: float
-    lines: int
     # How much later than it says each end can be.
     step: float
 
     def surely_meets(self, since, until):
         """That it and this time overlap wherever in their steps its own ends are."""
         return self.since + self.step <= until and since < self.until - self.step
-
-    def counts_a_hole_at(self, found, since, until):
-        """That the stored lines have a hole of its length within it, and that each such hole overlaps this time."""
-        mine = [(a, b) for n, a, b in found if n == self.lines and self.since <= a and b < self.until]
-        return bool(mine) and all(a <= until and since < b for a, b in mine)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -374,7 +386,7 @@ GAPS = tuple(re.compile(x) for x in (
     rf'gateway Pod "(?P<pod>[^"]+)" has no stored line after (?P<since>{TIME}) and did not say that it ended, so anything it wrote since is missing',
     rf'the lines that gateway Pod "(?P<pod>[^"]+)" wrote before (?P<until>{TIME}) are not in the log store',
     rf'no line of gateway Pod "(?P<pod>[^"]+)" is stored between (?P<since>{TIME}) and (?P<until>{TIME}), although it ran then',
-    rf'(?P<lines>\d+) lines that gateway Pod "(?P<pod>[^"]+)" wrote between (?P<since>{TIME}) and (?P<until>{TIME}) are not in the log store',
+    rf'\d+ lines that gateway Pod "(?P<pod>[^"]+)" wrote between (?P<since>{TIME}) and (?P<until>{TIME}) are not in the log store',
 ))
 
 
@@ -388,10 +400,11 @@ def gap(text):
         raise NoResult(f"the report left out something that is no gap: {text}")
     at = m.groupdict()
     times = [t for t in (at.get("since"), at.get("until")) if t]
-    # A report cuts its times to the millisecond, and one of the runs before 2026-12-31 to the second, so a gap can begin and end that much later than it says.
-    step = 0.001 if all("." in t for t in times) else 1
+    # A report of an older build cuts its times, to the millisecond or to the second, so a gap can begin and end that much later than it says.
+    # A float of a time in this century is good to a quarter of a microsecond, so no time is taken for more exact than a whole one.
+    step = max(1e-6, *(10.0 ** -len(t.partition(".")[2].rstrip("Z")) for t in times))
     until = seconds(at["until"]) + step if at.get("until") else float("inf")
-    return Gap(text, at["pod"], seconds(at["since"]) if at.get("since") else float("-inf"), until, int(at.get("lines") or 0), step)
+    return Gap(text, at["pod"], seconds(at["since"]) if at.get("since") else float("-inf"), until, step)
 
 
 def reported(d, sent):
@@ -412,13 +425,6 @@ def reported(d, sent):
     return Report(min(at, default=None), max(at, default=None), tuple(gap(x) for x in said["leftOut"] or []))
 
 
-def holes(lines):
-    """Each run of numbers that no stored line has, as its length and the exact times of the lines on both sides."""
-    at = {int(r["line_no"]): seconds(r["_time"]) for r in lines}
-    numbers = sorted(at)
-    return [(b - a - 1, at[a], at[b]) for a, b in zip(numbers, numbers[1:]) if b - a > 1]
-
-
 def of_the_loss(report, pod, sent, sure, lines):
     """The gaps in the report that hold the first loss, because another gap of the same Pod says nothing of it."""
     named = [g for g in report.gaps if g.pod == pod]
@@ -431,8 +437,8 @@ def of_the_loss(report, pod, sent, sure, lines):
     # A report without a time looks through a week, and a gap it names there at the time of the loss is named all the same.
     held = [g for g in named if g.since <= until and since < g.until]
     # Within what a report cuts off, a gap can begin after the loss or end before it.
-    # The stored lines have exact times, so the hole in their numbers that it counts tells which of them it is.
-    if held and not any(g.surely_meets(since, until) or g.counts_a_hole_at(holes(lines), since, until) for g in held):
+    # The lines that were read before the report cannot tell which, because a late one can have filled the hole they show and the report names the next.
+    if held and not any(g.surely_meets(since, until) for g in held):
         raise NoResult("the report cuts its times too short to tell the gap of the loss from another one")
     if held:
         return held

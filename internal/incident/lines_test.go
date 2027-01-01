@@ -75,10 +75,10 @@ var askedAt = fmt.Sprint(time.Date(2026, 12, 27, 1, 0, 0, 0, time.UTC).UnixNano(
 // evidence; say nothing when no line has a number; name a process that died long before or is first stored long after; read no
 // further than the time that is looked at, on either side; say nothing of a request that is too young to judge.
 // Two gaps within one second are told apart only by a time that keeps its fraction.
-func TestALineGapKeepsItsMilliseconds(t *testing.T) {
+func TestALineGapKeepsItsWholeTimes(t *testing.T) {
 	from := time.Date(2026, 12, 27, 0, 0, 1, 987_654_321, time.UTC)
 	got := LineGap{Pod: "gw-0", From: from, To: from.Add(20 * time.Millisecond), Lines: 3}.String()
-	if want := "between 2026-12-27T00:00:01.987Z and 2026-12-27T00:00:02.007Z"; !strings.Contains(got, want) {
+	if want := "between 2026-12-27T00:00:01.987654321Z and 2026-12-27T00:00:02.007654321Z"; !strings.Contains(got, want) {
 		t.Errorf("the gap reads %q, want %q in it", got, want)
 	}
 }
@@ -94,42 +94,42 @@ func TestInvestigateNamesLostLines(t *testing.T) {
 	}{
 		{"nothing is lost", whole, lived, NotCharged, ""},
 		{"a hole", counted("gw-0", before, after, 100, 120, 14, 0), lived, Unknown,
-			`7 lines that gateway Pod "gw-0" wrote between 2026-12-26T23:58:55.000Z and 2026-12-27T00:01:08.000Z are not in the log store`},
+			`7 lines that gateway Pod "gw-0" wrote between 2026-12-26T23:58:55.000000000Z and 2026-12-27T00:01:08.000000000Z are not in the log store`},
 		{"it went quiet for good", counted("gw-0", before, "00:00:01Z", 100, 120, 21, 0), counted("gw-0", before, "00:00:01Z", 1, 120, 9, 0), Unknown,
-			`gateway Pod "gw-0" has no stored line after 2026-12-27T00:00:01.000Z and did not say that it ended`},
+			`gateway Pod "gw-0" has no stored line after 2026-12-27T00:00:01.000000000Z and did not say that it ended`},
 		{"it went quiet and came back", counted("gw-0", before, "00:00:01Z", 100, 120, 21, 0), lived, Unknown,
-			`no line of gateway Pod "gw-0" is stored between 2026-12-27T00:00:01.000Z and 2026-12-27T00:59:25.000Z, although it ran then`},
+			`no line of gateway Pod "gw-0" is stored between 2026-12-27T00:00:01.000000000Z and 2026-12-27T00:59:25.000000000Z, although it ran then`},
 		{"another replica has no line from then", whole, lived + counted("gw-1", "2026-12-26T00:00:00Z", "00:59:25Z", 1, 900, 9, 0), Unknown,
-			`no line of gateway Pod "gw-1" is stored between 2026-12-26T00:00:00.000Z and 2026-12-27T00:59:25.000Z, although it ran then`},
+			`no line of gateway Pod "gw-1" is stored between 2026-12-26T00:00:00.000000000Z and 2026-12-27T00:59:25.000000000Z, although it ran then`},
 		{"another replica wrote nothing in all that time and its numbers go on", whole + counted("gw-1", "2026-12-26T23:58:40Z", "2026-12-26T23:58:50Z", 8, 9, 2, 0) +
 			counted("gw-1", "00:01:12Z", "00:01:12Z", 10, 10, 1, 1), lived + counted("gw-1", "2026-12-26T00:00:00Z", "00:01:12Z", 1, 10, 9, 1), Unknown,
-			`no line of gateway Pod "gw-1" is stored between 2026-12-26T23:58:50.000Z and 2026-12-27T00:01:12.000Z, although it ran then`},
+			`no line of gateway Pod "gw-1" is stored between 2026-12-26T23:58:50.000000000Z and 2026-12-27T00:01:12.000000000Z, although it ran then`},
 		{"another replica has only request lines, from before and after, and its numbers go on", whole + counted("gw-1", "2026-12-26T23:58:40Z", "2026-12-26T23:58:50Z", 8, 9, 2, 0) +
 			counted("gw-1", "00:01:12Z", "00:01:12Z", 10, 10, 1, 0), lived, Unknown,
-			`no line of gateway Pod "gw-1" is stored between 2026-12-26T23:58:50.000Z and 2026-12-27T00:01:12.000Z, although it ran then`},
+			`no line of gateway Pod "gw-1" is stored between 2026-12-26T23:58:50.000000000Z and 2026-12-27T00:01:12.000000000Z, although it ran then`},
 		{"another replica has its start from long ago too, and its numbers go on", whole + counted("gw-1", "2026-12-26T23:58:40Z", "2026-12-26T23:58:50Z", 8, 9, 2, 0) +
 			counted("gw-1", "00:01:12Z", "00:01:12Z", 10, 10, 1, 0), lived + counted("gw-1", "2026-12-26T00:00:00Z", "2026-12-26T00:00:00Z", 1, 1, 1, 0), Unknown,
-			`no line of gateway Pod "gw-1" is stored between 2026-12-26T23:58:50.000Z and 2026-12-27T00:01:12.000Z, although it ran then`},
+			`no line of gateway Pod "gw-1" is stored between 2026-12-26T23:58:50.000000000Z and 2026-12-27T00:01:12.000000000Z, although it ran then`},
 		{"another replica went silent shortly before", whole, lived + counted("gw-1", "2026-12-26T00:00:00Z", "2026-12-26T23:40:00Z", 1, 900, 9, 0), Unknown,
-			`gateway Pod "gw-1" has no stored line after 2026-12-26T23:40:00.000Z`},
+			`gateway Pod "gw-1" has no stored line after 2026-12-26T23:40:00.000000000Z`},
 		{"another replica died long before", whole, lived + counted("gw-1", "2026-12-26T00:00:00Z", "2026-12-26T20:00:00Z", 1, 900, 9, 0), NotCharged, ""},
 		{"another replica ended shortly before", whole, lived + counted("gw-1", "2026-12-26T00:00:00Z", "2026-12-26T23:40:00Z", 1, 900, 9, 1), NotCharged, ""},
 		{"its first lines are lost just after the time begins", counted("gw-0", "2026-12-26T23:59:10Z", after, 5, 120, 116, 0),
-			counted("gw-0", "2026-12-26T23:59:20.000Z", "00:59:25Z", 6, 900, 9, 0), Unknown, `the lines that gateway Pod "gw-0" wrote before 2026-12-26T23:59:10.000Z are not in the log store`},
+			counted("gw-0", "2026-12-26T23:59:20.000000000Z", "00:59:25Z", 6, 900, 9, 0), Unknown, `the lines that gateway Pod "gw-0" wrote before 2026-12-26T23:59:10.000000000Z are not in the log store`},
 		{"it started just after the time begins", counted("gw-0", "2026-12-26T23:59:10Z", after, 1, 120, 120, 0),
 			counted("gw-0", "2026-12-26T23:59:10Z", "00:59:25Z", 1, 900, 9, 0), NotCharged, ""},
 		{"lines are lost between a mark from before the time and one just after it begins",
 			counted("gw-0", before, before, 100, 100, 1, 0) + counted("gw-0", "2026-12-26T23:59:10Z", after, 104, 120, 17, 0), lived, Unknown,
-			`3 lines that gateway Pod "gw-0" wrote between 2026-12-26T23:58:55.000Z and 2026-12-26T23:59:10.000Z are not in the log store`},
+			`3 lines that gateway Pod "gw-0" wrote between 2026-12-26T23:58:55.000000000Z and 2026-12-26T23:59:10.000000000Z are not in the log store`},
 		{"it lived long before, and nothing is stored from around the beginning", counted("gw-0", "2026-12-26T23:59:10Z", after, 104, 120, 17, 0), lived, Unknown,
-			`no line of gateway Pod "gw-0" is stored between 2026-12-26T00:00:00.000Z and 2026-12-26T23:59:10.000Z, although it ran then`},
+			`no line of gateway Pod "gw-0" is stored between 2026-12-26T00:00:00.000000000Z and 2026-12-26T23:59:10.000000000Z, although it ran then`},
 		{"lines are lost before the time by a replica that ended before it", whole +
 			counted("gw-1", "2026-12-26T23:58:35Z", "2026-12-26T23:58:45Z", 80, 90, 6, 1), lived + counted("gw-1", "2026-12-26T00:00:00Z", "2026-12-26T23:58:45Z", 1, 90, 9, 1), NotCharged, ""},
 		{"lines are lost after the time", whole + counted("gw-0", "00:01:20Z", "00:01:30Z", 121, 140, 10, 0), lived, NotCharged, ""},
 		{"lines are lost over the end of the time", counted("gw-0", before, "00:00:50Z", 100, 119, 20, 0) + counted("gw-0", "00:01:20Z", "00:01:30Z", 124, 140, 17, 0), lived, Unknown,
-			`4 lines that gateway Pod "gw-0" wrote between 2026-12-27T00:00:50.000Z and 2026-12-27T00:01:20.000Z are not in the log store`},
+			`4 lines that gateway Pod "gw-0" wrote between 2026-12-27T00:00:50.000000000Z and 2026-12-27T00:01:20.000000000Z are not in the log store`},
 		{"another replica is stored only from after the time, and not from its first line", whole,
-			lived + counted("gw-1", "00:20:00Z", "00:59:25Z", 40, 900, 9, 0), Unknown, `the lines that gateway Pod "gw-1" wrote before 2026-12-27T00:20:00.000Z are not in the log store`},
+			lived + counted("gw-1", "00:20:00Z", "00:59:25Z", 40, 900, 9, 0), Unknown, `the lines that gateway Pod "gw-1" wrote before 2026-12-27T00:20:00.000000000Z are not in the log store`},
 		{"another replica started after the time", whole, lived + counted("gw-1", "00:20:00Z", "00:59:25Z", 1, 900, 9, 0), NotCharged, ""},
 		{"another replica is stored only from long after the time", whole, lived + counted("gw-1", "02:20:00Z", "02:59:25Z", 40, 900, 9, 0), NotCharged, ""},
 		{"no line has a number", none, none, Unknown, "holds no numbered line of a gateway from that time"},
@@ -150,11 +150,11 @@ func TestInvestigateNamesLostLines(t *testing.T) {
 	mark := func(at string) string { return counted("gw-0", at, at, 1, 1, 1, 0) }
 	for _, c := range []struct{ name, spans, near, says string }{
 		{"the first line in reach comes after the time", counted("gw-0", "00:01:12Z", "00:01:30Z", 104, 120, 17, 0),
-			mark("2026-12-26T23:57:00.000Z") + mark("2026-12-26T23:58:20.000Z") + mark("00:01:20Z"), "between 2026-12-26T23:58:20.000Z and 2026-12-27T00:01:12.000Z"},
+			mark("2026-12-26T23:57:00.000Z") + mark("2026-12-26T23:58:20.000Z") + mark("00:01:20Z"), "between 2026-12-26T23:58:20.000000000Z and 2026-12-27T00:01:12.000000000Z"},
 		{"the end is silent", counted("gw-0", before, "00:00:01Z", 100, 120, 21, 0), mark("00:03:10Z") + mark("00:02:20Z") + mark("2026-12-26T23:59:55Z"),
-			"between 2026-12-27T00:00:01.000Z and 2026-12-27T00:02:20.000Z"},
+			"between 2026-12-27T00:00:01.000000000Z and 2026-12-27T00:02:20.000000000Z"},
 		{"nothing is in reach", counted("gw-9", before, after, 1, 9, 9, 0), mark("2026-12-26T23:50:00Z") + mark("00:09:00Z"),
-			"between 2026-12-26T23:50:00.000Z and 2026-12-27T00:09:00.000Z"},
+			"between 2026-12-26T23:50:00.000000000Z and 2026-12-27T00:09:00.000000000Z"},
 	} {
 		f := oneCut()
 		f.spans, f.lives, f.near = c.spans, lived, c.near

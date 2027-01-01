@@ -269,3 +269,19 @@ For the eighth the runner also writes down when a failed question ended; in the 
 The third run was scored again with them: every figure and every verdict is the same.
 The reports of the third run were made before the changes to the product and to the runner and were not made again.
 In 6 of its 24 cells the runner would now ask about another request, sent at most 8 s before the one it asked about.
+
+## Amended before the fourth registered run
+
+| First written | What it could hide | Now |
+|---|---|---|
+| The report wrote its times to the millisecond | A gap and a request can begin or end within the same one, and the report then does not say which gap is the loss | It writes them whole, to the nanosecond, as the store has them |
+| Where a cut time left that open, the stored lines that were read before the report told which gap it was | A late line can have filled the hole those lines show, and the report names the next one | Nothing but the report's own times tells, and a cut time that leaves it open is no result |
+| The values of an answer about the store were read only where the cell compares them | An answer whose counts or times were lost passed for one that was read | Every answer needs counts and times that can be used, in the order they were asked |
+| The evaluations of the alerts and their failures were matched by the time of the scrape | The failures could be those of another Prometheus | Both carry the same labels, and the instance is one of them |
+| An evaluation from before the cell counted as one from its start | The process that ran it can have ended, and its count of failures with it | The first one within the cell comes at most 16 s after its start |
+
+The first is a change to the product, and the others change the scorer.
+No prediction, bound or rule of refutation is changed.
+Scored again with them, the third run is no result: in the second `rotate-stopped` the report's cut times do not tell the gap of the loss from another one.
+Its other 23 cells keep their figures and verdicts.
+So the whole study of 24 cells has to be run again.

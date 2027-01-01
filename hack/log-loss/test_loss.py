@@ -106,7 +106,8 @@ class Cell:
                    for k, to in (("written", gone), ("newest", END), ("missing", END), ("silent", END))}
         # One scrape reads the evaluations and their failures, so a missed one is missing of both.
         ran = [[t, str(t - 2)] for t in [*range(int(T0) - 5, int(END) + 1, 15), self.last] if t <= self.last and not self.unscraped("evaluated", t)]
-        scraped |= {"evaluated": [{"metric": {}, "values": ran}], "failed": [{"metric": {}, "values": [[t, self.failures] for t, _ in ran]}],
+        prometheus = {"instance": "10.0.0.9:9090", "rule_group": "rules;gateway.logs"}
+        scraped |= {"evaluated": [{"metric": {"__name__": "last", **prometheus}, "values": ran}], "failed": [{"metric": {"__name__": "failures", **prometheus}, "values": [[t, self.failures] for t, _ in ran]}],
                     "checked": [{"metric": {}, "values": [[t, str(min(t - 5, self.checked))] for t, _ in scraped["missing"][0]["values"] if not self.unscraped("checked", t)]}]}
         prom = {"alerts": {"status": "success", "data": {"result": alerts}}, **{k: {"status": "success", "data": {"result": r}} for k, r in scraped.items()}}
         files = {
@@ -788,48 +789,32 @@ class Refuses(unittest.TestCase):
         self.assertTrue(names(gap(t - 0.01, t + 0.05, iso), t, t + 0.02))
         # A record from before the milliseconds ends somewhere in the second that it names.
         self.assertTrue(names(gap(t - 5, t, second), t + 0.1, t + 0.12))
-        # So it is the gap of the loss for certain only if it counts the hole that the stored lines have there.
-        for more, sure in ((0, True), (1, False)):
-            c = Cell("rotate")
-            n = c.lose(lambda t: FAULT + 100.3 < t < FAULT + 101.3)
-            c.gaps = [f'{n + more} lines that gateway Pod "{POD}" wrote between {second(FAULT + 100)} and {second(FAULT + 101)} are not in the log store']
-            if sure:
-                self.assertNotIn("did not name them", " ".join(c.score()["refuted"]))
-            else:
-                self.no_result(c, "too short to tell")
+        # So it is not the gap of the loss for certain, also where it counts as many lines as the dump lacks there.
+        c = Cell("rotate")
+        n = c.lose(lambda t: FAULT + 100.3 < t < FAULT + 101.3)
+        c.gaps = [f'{n} lines that gateway Pod "{POD}" wrote between {second(FAULT + 100)} and {second(FAULT + 101)} are not in the log store']
+        self.no_result(c, "too short to tell")
 
-    # Mutations that turn this red: take a time that was cut to the millisecond as exact.
+    # Mutations that turn this red: take a time that was cut as exact; call every time a cut one.
     def test_a_gap_that_only_the_cut_off_part_places_at_the_loss(self):
-        text = f'2 lines that gateway Pod "{POD}" wrote between {iso(FAULT)} and {iso(FAULT + 1)} are not in the log store'
-        g = s.gap(text)
-        self.assertEqual(g.step, 0.001)
-        first, last = g.since, g.until - g.step
+        def cut(digits):
+            return s.gap(f'2 lines that gateway Pod "{POD}" wrote between {iso(FAULT)[:20 + digits]}Z and {iso(FAULT + 1)[:20 + digits]}Z are not in the log store')
+        g, exact = cut(3), cut(9)
+        self.assertEqual((g.step, exact.step), (0.001, 0.000001))
+        first, last = FAULT, FAULT + 1
         for since, until, sure in (
             (first - 1, first + 0.0002, False), (first - 1, first + 0.0012, True),
             (last + 0.0002, last + 1, False), (last - 0.0002, last + 1, True),
         ):
-            report = s.Report(None, None, (g,))
-            args = report, POD, {"r": {"sent": since}}, {"r": until}
+            args = POD, {"r": {"sent": since}}, {"r": until}, []
             if sure:
-                self.assertEqual(s.of_the_loss(*args, []), [g])
-                continue
-            with self.assertRaisesRegex(s.NoResult, "too short to tell"):
-                s.of_the_loss(*args, [])
-
-            def around(at, n=2, first_no=1):
-                """The stored lines on both sides of a hole of n lines at these times."""
-                return [{"request_id": "x", "_msg": "", "line_no": str(k), "_time": iso(t)} for k, t in ((first_no, at[0]), (first_no + n + 1, at[1]))]
-            inside = first + 0.0001, last + 0.0009
-            self.assertEqual(s.of_the_loss(*args, around(inside)), [g])
-            # A hole of another length, one outside the gap and one beside the loss tell nothing of the gap at the loss.
-            beside = (until + 0.0001, last) if since < first else (first, since - 0.0001)
-            for at, n in ((inside, 3), ((first - 0.5, last), 2), ((first, last + 0.5), 2), (beside, 2)):
+                self.assertEqual(s.of_the_loss(s.Report(None, None, (g,)), *args), [g])
+            else:
                 with self.assertRaisesRegex(s.NoResult, "too short to tell"):
-                    s.of_the_loss(*args, around(at, n))
-            # Of two holes of that length the gap can be either one.
-            middle = first + 0.4, first + 0.5
-            with self.assertRaisesRegex(s.NoResult, "too short to tell"):
-                s.of_the_loss(*args, around(inside) + around(middle, first_no=100))
+                    s.of_the_loss(s.Report(None, None, (g,)), *args)
+        # A whole time tells what a cut one leaves open.
+        self.assertEqual(s.of_the_loss(s.Report(None, None, (exact,)), POD, {"r": {"sent": first - 1}}, {"r": first + 0.0002}, []), [exact])
+        self.assertFalse(exact.since <= last + 1 and last + 0.0002 < exact.until)
 
     # Mutations that turn this red: read a part of an answer only where the cell needs it.
     def test_an_answer_that_lost_a_part(self):
@@ -838,6 +823,19 @@ class Refuses(unittest.TestCase):
                 c = Cell(name)
                 c.edit["watch.jsonl"] = lambda w, part=part: [{k: v for k, v in x.items() if k != part} if "held" in x else x for x in w]
                 self.no_result(c, "did not count the old lines apart")
+
+    # Mutations that turn this red: read the values of an answer only where the cell compares them.
+    def test_an_answer_without_values(self):
+        for name in ("healthy", "flood", "node", "collector"):
+            for part, value, why in (("old", None, "no usable count"), ("held", {"team-a": float("nan")}, "no usable count"), ("cutoff", None, "no usable time"), ("cutoff", END * 2, "no usable time"),
+                                     ("t", True, "no usable time"), ("until", 1.0, "no usable time"), ("until", float("inf"), "no usable time")):
+                with self.subTest(cell=name, part=part, value=value):
+                    c = Cell(name)
+                    c.edit["watch.jsonl"] = lambda w, part=part, value=value: [{**x, part: value} if "held" in x else x for x in w]
+                    self.no_result(c, why)
+        c = Cell("healthy")
+        c.edit["watch.jsonl"] = lambda w: [*w[:5], w[6], w[5], *w[7:]]
+        self.no_result(c, "not in order")
 
     # Mutations that turn this red: take a record without an answer for a store that is down.
     def test_a_question_without_an_answer_or_an_error(self):
@@ -983,6 +981,19 @@ class Refuses(unittest.TestCase):
                 self.no_result(c, "does not go back to the start")
             else:
                 c.score()
+        # One from before the cell can be of a process that ended since.
+        c = Cell("healthy")
+        c.unscraped = lambda name, t: name == "evaluated" and T0 <= t < T0 + 20
+        self.no_result(c, "does not go back to the start")
+        # The scrape times of two instances can be equal, and then only their labels tell them apart.
+        for name, metric in (("failed", {"instance": "10.0.0.8:9090"}), ("evaluated", {"rule_group": "other"}), ("failed", None)):
+            c = Cell("healthy")
+            def other(p, name=name, metric=metric):
+                for of in (name,) if metric else ("evaluated", "failed"):
+                    p[of]["data"]["result"][0]["metric"] = {**p[of]["data"]["result"][0]["metric"], **metric} if metric else {}
+                return p
+            c.edit["samples.json"] = other
+            self.no_result(c, "not of one Prometheus")
         for name in ("evaluated", "failed"):
             for change in (lambda r: r + r, lambda r: []):
                 c = Cell("healthy")
