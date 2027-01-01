@@ -147,11 +147,12 @@ public class JdbcMaintenanceStore implements MaintenanceStore {
     @Override
     public boolean checked(Maintenance m, boolean hold, String failed, Duration settle) {
         // checks_at is read as it was before this statement, so it is the look before this one.
-        // A failure that ends a time that held takes a new version, so a replica that saw the time reached just before cannot
-        // return the node any more.
+        // What ends a time that held, a failure or a gap, takes a new version, so a replica that saw the time reached just before
+        // cannot return the node any more.
         return jdbc.sql("""
                 UPDATE node_maintenances SET blocked_by = :failed, checks_at = now(),
-                    version = version + CASE WHEN NOT :hold AND checks_since IS NOT NULL THEN 1 ELSE 0 END,
+                    version = version + CASE WHEN checks_since IS NOT NULL
+                        AND (NOT :hold OR checks_at < now() - :settle * interval '1 millisecond' / 2) THEN 1 ELSE 0 END,
                     checks_since = CASE
                         WHEN NOT :hold THEN NULL
                         WHEN checks_at >= now() - :settle * interval '1 millisecond' / 2 THEN coalesce(checks_since, now())

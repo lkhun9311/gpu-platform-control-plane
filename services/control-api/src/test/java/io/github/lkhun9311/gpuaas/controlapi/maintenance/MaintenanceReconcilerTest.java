@@ -260,6 +260,37 @@ class MaintenanceReconcilerTest extends PostgresTest {
     }
 
     @Test
+    void r11AGapThatAnotherReplicaSawStopsTheReturn() {
+        Maintenance m = inMaintenance("gpu-1");
+        service.complete(ROOT, m.id());
+        passes(1);
+        settleTimePasses(m);
+        Maintenance read = now(m);
+        assertThat(store.checked(read, true, "", SETTLE)).as("this replica saw the time reached").isTrue();
+        jdbc.sql("UPDATE node_maintenances SET checks_at = checks_at - interval '31 seconds' WHERE id = ?").param(m.id()).update();
+        assertThat(store.checked(read, true, "", SETTLE)).as("the other one came after a gap").isFalse();
+        assertThat(store.move(read, Phase.RETURNING, "")).isFalse();
+    }
+
+    @Test
+    void r11TimeWithoutTheTaintDoesNotCount() {
+        Maintenance m = inMaintenance("gpu-1");
+        service.complete(ROOT, m.id());
+        passes(1);
+        settleTimePasses(m);
+        cluster.taint("gpu-1", null);
+        passes(1);
+        assertThat(cluster.taint("gpu-1")).isEqualTo(m.id().toString());
+        assertThat(now(m).blockedBy()).isEqualTo("the node had lost the maintenance's taint");
+        assertThat(now(m).checksSince()).isNull();
+        passes(1);
+        assertThat(now(m).phase()).isEqualTo(Phase.VERIFYING);
+        settleTimePasses(m);
+        passes(2);
+        assertThat(now(m).phase()).isEqualTo(Phase.RETURNED);
+    }
+
+    @Test
     void r11TimeWithoutAReplicaDoesNotCount() {
         Maintenance m = inMaintenance("gpu-1");
         service.complete(ROOT, m.id());
