@@ -113,7 +113,7 @@ status:
 
 The controller syncs this into a namespace `ResourceQuota` (and feeds the gateway token bucket).
 
-> Implemented today: `tenant`, `targetNamespace`, `gpuClass`, `limits.gpuCount`, and optional `rateLimit{requestsPerMinute,burst}`, with a phase/observedGeneration/conditions status. ResourceQuota sync (the aggregate GPU ceiling, kept in sync against drift, ownership-guarded) shipped in M3; `rateLimit` is consumed by the M4-b gateway (in progress). The richer limit set (`allowedGpuClasses` and per-class scoping, replica limits) is a later target, and the M5 guard adds a tenant tier (annotation first, `spec.tier` if promoted — see the admission-guard spec).
+> Implemented today: `tenant`, `targetNamespace`, `gpuClass`, `limits.gpuCount`, optional `rateLimit{requestsPerMinute,burst}`, and optional `maxOutputTokens` and `maxOpenRequests` (enforced by the gateway, see `docs/05_LLM_SERVING_GATEWAY.md`), with a phase/observedGeneration/conditions status. ResourceQuota sync (the aggregate GPU ceiling, kept in sync against drift, ownership-guarded) shipped in M3; `rateLimit` is consumed by the M4-b gateway (in progress). The richer limit set (`allowedGpuClasses` and per-class scoping, replica limits) is a later target, and the M5 guard adds a tenant tier (annotation first, `spec.tier` if promoted — see the admission-guard spec).
 
 ## GpuSharingBenchmark (Core — killer feature)
 

@@ -41,6 +41,8 @@ API key --(Secret gateway-api-keys)--> tenant
 tenant  --(GPUQuotaPolicy spec.tenant)--> policy   (0 → 403; >1 → deterministic oldest + warn)
 policy.spec.targetNamespace --> namespace to route InferenceDeployments in
 policy.spec.rateLimit       --> token-bucket config (nil → unlimited, logged + metric)
+policy.spec.maxOutputTokens --> most output tokens one request may ask for (absent → passed on untouched)
+policy.spec.maxOpenRequests --> most requests open at once (absent → only --tenant-max-inflight applies)
 ```
 
 ## Error contract
@@ -53,6 +55,10 @@ policy.spec.rateLimit       --> token-bucket config (nil → unlimited, logged +
 | token bucket exhausted                          | 429         | `rate_limited`              |
 | guard engaged, standard-tier long-context (M5)  | 429         | `kv_cache_pressure`         |
 | malformed JSON / missing model                  | 400         | `bad_request`               |
+| output limit over the policy's cap              | 400         | `output_limit`              |
+| tenant already has its cap of open requests     | 429         | `inflight_limited`          |
+| open requests cannot be counted                 | 503         | `inflight_unavailable`      |
+| the shared store lost its count and recovers    | 503         | `inflight_recovering`       |
 | body outside the M5-b request profile           | 422         | `profile_violation`         |
 | body too large                                  | 413         | `payload_too_large`         |
 | input larger than the bucket can ever hold      | 413         | `payload_too_large`         |
@@ -408,6 +414,40 @@ The default, `memory`, is the store above, and the manifests in `config/gateway/
 - New series: `gpuaas_gateway_ratelimit_redis_seconds`, `gpuaas_gateway_ratelimit_redis_errors_total`, `gpuaas_gateway_ratelimit_degraded_decisions_total{policy}`, `gpuaas_gateway_ratelimit_redis_available` and `gpuaas_gateway_single_gateway_refusals_total{feature}`.
 
 The kind measurement at one and three replicas, with Redis stopped and with a gateway Pod deleted under load, is `hack/gateway-shared-ratelimit/2026-11-21-run1/README.md`.
+
+### Caps on one request's output and on open requests
+
+Two optional fields of `GPUQuotaPolicy` cap a tenant without a gateway restart, and its status reports both.
+
+`maxOutputTokens` is the most output one request may ask for.
+
+| The request | What happens |
+|---|---|
+| asks for more, in `max_tokens` or `max_completion_tokens` | 400 `output_limit`, and no engine sees it |
+| sends both names | each is checked, so the larger decides |
+| sends a limit that is not a plain whole number of at least 1 | 400, because vLLM reads `"5"`, `5.0` and `true` as numbers |
+| sends no limit, or null | the gateway writes the cap into `max_tokens` |
+| asks for `n` completions | each may ask for the cap divided by `n`, rounded down |
+
+Those two names are the ones vLLM v0.27.1 and v0.32.0 read on `/v1/chat/completions`, the only completion route the gateway proxies.
+The body is written again for a capped tenant, so a name sent twice reaches the engine once, with the value that was checked.
+
+`maxOpenRequests` is the most requests the tenant may have at an engine at once.
+It uses the store of `--tenant-max-inflight`, and when both name a tenant the smaller holds.
+
+- With `--rate-limit-store=redis` the count is shared by every replica, and with `memory` it is each process's own.
+- Lowering the cap ends nothing, and new requests get 429 until fewer than the new cap are open.
+- While Redis does not answer, a capped tenant gets 503 whatever `--rate-limit-redis-failure-policy` says, because this count has no local fallback.
+- After Redis restarts without data, a capped tenant gets 503 for one lease (`--tenant-inflight-lease-ttl`), in which the open requests are counted again.
+- A Redis that cannot hold the count, such as one that persists or evicts, stops a gateway whose flag sets a cap. Without the flag the gateway starts, says so in its log and answers 503 to a tenant whose policy sets this cap.
+
+Limits:
+
+- A request sent while the tenant had no cap is not counted, so the first cap holds fully once those have ended. A deployment that sets `--tenant-max-inflight=*=N` with a large N counts everyone from the start.
+- The first cap ever used on a Redis meets the same 503 for one lease as a restart.
+- A replica applies an edit when its watch delivers it, so for that moment two replicas can hold different caps.
+- A request is held to the policy it arrived under, also when it waits in admission first.
+- A slot comes back when the gateway ends a request. The engine may take a moment longer to stop work on one that was cancelled.
 
 ### Bound on the requests one replica holds
 

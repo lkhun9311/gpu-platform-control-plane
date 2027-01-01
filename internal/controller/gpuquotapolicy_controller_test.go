@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -367,6 +368,51 @@ var _ = Describe("GPUQuotaPolicy Controller", func() {
 				Expect(err.Error()).To(ContainSubstring("spec.targetNamespace"))
 			}
 		})
+
+		// Mutations that turn this red: leave reportServingCaps out of either status path, or let it keep a cap the spec no longer has.
+		It("reports the serving caps, also while Degraded, and drops one that is removed", func() {
+			setCaps := func(output, open int32) {
+				got := &platformv1.GPUQuotaPolicy{}
+				Expect(k8sClient.Get(ctx, key, got)).To(Succeed())
+				got.Spec.MaxOutputTokens, got.Spec.MaxOpenRequests = output, open
+				Expect(k8sClient.Update(ctx, got)).To(Succeed())
+				reconcileUntilSteady()
+			}
+			status := func() platformv1.GPUQuotaPolicyStatus {
+				got := &platformv1.GPUQuotaPolicy{}
+				Expect(k8sClient.Get(ctx, key, got)).To(Succeed())
+				Expect(got.Status.ObservedGeneration).To(Equal(got.Generation))
+				return got.Status
+			}
+			setCaps(512, 4)
+			Expect(status().MaxOutputTokens).To(Equal(int32(512)))
+			Expect(status().MaxOpenRequests).To(Equal(int32(4)))
+
+			By("taking the ResourceQuota away from the policy, which degrades it")
+			rq := &corev1.ResourceQuota{}
+			Expect(k8sClient.Get(ctx, rqKey, rq)).To(Succeed())
+			rq.OwnerReferences = nil
+			Expect(k8sClient.Update(ctx, rq)).To(Succeed())
+			setCaps(0, 2)
+			Expect(status().Phase).To(Equal(phaseDegraded))
+			Expect(status().MaxOutputTokens).To(BeZero())
+			Expect(status().MaxOpenRequests).To(Equal(int32(2)))
+		})
+
+		// A cap of 0 reads as none allowed and would be stored as no cap, so the API refuses it.
+		DescribeTable("refuses a serving cap below 1", func(field string, value int64) {
+			u := &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": platformv1.GroupVersion.String(), "kind": "GPUQuotaPolicy",
+				"metadata": map[string]any{"name": "zero-cap"},
+				"spec": map[string]any{"tenant": "zero", "targetNamespace": targetNS,
+					"limits": map[string]any{"gpuCount": int64(1)}, field: value},
+			}}
+			Expect(errors.IsInvalid(k8sClient.Create(ctx, u))).To(BeTrue())
+		},
+			Entry("no output", "maxOutputTokens", int64(0)),
+			Entry("no open request", "maxOpenRequests", int64(0)),
+			Entry("negative open requests", "maxOpenRequests", int64(-1)),
+		)
 
 		It("round-trips the optional rateLimit", func() {
 			p := &platformv1.GPUQuotaPolicy{}
