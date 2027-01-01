@@ -204,6 +204,30 @@ func (h hookedTokens) Charge(ctx context.Context, tenant string, perMinute int32
 	return h.TokenLimiter.Charge(ctx, tenant, perMinute, tokens)
 }
 
+// ratedTokens notes the rate each question and each charge came with.
+type ratedTokens struct {
+	TokenLimiter
+	asked, charged *[]int32
+}
+
+func (r ratedTokens) Budget(ctx context.Context, tenant string, perMinute int32) (bool, time.Duration, error) {
+	*r.asked = append(*r.asked, perMinute)
+	return r.TokenLimiter.Budget(ctx, tenant, perMinute)
+}
+
+func (r ratedTokens) Charge(ctx context.Context, tenant string, perMinute int32, tokens int64) error {
+	*r.charged = append(*r.charged, perMinute)
+	return r.TokenLimiter.Charge(ctx, tenant, perMinute, tokens)
+}
+
+// waitingAdmitter stands for an admission control that held the request while during ran.
+type waitingAdmitter struct{ during func() }
+
+func (a waitingAdmitter) Admit(context.Context, RequestMeta, *BackendRef, string, string) (bool, string) {
+	a.during()
+	return true, ""
+}
+
 var _ = Describe("the policy's token rate in one process", func() {
 	ctx := context.Background()
 	serve := func(e *tokenEngine, perMinute, open int32) (*Server, string) {
@@ -298,6 +322,44 @@ var _ = Describe("the policy's token rate in one process", func() {
 		Expect(ask(url, tokenBody("hi", 100, true)).code).To(Equal(http.StatusOK))
 		s.tokens = m
 		Expect(ask(url, tokenBody("hi", 100, true)).limited()).To(BeTrue(), "100 tokens are more than the minute of 60 that the edit left")
+	})
+
+	// A request can wait in admission for longer than an operator takes to edit the policy.
+	// What it arrived under would then undo the edit for everyone, because a question puts its rate into force.
+	// Mutations that turn this red: ask, meter or charge by the rate the request arrived under.
+	DescribeTable("holds a request that waited in admission to the rate of the moment it is decided",
+		func(arrived, edited int32, asked, charged []int32) {
+			e := newTokenEngine(0)
+			s, url := serve(e, arrived, 0)
+			var gotAsked, gotCharged []int32
+			s.tokens = ratedTokens{s.tokens, &gotAsked, &gotCharged}
+			s.admitter = waitingAdmitter{func() { setTokenPolicy(s, "vision-policy", edited, 0, 0) }}
+			Expect(ask(url, tokenBody("hi", 5, true)).code).To(Equal(http.StatusOK))
+			Expect(gotAsked).To(Equal(asked))
+			Expect(gotCharged).To(Equal(charged))
+		},
+		Entry("lowered", int32(6000), int32(60), []int32{60}, []int32{60}),
+		Entry("added", int32(0), int32(60), []int32{60}, []int32{60}),
+		Entry("removed", int32(60), int32(0), nil, nil),
+	)
+
+	// The request was let in on the budget, so what it used is owed although the field is gone when it ends.
+	// Mutation that turns this red: charge nothing when the policy sets no rate any more.
+	It("charges a request whose rate was removed after it was let in", func() {
+		e := newTokenEngine(0)
+		s, url := serve(e, 60, 0)
+		var asked, charged []int32
+		s.tokens = hookedTokens{TokenLimiter: ratedTokens{s.tokens, &asked, &charged},
+			onBudget: func() { setTokenPolicy(s, "vision-policy", 0, 0, 0) }}
+		Expect(ask(url, tokenBody("hi", 5, true)).code).To(Equal(http.StatusOK))
+		Expect(charged).To(Equal([]int32{60}))
+	})
+
+	// Without a policy to read there is no newer rate, and an unreadable one must not lift the limit.
+	// Mutation that turns this red: read no policy as no rate.
+	It("keeps the rate the request arrived under when no policy can be read", func() {
+		s, _ := serve(newTokenEngine(0), 60, 0)
+		Expect(s.tokenRateNow(ctx, "nobody", 60)).To(Equal(int32(60)))
 	})
 
 	// Mutation that turns this red: keep the slot of a request the budget refused.
@@ -662,6 +724,43 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 		Expect(left(f, testTenant)).To(BeNumerically("==", 100_000-60), "the first charge met the outage and the second did not")
 	})
 
+	// The replica's own budget decides from the failure until Redis has answered a decision, so that budget must see every charge too.
+	// A cooldown of zero is the other half of an outage: Redis is asked again, and has not answered yet.
+	// Mutations that turn this red: charge the replica's own budget only when Redis failed, only inside the cooldown, or always.
+	DescribeTable("charges the budget that decides during an outage, also when Redis takes the charge",
+		func(cooldown time.Duration) {
+			p := newSwitchProxy(redisAddr)
+			l := newTestRedisLimiter(p.addr(), uniquePrefix(), RedisFailureLocal, 500*time.Millisecond)
+			l.cooldown = cooldown
+			allowed := func() bool {
+				GinkgoHelper()
+				ok, _, err := l.Budget(ctx, "a", 600)
+				Expect(err).NotTo(HaveOccurred())
+				return ok
+			}
+			p.setCut(true)
+			Expect(allowed()).To(BeTrue(), "the replica's own budget is full")
+			p.setCut(false)
+			Expect(l.Charge(ctx, "a", 600, 1200)).To(Succeed())
+			Expect(admin.HGet(ctx, tokenKey(l.prefix, "a"), "tokens").Float64()).To(BeNumerically("==", -600), "charged once")
+			p.setCut(true)
+			Expect(allowed()).To(BeFalse(), "the budget that decides never saw the 1200 tokens")
+			Expect(l.localTokens.budgets["a"].tokens).To(BeNumerically("~", -600, 50), "charged once")
+
+			// Redis decides again, and from then on it alone is charged.
+			p.setCut(false)
+			l.mu.Lock()
+			l.openUntil = time.Time{}
+			l.mu.Unlock()
+			Expect(allowed()).To(BeFalse(), "Redis holds the same debt")
+			Expect(l.down.Load()).To(BeFalse())
+			Expect(l.Charge(ctx, "a", 600, 6000)).To(Succeed())
+			Expect(l.localTokens.budgets["a"].tokens).To(BeNumerically("~", -600, 50), "a charge after the outage went to both")
+		},
+		Entry("inside the cooldown", time.Hour),
+		Entry("after the cooldown, before Redis has answered a decision", time.Duration(0)),
+	)
+
 	It("gives a tenant one full minute again when Redis lost its data", func() {
 		e := newTokenEngine(0)
 		f := newFleet(e.url, redisAddr, RedisFailureClosed, nil)
@@ -802,6 +901,16 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 	It("keeps the tokens of a tenant apart from any tenant's request bucket", func() {
 		Expect(tokenKey(DefaultRedisKeyPrefix, "a")).NotTo(HavePrefix(DefaultRedisKeyPrefix))
 		Expect(tokenKey(DefaultRedisKeyPrefix, "a")).NotTo(Equal(tokenKey(DefaultRedisKeyPrefix, "b")))
+	})
+
+	// Without the colon the request bucket of a tenant named ".tokens:a" is the token budget of the tenant a.
+	// Mutation that turns this red: accept a prefix that does not end in a colon.
+	It("refuses a key prefix that leaves no room between the two", func() {
+		cfg := RedisRateLimitConfig{Addr: "x:1", KeyPrefix: "app", Timeout: time.Second, FailurePolicy: RedisFailureLocal}
+		Expect("app" + ".tokens:a").To(Equal(tokenKey("app", "a")))
+		Expect(cfg.Validate()).To(MatchError(ContainSubstring("must end in a colon")))
+		cfg.KeyPrefix = "app:"
+		Expect(cfg.Validate()).To(Succeed())
 	})
 })
 

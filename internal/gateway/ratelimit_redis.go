@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -77,6 +78,11 @@ func (c RedisRateLimitConfig) Validate() error {
 	}
 	if c.KeyPrefix == "" {
 		return errors.New("the redis rate limit store needs a key prefix")
+	}
+	// Without the colon, the request bucket of a tenant whose name starts with ".tokens:" is another tenant's token budget.
+	if !strings.HasSuffix(c.KeyPrefix, ":") {
+		return fmt.Errorf("the redis rate limit key prefix %q must end in a colon, which keeps request buckets and token budgets apart: use %q",
+			c.KeyPrefix, c.KeyPrefix+":")
 	}
 	if c.Timeout <= 0 {
 		return fmt.Errorf("the redis rate limit timeout must be above zero, got %s", c.Timeout)

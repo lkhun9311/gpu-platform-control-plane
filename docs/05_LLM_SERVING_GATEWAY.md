@@ -494,8 +494,10 @@ With one token left and four open requests of 60 tokens each, the budget ends at
 
 - While Redis does not answer, `--rate-limit-redis-failure-policy` decides, as for `requestsPerMinute`: `local` uses a budget of each replica's own, up to N times the limit over N replicas, and `closed` answers 503 `rate_limit_unavailable`. `maxOpenRequests` is stricter and always refuses.
 - A charge that Redis did not take is not sent again, because it may have arrived. Under `local` it goes to the replica's own budget.
+- From a failure until Redis has answered a decision, the replica's own budget decides under `local`, so every charge of that time goes there, also one that Redis took. Its debt is kept when the outage ends and is paid with time.
 - A Redis that lost its data gives a tenant a full minute again and forgets its debt, as a lost request bucket is full again. `maxOpenRequests` refuses for one lease instead.
-- An edit holds from the next request and needs no restart. Time before it is refilled at the old rate, a debt stays, and a lower rate cuts the budget to its own minute.
+- A request budget and a token budget have keys of their own. The gateway does not start with a `--rate-limit-redis-key-prefix` that does not end in a colon, and it does not count open requests under a `--tenant-inflight-redis-key-prefix` that overlaps the token budgets' keys, which are `<prefix without its colon>.tokens:<tenant>`: it stops when `--tenant-max-inflight` is set, and otherwise refuses the tenants whose policy sets `maxOpenRequests`. Two deployments on one Redis must not use prefixes that overlap these either, which a gateway cannot check.
+- An edit holds from the next request and needs no restart. A request that waited in admission is held to the rate of the moment its wait ends, so it cannot bring an older rate back. Time before it is refilled at the old rate, a debt stays, and a lower rate cuts the budget to its own minute.
 - A policy without the field asks no store, and the request and its answer pass as before.
 
 `gpuaas_gateway_token_limit_decisions_total{tenant,decision}` counts `admitted`, `exhausted` and `unavailable`.
@@ -505,7 +507,7 @@ While the last two do not grow, the tokens charged are the tokens on the tenant'
 Limits:
 
 - A tenant whose clients leave before the engine gives a count is not charged for that work. Engines without a running count, and answers that are not streamed, have only the count at the end. The open-request cap and the request rate still hold, and `no_count` shows it.
-- A request that was sent while the tenant had no rate is not charged.
+- A request that went to the engine while the tenant had no rate is not charged. One that was let in under a rate is charged also when the rate is removed before it ends.
 - A refused request has spent a token of `requestsPerMinute`, as one refused by `maxOpenRequests` has.
 - A client that is not streaming can have its whole answer a moment before the charge, so its next request may still be let in. The bound above covers that.
 - Usage rows can be lost where the charge was not, and `gpuaas_gateway_usage_records_lost_total` counts those.

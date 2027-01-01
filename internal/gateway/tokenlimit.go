@@ -30,7 +30,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
 )
 
@@ -45,7 +44,7 @@ const codeTokenLimited = "token_limited"
 // TokenLimiter keeps every tenant's token budget, which holds one minute's tokens and may go below zero.
 //
 // It is a second interface beside RateLimiter because a request token is spent in one step, and these are two.
-// perMinute is the rate of the policy the request was admitted under, and above zero.
+// perMinute is the rate the tenant's policy sets at the moment of the call, and above zero.
 type TokenLimiter interface {
 	// Budget reports whether the tenant's budget is above zero, and how long until it is when it is not.
 	// It spends nothing, and it is what puts an edited rate into force.
@@ -183,13 +182,18 @@ end
 return {0, math.min(math.floor(-tokens * 60000000 / tpm) + 1, 1e15)}
 `)
 
-// tokenKey is where a tenant's token budget is kept.
+// TokenKeyPrefix is what every token budget's key begins with when the request buckets' keys begin with prefix.
 //
 // A tenant may have any name, so a suffix on its request bucket's key could be another tenant's bucket.
 // The word goes in front of the colon that ends the prefix instead, where no tenant's name reaches.
-// A configured prefix without that colon has no such place, and there a tenant would have to be named ".tokens:" and another tenant.
+// A prefix without that colon has no such place, so RedisRateLimitConfig.Validate refuses it.
+func TokenKeyPrefix(prefix string) string {
+	return strings.TrimSuffix(prefix, ":") + ".tokens:"
+}
+
+// tokenKey is where a tenant's token budget is kept.
 func tokenKey(prefix, tenant string) string {
-	return strings.TrimSuffix(prefix, ":") + ".tokens:" + tenant
+	return TokenKeyPrefix(prefix) + tenant
 }
 
 // Budget implements TokenLimiter on the shared store, and by the failure policy while Redis cannot answer.
@@ -215,18 +219,22 @@ func (l *redisLimiter) Budget(ctx context.Context, tenant string, perMinute int3
 // It does not move the breaker either way, so an outage begins and ends with a decision, as the gauge says.
 // It is not tried again, because a call that timed out may have been charged.
 //
-// Under the local policy a failed charge goes to this replica's own budget, which is the one that decides until Redis is back.
+// Under the local policy this replica's own budget decides from a failure until Redis has answered a decision.
+// So it is charged for the whole of that time, also when Redis took the charge, and a charge Redis did not take goes there at any time.
+// Each budget sees a request once.
+// The replica's own keeps its debt when the outage ends, and pays it with time like any other, so a second outage soon after does not start with a full minute.
 func (l *redisLimiter) Charge(ctx context.Context, tenant string, perMinute int32, tokens int64) error {
 	callCtx, cancel := context.WithTimeout(ctx, l.timeout)
 	defer cancel()
 	start := time.Now()
 	err := tokenBudgetScript.Run(callCtx, l.client, []string{tokenKey(l.prefix, tenant)}, int64(perMinute), tokens).Err()
 	redisSeconds.Observe(time.Since(start).Seconds())
-	if err == nil {
-		return nil
+	if err != nil {
+		redisErrors.Inc()
 	}
-	redisErrors.Inc()
-	if l.policy == RedisFailureLocal {
+	// down is read after the call, so an outage that began during it counts.
+	// It is not the breaker's cooldown, because decisions are still local after that until Redis has answered one.
+	if l.policy == RedisFailureLocal && (err != nil || l.down.Load()) {
 		_ = l.localTokens.Charge(ctx, tenant, perMinute, tokens)
 	}
 	return err
@@ -279,26 +287,29 @@ func (s *Server) holdToTokenRate(rs *requestSpan, w http.ResponseWriter, tenant,
 
 // metered is the trace to read the response with: the ledger's own, or one that only counts when a token rate needs the count and no ledger is kept.
 // That one has no ledger, so it must not be finished.
-func (u *usageTrace) metered(policy *platformv1.GPUQuotaPolicy) *usageTrace {
-	if u == nil && policy.Spec.TokensPerMinute > 0 {
+func (u *usageTrace) metered(perMinute int32) *usageTrace {
+	if u == nil && perMinute > 0 {
 		return &usageTrace{}
 	}
 	return u
 }
 
-// tokenRateNow is the rate the tenant's policy sets at this moment, or the one the request arrived under when there is none to read.
+// tokenRateNow is the rate the tenant's policy sets at this moment, zero when it sets none, or known when no policy can be read.
 //
-// A store that has forgotten a full budget makes a new one at the rate a charge names.
-// Under the rate from before an edit, a lowered limit would start with the old minute's tokens.
-func (s *Server) tokenRateNow(ctx context.Context, tenant string, arrived int32) int32 {
+// A request can wait in admission while its policy is edited, and asking the budget puts the rate it names into force.
+// Under the rate it arrived with, a request from before the edit would undo the edit for its whole tenant.
+// An unreadable policy is not one without a rate, so it lifts no limit.
+func (s *Server) tokenRateNow(ctx context.Context, tenant string, known int32) int32 {
 	policy, err := s.policyForTenant(ctx, tenant)
-	if err != nil || policy.Spec.TokensPerMinute <= 0 {
-		return arrived
+	if err != nil {
+		return known
 	}
 	return policy.Spec.TokensPerMinute
 }
 
 // chargeTokens charges the request that just ended with the engine's count, the one its usage row holds.
+//
+// perMinute is the rate the request was let in under, and zero charges nothing, because such a request was never asked about.
 //
 // It must run before the request's slot is given back, which is what bounds the overshoot.
 // A request that no backend was asked for is charged nothing.
@@ -315,7 +326,12 @@ func (s *Server) chargeTokens(ctx context.Context, u *usageTrace, tenant string,
 		// A count of nothing is charged already, and the store reads zero as a question.
 		if tokens := r.InputTokens + r.OutputTokens; tokens > 0 {
 			ctx := context.WithoutCancel(ctx)
-			if err := s.tokens.Charge(ctx, tenant, s.tokenRateNow(ctx, tenant, perMinute), tokens); err != nil {
+			// A store that has forgotten a full budget makes a new one at the rate a charge names, and the rate from before an edit would give it the old minute.
+			// A rate that was removed meanwhile leaves the debt of a request let in under it.
+			if now := s.tokenRateNow(ctx, tenant, perMinute); now > 0 {
+				perMinute = now
+			}
+			if err := s.tokens.Charge(ctx, tenant, perMinute, tokens); err != nil {
 				result = "lost"
 				log.FromContext(ctx).Error(err, "the shared token budget was not charged for a served request", "tokens", tokens)
 			}
