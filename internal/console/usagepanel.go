@@ -20,19 +20,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math"
 	"net/http"
 	"net/url"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/incident"
 )
-
-// rateWindow is what the request rate is averaged over: eight scrapes at the gateway's 15 seconds, so that one missed scrape leaves a figure.
-const rateWindow = 2 * time.Minute
 
 // panelPart is one source's share of the panel, so that one source that is down takes nothing else with it.
 type panelPart[T any] struct {
@@ -53,7 +47,7 @@ type panelLimits struct {
 }
 
 type panelRate struct {
-	// PerMinute is nil when the gateway has no series of the tenant, which is not the same as no requests.
+	// PerMinute is nil when the gateway has no count of the tenant, or none from before the window to compare with, which is not the same as no requests.
 	PerMinute     *float64 `json:"perMinute"`
 	WindowSeconds int      `json:"windowSeconds"`
 	// CountedApart says that gateway replicas each allowed the whole limit within the window, so the sum over them is not held to one limit.
@@ -214,92 +208,4 @@ func (s *Server) usagePanel(ctx context.Context, sess session, _ caller, r *http
 		}
 	}
 	return out, nil
-}
-
-// requestRate is how many requests a minute the rate limit let through, counted when it did.
-// The gateway's count of all requests would miss a stream that is still open and hold requests that never reached the limit.
-// The tenant's name passed tenantName, so it cannot end the label's value.
-// Another installation in the same Prometheus can have a tenant of this name, so the console's own gateway namespace is asked alone.
-func (s *Server) requestRate(ctx context.Context, tenant string) (*panelRate, error) {
-	out := panelRate{WindowSeconds: int(rateWindow / time.Second)}
-	admitted, err := s.instant(ctx, rateQuery(s.cfg.Evidence.GatewayNamespace, tenant))
-	if err != nil {
-		return nil, err
-	}
-	if admitted != nil && !math.IsNaN(*admitted) {
-		out.PerMinute = admitted
-	}
-	apart, err := s.instant(ctx, apartQuery(s.cfg.Evidence.GatewayNamespace))
-	if err != nil {
-		return nil, err
-	}
-	out.CountedApart = apart != nil
-	return &out, nil
-}
-
-// rateQuery asks for the requests a minute of the window, over the replicas that were there in it.
-//
-// PromQL's rate compares samples inside the window alone, so it misses what came before the first of them.
-// Each replica's count is compared with the one it had when the window began instead.
-// A count that is seen to fall in the window has no such difference, and rate has to do for it.
-// A restart can also pass unseen, when the new process reaches the old count before its first scrape, so then the count of the new process is taken whole.
-// The start time tells the two apart, and it has to differ by more than the second by which a correction of the node's clock moves it.
-//
-// A tenant's first request creates its count, so a count that is younger than the window is taken whole.
-// Young means that its replica was scraped before the window without it, or started inside the window or so shortly before it that no scrape had come.
-// A replica that was only not scraped for a while keeps an old count, which is the traffic of its whole life.
-func rateQuery(namespace, tenant string) string {
-	return strings.NewReplacer("$ns", namespace, "$w", strconv.Itoa(int(rateWindow/time.Second))).Replace(strings.NewReplacer(
-		"$count", `gpuaas_gateway_rate_admitted_total{namespace="$ns",tenant="`+tenant+`"}`, "$start", `process_start_time_seconds{namespace="$ns"}`).Replace(`60 * sum(` +
-		`((last_over_time($count[$ws]) and ignoring(tenant) last_over_time($start[$ws]) - $start offset $ws > 1) unless resets($count[$ws]) > 0) / $w` +
-		` or ((last_over_time($count[$ws]) - $count offset $ws >= 0) unless resets($count[$ws]) > 0) / $w` +
-		` or (last_over_time($count[$ws]) unless $count offset $ws and ignoring(tenant)` +
-		` (gpuaas_gateway_ratelimit_redis_available{namespace="$ns"} offset $ws or last_over_time($start[$ws]) > time() - 1.5 * $w)) / $w` +
-		` or rate($count[$ws]))`))
-}
-
-// apartQuery has an answer when several replicas each allowed the whole limit in the window.
-//
-// The gauge is 0 on a replica that counts in its own memory, by its settings or while Redis is away.
-// A replica that was replaced within the window had a bucket of its own too, so the window's replicas are counted and not only those of now.
-// Redis can also be away between two scrapes, which the gauge misses and the count of requests decided without it does not.
-// That count is compared with the one it had when the window began, as in rateQuery, and with its own first sample in the window when it had none then.
-// On a replica that has just started that count may be above 0 at the first scrape, so there it is taken as it is.
-// A replica whose policy is "closed" refuses while Redis is away and allows nothing of its own, and it has that count under this name from its start.
-func apartQuery(namespace string) string {
-	return strings.NewReplacer("$ns", namespace, "$w", strconv.Itoa(int(rateWindow/time.Second))).Replace(
-		`count(min_over_time(gpuaas_gateway_ratelimit_redis_available{namespace="$ns"}[$ws])) > 1 and (` +
-			`min(min_over_time(gpuaas_gateway_ratelimit_redis_available{namespace="$ns"}[$ws])` +
-			` unless ignoring(policy) last_over_time(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="$ns",policy="closed"}[$ws])) < 1` +
-			` or count(last_over_time(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="$ns",policy="local"}[$ws])` +
-			` > gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="$ns",policy="local"} offset $ws) > 0` +
-			` or sum(increase(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="$ns",policy="local"}[$ws])) > 0` +
-			` or sum(last_over_time(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="$ns",policy="local"}[$ws])` +
-			` and ignoring(policy) last_over_time(process_start_time_seconds{namespace="$ns"}[$ws]) > time() - 1.5 * $w) > 0)`)
-}
-
-// instant is the one value a query has now, and nil when it has none.
-func (s *Server) instant(ctx context.Context, query string) (*float64, error) {
-	var answer struct {
-		Status string
-		Data   *struct {
-			ResultType string
-			Result     []struct{ Value [2]json.RawMessage }
-		}
-	}
-	err := s.readWhole(ctx, incident.Endpoint{URL: s.cfg.PrometheusURL}, prometheusQueryPath, url.Values{"query": {query}}, &answer)
-	if err != nil {
-		return nil, err
-	}
-	if answer.Status != prometheusSuccess || answer.Data == nil || answer.Data.ResultType != "vector" || len(answer.Data.Result) > 1 {
-		return nil, errNotPrometheus
-	}
-	if len(answer.Data.Result) == 0 {
-		return nil, nil
-	}
-	value, err := strconv.ParseFloat(strings.Trim(string(answer.Data.Result[0].Value[1]), `"`), 64)
-	if err != nil || math.IsInf(value, 0) {
-		return nil, errNotPrometheus
-	}
-	return &value, nil
 }

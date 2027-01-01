@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -84,11 +85,15 @@ func recordRig(t *testing.T) (*rig, *recordSources) {
 			"cachedInput":{"reportingRows":2,"silentRows":3,"inputTokens":160,"cachedTokens":64},"surprise":"` + hidden + `"}`),
 		"/invoices/team-a/charged": says(`{"tenant":"team-a","chargedUsd":"401.20","invoices":24,"notCounted":1,"through":"2026-12-25T00:00:00Z","surprise":"` + hidden + `"}`),
 		prometheusQueryPath: func(w http.ResponseWriter, r *http.Request) {
-			one := `{"metric":{},"value":[1,"42.5"]}`
-			if strings.Contains(r.FormValue("query"), "min_over_time") {
-				one = "" // The gateway replicas share one count.
+			// 85 requests came within the two minutes, and the one replica shares its count through Redis.
+			now, _ := strconv.ParseFloat(r.FormValue("time"), 64)
+			series := func(labels, before, last string) string {
+				return fmt.Sprintf(`{"metric":{%s,"namespace":"gw","pod":"g0"},"values":[[%f,"%s"],[%f,"%s"]]}`, labels, now-120, before, now, last)
 			}
-			says(`{"status":"success","data":{"resultType":"vector","result":[`+one+`]}}`)(w, r)
+			says(`{"status":"success","data":{"resultType":"matrix","result":[`+strings.Join([]string{
+				series(`"__name__":"gpuaas_gateway_rate_admitted_total","tenant":"team-a"`, "900", "985"),
+				series(`"__name__":"gpuaas_gateway_ratelimit_redis_available"`, "1", "1"), series(`"__name__":"process_start_time_seconds"`, "1000", "1000"),
+			}, ",")+`]}}`)(w, r)
 		},
 		"/invoices/team-a/windows": says(`{"tenant":"team-a","truncated":false,"windows":[{"windowFrom":"2026-12-01T00:00:00Z","windowTo":"2026-12-02T00:00:00Z","status":"SETTLED","final":true,"totalUsd":"1.20","totalKrw":"1680","surprise":"` + hidden + `"}]}`),
 		"/invoices/team-a": says(`{"tenant":"team-a","windowFrom":"2026-12-01T00:00:00Z","windowTo":"2026-12-02T00:00:00Z","priceVersion":1,"status":"SETTLED","final":true,"requests":3,"inputTokens":4,"outputTokens":5,"amountUsdExact":"1.2","totalUsd":"1.20","totalKrw":"1680","fx":null,"vatIncluded":false,"surprise":"` + hidden + `",

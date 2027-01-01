@@ -134,14 +134,26 @@ describe("UsagePanel", () => {
 
   it("names how the amount was made and what is not in it", async () => {
     await show();
-    expect(screen.getByText("The amount is the sum of 24 final invoices, up to Dec 25, 00:00 UTC. 1 invoice is not in it, because it is not final or reaches into another month.")).toBeInTheDocument();
+    expect(screen.getByText("The amount is the sum of 24 final invoices, up to Dec 25, 00:00 UTC. 1 invoice is not in the amount, because it is not final or reaches into another month.")).toBeInTheDocument();
+  });
+
+  // Mutations that turn it red: leave the line out beside the chat; show it with nothing left out, or twice when the amount's own words say it.
+  it.each([
+    [1, "401.20", "1 invoice is not in the amount, because it is not final or reaches into another month."],
+    [2, "401.20", "2 invoices are not in the amount, because they are not final or reach into another month."],
+    [0, "401.20", null],
+    [2, null, null],
+  ])("says beside the chat what is left out (%i of them, charged %s)", async (notCounted, chargedUsd, text) => {
+    render(<UsageBrief api={apiOf({ charged: { source: OK, value: { ...CHARGED, chargedUsd, notCounted } } })} tenant="team-a" replies={[]} />);
+    await screen.findByRole("heading", { level: 3, name: "Budget of this month" });
+    expect(screen.queryByText(/not in the amount/)?.textContent ?? null).toBe(text);
   });
 
   // Billing leaves out a final invoice that crosses the month's end, so "none is final" would be false of it.
   it("does not call an invoice that was left out unfinished", async () => {
     await show({ charged: { source: OK, value: { chargedUsd: null, invoices: 0, notCounted: 2, through: null } } });
     expect(screen.getByText("no final amount yet, 2 invoices not counted, budget $500.50")).toBeInTheDocument();
-    expect(screen.getByText("No final invoice lies wholly in this month yet. 2 invoices are not in it, because they are not final or reach into another month.")).toBeInTheDocument();
+    expect(screen.getByText("No final invoice lies wholly in this month yet. 2 invoices are not in the amount, because they are not final or reach into another month.")).toBeInTheDocument();
   });
 
   // Mutations that turn it red: divide by all input tokens; leave the silent rows out of the text.

@@ -161,13 +161,14 @@ function budgetRow(p: Panel): Row {
 }
 
 const invoices = (n: number) => `${fmtInt(n)} invoice${n === 1 ? "" : "s"}`;
+const leftOut = (n: number) => `${invoices(n)} ${n === 1 ? "is" : "are"} not in the amount, because ${n === 1 ? "it is" : "they are"} not final or ${n === 1 ? "reaches" : "reach"} into another month.`;
 
 function ChargedFrom({ charged }: { charged: NonNullable<Panel["charged"]["value"]> }) {
   const { invoices: final, notCounted, through } = charged;
   return (
     <p className="footnote">
       {final > 0 && through ? `The amount is the sum of ${fmtInt(final)} final invoice${final === 1 ? "" : "s"}, up to ${fmtShortWhen(through)} UTC.` : "No final invoice lies wholly in this month yet."}
-      {notCounted > 0 && ` ${invoices(notCounted)} ${notCounted === 1 ? "is" : "are"} not in it, because ${notCounted === 1 ? "it is" : "they are"} not final or ${notCounted === 1 ? "reaches" : "reach"} into another month.`}
+      {notCounted > 0 && ` ${leftOut(notCounted)}`}
     </p>
   );
 }
@@ -247,6 +248,8 @@ export function UsageBrief({ api, tenant, replies, lost = 0 }: { api: ConsoleApi
             label="Limits and budget"
             rows={[...(p.limits.value === null ? [] : [rateRow(p)]), budgetRow(p)].map(({ name, value, share, words, mayExceed }) => ({ name, value, share, words, mayExceed }))}
           />
+          {/* Without this the share beside a budget would pass for the whole month's. */}
+          {p.charged.value !== null && p.charged.value.chargedUsd !== null && p.charged.value.notCounted > 0 && <p className="sub">{leftOut(p.charged.value.notCounted)}</p>}
           {p.limits.value === null && <p className="sub">The limits are not known now.</p>}
           {/* A new tab, because leaving the chat ends the conversation. */}
           <a href="#/usage" target="_blank" rel="noreferrer">

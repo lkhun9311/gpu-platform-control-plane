@@ -20,7 +20,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +40,7 @@ func panelStates(p usagePanel) map[string][2]bool {
 	}
 }
 
-// Mutations that turn it red: ask billing for another month than the control API; read the budget into a float; drop the refused requests from the query.
+// Mutations that turn it red: ask billing for another month than the control API; read the budget into a float.
 func TestTheUsagePanelHoldsEachSourcesFigures(t *testing.T) {
 	r, s := recordRig(t)
 	r.clock = time.Until(time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC))
@@ -74,7 +73,7 @@ func TestTheUsagePanelHoldsEachSourcesFigures(t *testing.T) {
 		}
 	}
 	query, _ := url.QueryUnescape(asked)
-	if one := rateQuery("gw", "team-a"); !strings.Contains(query, one) {
+	if one := rateScrapes("gw", "team-a"); !strings.Contains(query, one) {
 		t.Errorf("the rate's query is not %s: %s", one, query)
 	}
 }
@@ -124,7 +123,7 @@ func TestASourceOfThePanelThatIsDownTakesNoOtherWithIt(t *testing.T) {
 func TestWhatNoSourceReportedIsNullInThePanel(t *testing.T) {
 	r, s := recordRig(t)
 	r.signIn(tenantUser)
-	s.answers[prometheusQueryPath] = says(`{"status":"success","data":{"resultType":"vector","result":[]}}`)
+	s.answers[prometheusQueryPath] = says(`{"status":"success","data":{"resultType":"matrix","result":[]}}`)
 	s.answers[tenantsPath+"/team-a/budget"] = says(`{"tenant":"team-a","monthlyUsd":null,"setAt":null}`)
 	s.answers["/invoices/team-a/charged"] = says(`{"tenant":"team-a","chargedUsd":null,"invoices":0,"notCounted":0,"through":null}`)
 	s.answers[tenantsPath+"/team-a/usage"] = says(`{"tenant":"team-a","totals":{"requests":1,"inputTokens":9,"outputTokens":1},"cachedInput":{"reportingRows":0,"silentRows":1,"inputTokens":null,"cachedTokens":null}}`)
@@ -148,51 +147,6 @@ func TestARefusalOfTheControlAPIIsTheWholePanels(t *testing.T) {
 		s.answers[tenantsPath+"/team-a/budget"] = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }
 		if got := r.status(panelPath); got != status {
 			t.Errorf("the control API answered %d and the panel %d", status, got)
-		}
-	}
-}
-
-// Mutations that turn it red: ask about the replicas of now only; take the answer's value for a yes; leave out what the scrapes of the gauge missed; pass over a question that failed.
-func TestARateOfReplicasThatCountApartSaysSo(t *testing.T) {
-	r, s := recordRig(t)
-	r.signIn(tenantUser)
-	rate := s.answers[prometheusQueryPath]
-	for name, c := range map[string]struct {
-		apart http.HandlerFunc
-		want  [2]bool
-	}{
-		"apart":    {says(`{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1,"2"]}]}}`), [2]bool{true, true}},
-		"together": {says(`{"status":"success","data":{"resultType":"vector","result":[]}}`), [2]bool{true, false}},
-		"unknown":  {says(`{"status":"error"}`), [2]bool{false, false}},
-	} {
-		var asked string
-		s.answers[prometheusQueryPath] = func(w http.ResponseWriter, req *http.Request) {
-			if q := req.FormValue("query"); strings.Contains(q, "min_over_time") {
-				asked = q
-				c.apart(w, req)
-				return
-			}
-			rate(w, req)
-		}
-		got := get[usagePanel](r, panelPath).Rate
-		if state := [2]bool{got.Value != nil, got.Value != nil && got.Value.CountedApart}; state != c.want {
-			t.Errorf("%s: has a value and counts apart %v, want %v", name, state, c.want)
-		}
-		if want := apartQuery("gw"); asked != want {
-			t.Errorf("%s: asked %q, want %q", name, asked, want)
-		}
-	}
-}
-
-// What the queries answer is tested by promtool (hack/check-gateway-monitoring.sh), so the file it reads must hold the queries that are asked.
-func TestTheQueriesOfTheRateAreTheTestedOnes(t *testing.T) {
-	tests, err := os.ReadFile("../../config/prometheus/gateway_rules_test.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, query := range map[string]string{"requestRate": rateQuery("gw", "team-a"), "countedApart": apartQuery("gw")} {
-		if want := "expr: &" + name + " '" + query + "'\n"; !strings.Contains(string(tests), want) {
-			t.Errorf("gateway_rules_test.yaml does not hold %s", want)
 		}
 	}
 }
