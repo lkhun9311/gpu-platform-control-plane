@@ -6,7 +6,8 @@ Scope: `internal/gateway` (request lines), `internal/incident`, `platformctl log
 
 Status: the code and its tests are done.
 The study is [registered](2026-12-28-log-loss-registration.md), and [its first run](#the-first-registered-run) refuted one prediction.
-What it found was changed, the second run was no result, and in [the third](#the-third-registered-run) every prediction held.
+What it found was changed, and the second and third runs are no result.
+In [the fourth](#the-fourth-registered-run) every prediction held, after the scorer was corrected once more.
 
 ## Problem
 
@@ -208,8 +209,15 @@ The flood lost none of 1,112,445 lines and the store was not killed.
 ## The third registered run
 
 Three repetitions of all eight cells on kind, at fbb2c4417, on 2026-12-30.
-**Verdict: every prediction held.**
-The second run is [no result](2026-12-28-log-loss-registration.md#amended-after-the-second-registered-run), and its cells are not used here.
+Every prediction held with the scorer of that day.
+Scored with [the rules of the fourth run](2026-12-28-log-loss-registration.md#amended-before-the-fourth-registered-run) it is no result, so its figures are not used.
+
+## The fourth registered run
+
+Three repetitions of all eight cells on kind, at f373aadf5, on 2027-01-01.
+**Verdict: every prediction held, with one correction of the scorer after the run.**
+The scorer as it was registered gave no result, because of one scrape from 0.449 s before one of the 24 cells.
+[The amendment](2026-12-28-log-loss-registration.md#amended-after-the-fourth-registered-run) has the cause and what was changed.
 
 Lines lost in each repetition:
 
@@ -218,24 +226,23 @@ Lines lost in each repetition:
 | `healthy` | each | 19,800 | 0 | 0 | 0 | none |
 | `rotate` | each | 99,000 | 0 | 0 | 0 | none |
 | `flood` | `team-a` | 19,800 | 0 | 0 | 0 | none |
-| `flood` | `team-b`, the flooder | 1,182,576 to 1,240,080 | 0 | 0 | 0 | none |
+| `flood` | `team-b`, the flooder | 1,160,445 to 1,324,077 | 0 | 0 | 0 | none |
 | `store` | each | 19,800 | 0 | 0 | 0 | `GatewayLogNotChecked` |
 | `collector` | each | 19,800 | 0 | 0 | 0 | `GatewayLogSilent` |
-| `collector-kill` | each | 19,800 | 24 | 12 | 24 | `GatewayLogLinesMissing` |
-| `rotate-stopped` | `team-a` | 99,000 | 32,339 | 34,647 | 33,765 | `GatewayLogLinesMissing`, `GatewayLogSilent` |
-| `rotate-stopped` | `team-b` | 99,000 | 32,337 | 34,646 | 33,765 | `GatewayLogLinesMissing`, `GatewayLogSilent` |
-| `node` | each | 5,325 to 5,328 | 0 | 0 | 0 | `GatewayLogSilent` |
+| `collector-kill` | each | 19,800 | 24 | 36 | 24 | `GatewayLogLinesMissing` |
+| `rotate-stopped` | each | 99,000 | 34,812 | 32,712 | 33,735 | `GatewayLogLinesMissing`, `GatewayLogSilent` |
+| `node` | each | 5,328 to 5,331 | 0 | 0 | 0 | `GatewayLogSilent` |
 
 - **The quiet tenant lost no line in any flood**, where the first run lost 540, 146 and 960.
 - Lines are still lost when a collector is killed and when files rotate while no collector runs.
   An alert fired in each of those six cells.
-- In `rotate-stopped` the numbers showed 64,686, 69,304 and 67,541 missing lines, where the client's record showed 64,676, 69,293 and 67,530.
-- `collector` stored 5,385 to 5,390 lines of each tenant twice, and no line was lost.
-- In `node` 1,030, 971 and 1,021 requests around the fault are unsettled, and whether a line of them was lost is not known.
+- In `rotate-stopped` the numbers showed 69,635, 65,435 and 67,481 missing lines, where the client's record showed 69,624, 65,424 and 67,470.
+- `collector` stored 5,391 to 5,393 lines of each tenant twice, and no line was lost.
+- In `node` 885, 1,046 and 1,013 requests around the fault are unsettled, and whether a line of them was lost is not known.
 
 ## Limits
 
-- The third run is three repetitions on one machine.
+- The fourth run is three repetitions on one machine.
 - The scorer refuses a record that is missing, cut or of another shape.
   It does not detect a record that somebody forged.
 - A cell with several losses is judged by the first one: the report has to name that one.

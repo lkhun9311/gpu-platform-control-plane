@@ -323,7 +323,8 @@ def told(d, meta, cell):
         raise NoResult("the evaluations of the log alerts and their failures are not of one Prometheus")
     # One scrape reads both, so a time that only one of them has is of another process or of samples that were lost.
     # The failures are asked for last and can have scrapes that came after the other answer.
-    read = [{v[0] for v in series[name][0]["values"]} for name in ("evaluated", "failed")]
+    # The two questions reach back to slightly different times before the cell, so a scrape from before it can be in one answer alone.
+    read = [{v[0] for v in series[name][0]["values"] if v[0] >= meta["begin"]} for name in ("evaluated", "failed")]
     if read[0] != {t for t in read[1] if t <= max(read[0], default=0)}:
         raise NoResult("the evaluations of the log alerts and their failures were not read together, so the count may be of another process")
     # The value is the time of the evaluation itself, so a scrape that repeats an old one adds nothing.

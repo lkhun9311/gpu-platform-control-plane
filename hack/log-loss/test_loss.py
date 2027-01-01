@@ -978,6 +978,11 @@ class Refuses(unittest.TestCase):
         c = Cell("healthy")
         c.edit["samples.json"] = lambda p: (p["evaluated"]["data"]["result"][0]["values"].pop(8), p)[1]
         self.no_result(c, "were not read together")
+        # Each question asks for whole seconds back from its own end, so one of them can reach a scrape from just before the cell.
+        for name in ("evaluated", "failed"):
+            c = Cell("healthy")
+            c.edit["samples.json"] = lambda p, name=name: (p[name]["data"]["result"][0]["values"].insert(0, [T0 - 0.449, p[name]["data"]["result"][0]["values"][0][1]]), p)[1]
+            self.assertEqual(c.score()["refuted"], [])
         # An evaluation 15 s before the first one that is seen would be of a process whose count is gone.
         for seen, lost in ((T0 + 20, True), (T0 + 8, False)):
             c = Cell("healthy")

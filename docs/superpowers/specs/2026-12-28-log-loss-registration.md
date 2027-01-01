@@ -3,7 +3,8 @@
 Issue #1144.
 Status: **the first registered run, at 3eb3029fe on kind, refuted the prediction for `flood` in all three repetitions.**
 [The amendment](#amended-after-the-first-registered-run) says why and what was changed.
-The second run is no result, and in [the third](2026-12-28-lost-log-lines-design.md#the-third-registered-run), at fbb2c4417, every prediction held.
+The second and third runs are no result.
+In [the fourth](2026-12-28-lost-log-lines-design.md#the-fourth-registered-run), at f373aadf5, every prediction held, after [one correction of the scorer](#amended-after-the-fourth-registered-run) that was made once the run was seen.
 A kind rehearsal with one repetition is no result.
 Any change to a prediction, a bound or a rule after the first registered run is an amendment and is written as one.
 Two predictions and nine rules were changed before any registered run, and [the last section](#changed-after-the-rehearsal) says why.
@@ -285,3 +286,22 @@ No prediction, bound or rule of refutation is changed.
 Scored again with them, the third run is no result: in the second `rotate-stopped` the report's cut times do not tell the gap of the loss from another one.
 Its other 23 cells keep their figures and verdicts.
 So the whole study of 24 cells has to be run again.
+
+## Amended after the fourth registered run
+
+The fourth run ended on 2027-01-01 and the scorer gave no result.
+In the first `collector-kill` the evaluations of the alerts and their failures were "not read together".
+
+The runner asks Prometheus for both with a range of whole seconds, and it asks for the failures at a later time that is cut to the second.
+So the two answers reach back to slightly different times before the cell.
+In this cell the answer with the failures held one scrape from 0.449 s before the cell began, and the other answer did not.
+In the other 23 cells no scrape fell between the two times.
+
+| First written | What it did | Now |
+|---|---|---|
+| The two answers had to hold the same scrapes, those from before the cell included | A scrape from before the cell, which the scorer uses for nothing, made the cell no result | The scrapes are compared from the start of the cell |
+
+No prediction, bound or rule of refutation is changed.
+A cell still has no result when one answer lacks a scrape of the other inside the cell.
+The change was made after the run was seen, and the run was not repeated.
+Scored again with it, the fourth run has a result in all 24 cells and no prediction is refuted.
