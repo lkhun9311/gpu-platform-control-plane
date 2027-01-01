@@ -1,0 +1,4 @@
+commit=e1cfad0b021b26417377ff95b973cd2a64319300
+settle=60s interval=2s max-nodes-out=1
+not_ready_after_seconds=51
+returned_after_seconds=65
