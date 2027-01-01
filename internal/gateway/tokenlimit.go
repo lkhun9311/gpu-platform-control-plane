@@ -66,8 +66,8 @@ func (r TokenRate) follows(old TokenRate) bool {
 // Its rates are above zero.
 type TokenLimiter interface {
 	// Budget reports whether the tenant's budget is above zero, and how long until it is when it is not.
-	// It spends nothing, and it is what puts an edited rate into force.
-	// A rate from before the edit in force decides nothing: the question is answered at the rate in force.
+	// It spends nothing.
+	// Both calls put an edited rate into force, and one from before the edit in force is taken at the rate in force.
 	// An error means the store could not decide, which is answered 503 as for RateLimiter.
 	Budget(ctx context.Context, tenant string, rate TokenRate) (left bool, wait time.Duration, err error)
 	// Charge takes the tokens of a finished request, whatever that leaves.
@@ -112,7 +112,7 @@ func newTokenBudgets() *tokenBudgets {
 	return &tokenBudgets{budgets: map[string]*tokenBudget{}, now: time.Now}
 }
 
-// find returns the tenant's budget refilled until now; the caller holds mu.
+// find returns the tenant's budget refilled until now and under the newest edit of its rate; the caller holds mu.
 // A tenant not seen before has a full minute, as a new request bucket is full.
 func (t *tokenBudgets) find(tenant string, rate TokenRate) *tokenBudget {
 	now := t.now()
@@ -122,6 +122,9 @@ func (t *tokenBudgets) find(tenant string, rate TokenRate) *tokenBudget {
 		t.budgets[tenant] = b
 	}
 	b.refill(now)
+	if rate.follows(b.rate) {
+		b.rate, b.tokens = rate, min(b.tokens, float64(rate.PerMinute))
+	}
 	return b
 }
 
@@ -130,9 +133,6 @@ func (t *tokenBudgets) Budget(_ context.Context, tenant string, rate TokenRate) 
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	b := t.find(tenant, rate)
-	if rate.follows(b.rate) {
-		b.rate, b.tokens = rate, min(b.tokens, float64(rate.PerMinute))
-	}
 	if b.tokens > 0 {
 		return true, 0, nil
 	}
@@ -142,7 +142,6 @@ func (t *tokenBudgets) Budget(_ context.Context, tenant string, rate TokenRate) 
 }
 
 // Charge implements TokenLimiter.
-// It leaves the rate of a budget it finds alone, because only a question puts an edited rate into force.
 func (t *tokenBudgets) Charge(_ context.Context, tenant string, rate TokenRate, tokens int64) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -152,9 +151,10 @@ func (t *tokenBudgets) Charge(_ context.Context, tenant string, rate TokenRate, 
 
 // tokenBudgetScript is tokenBudgets in one step that Redis runs to completion, on Redis's own clock, for the reasons tokenBucketScript gives.
 //
-// A call that asks writes only when it brings a newer edit or finds no key, so asking costs Redis a read.
+// A call that only asks writes too.
+// A Redis that answers reads and takes no writes would otherwise admit requests and lose every charge, and the failure policy would never begin.
 // The edit is written also when its rate is the one in force, or an edit between the two could still come and pass for the newest.
-// A call that charges keeps the stored rate and names one only for a key that is not there.
+// A charge brings its edit as well, because the request may have been let in by a replica's own budget before Redis heard of the edit.
 // The key does not expire, for the reason tokenBudgets forgets no tenant, so a tenant that is gone leaves one small hash behind.
 // A missing key reads as a full minute.
 //
@@ -182,23 +182,18 @@ if now > ts then
   tokens = math.min(tpm, tokens + (now - ts) * tpm / 60000000)
   ts = now
 end
-local edited = charge == 0 and (fresh or s[4] ~= policy or tonumber(s[5]) < edit or (tonumber(s[5]) == edit and tpm ~= asked))
-if edited then
+if fresh or s[4] ~= policy or edit >= tonumber(s[5]) then
   tpm = asked
   tokens = math.min(tokens, tpm)
-end
-tokens = tokens - charge
-if charge > 0 and s[4] then
-  policy = s[4]
+else
   edit = tonumber(s[5])
 end
-if edited or charge > 0 then
-  redis.call('HSET', KEYS[1], 'policy', policy, 'edit', string.format('%.0f', edit), 'tokens', string.format('%.17g', tokens), 'ts', string.format('%.17g', ts), 'tpm', tpm)
-end
+tokens = tokens - charge
+redis.call('HSET', KEYS[1], 'policy', policy, 'edit', string.format('%.0f', edit), 'tokens', string.format('%.17g', tokens), 'ts', string.format('%.17g', ts), 'tpm', tpm)
 if tokens > 0 then
   return {1, 0}
 end
-return {0, math.min(math.floor(-tokens * 60000000 / tpm) + 1, 1e15)}
+return {0, math.min(math.floor(-tokens * 60000000 / tpm) + 1 + ts - now, 1e15)}
 `)
 
 // TokenKeyPrefix is what every token budget's key begins with when the request buckets' keys begin with prefix.
@@ -348,7 +343,7 @@ func (s *Server) chargeTokens(ctx context.Context, u *usageTrace, tenant string,
 	result := "no_count"
 	if r.Accuracy == usage.AccuracyEngineFinal || r.Accuracy == usage.AccuracyEnginePartial {
 		result = "charged"
-		// A count of nothing is charged already, and the store reads zero as a question.
+		// A count of nothing is charged already.
 		if tokens := r.InputTokens + r.OutputTokens; tokens > 0 {
 			ctx := context.WithoutCancel(ctx)
 			// A store that lost its data makes a new budget at the rate a charge names, and the rate from before an edit would give it the old minute.

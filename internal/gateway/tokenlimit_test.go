@@ -762,6 +762,29 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 		Expect(allowed).To(BeFalse(), "a debt of 600 takes ten minutes at 60 and would be paid after one at 600")
 	})
 
+	// Mutation that turns this red: write only what an edit or a charge changes.
+	It("begins the failure policy when Redis answers and takes no writes", func() {
+		l := newTestRedisLimiter(redisAddr, uniquePrefix(), RedisFailureClosed, 500*time.Millisecond)
+		_, _, err := l.Budget(ctx, "a", aMinute(600))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { Expect(admin.ConfigSet(ctx, "min-replicas-to-write", "0").Err()).To(Succeed()) })
+		Expect(admin.ConfigSet(ctx, "min-replicas-to-write", "1").Err()).To(Succeed())
+		_, _, err = l.Budget(ctx, "a", aMinute(600))
+		Expect(err).To(MatchError(ErrRateLimitUnavailable), "what this budget lets in could not be charged")
+	})
+
+	// Mutation that turns this red: leave the waiting for Redis's clock out of the wait.
+	It("tells a client to wait also for the time Redis's clock fell back", func() {
+		l := newTestRedisLimiter(redisAddr, uniquePrefix(), RedisFailureClosed, 500*time.Millisecond)
+		Expect(l.Charge(ctx, "a", aMinute(60), 120)).To(Succeed())
+		key := tokenKey(l.prefix, "a")
+		ahead := admin.Time(ctx).Val().Add(30 * time.Second).UnixMicro()
+		Expect(admin.HSet(ctx, key, "ts", ahead).Err()).To(Succeed())
+		_, wait, err := l.Budget(ctx, "a", aMinute(60))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(wait).To(BeNumerically("~", 90*time.Second, time.Second))
+	})
+
 	It("gives a tenant one full minute again when Redis lost its data", func() {
 		e := newTokenEngine(0)
 		f := newFleet(e.url, redisAddr, RedisFailureClosed, nil)
@@ -855,18 +878,8 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 				charge(l, "a", 600, 630)
 				expect(l, "a", 600, false, "the old minute outlived the edit")
 			})
-			// Mutation that turns this red: let a charge bring the rate its request arrived under back.
-			It("keeps an edit when a request from before it ends: "+name, func() {
-				l := build()
-				charge(l, "a", 600, 1)
-				expect(l, "a", 6000, true, "")
-				charge(l, "a", 600, 1)
-				l.age("a", 50*time.Second)
-				charge(l, "a", 6000, 5300)
-				expect(l, "a", 6000, true, "the time after the edit refilled at the old rate")
-			})
 			// A question can wait for the store, or for its lock, while another one puts an edit into force.
-			// Mutations that turn this red: let an older edit replace a newer one, answer it at its own rate, or refuse the first edit of a policy made anew.
+			// Mutations that turn this red: let an older edit of a question or a charge replace a newer one, answer it at its own rate, or refuse the first edit of a policy made anew.
 			It("keeps the newer edit when an older question comes late: "+name, func() {
 				l := build()
 				ask := func(r TokenRate) (bool, time.Duration) {
@@ -888,6 +901,18 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 				Expect(wait).To(BeNumerically("~", 30*time.Second, 2*time.Second), "the time since refilled at the old rate")
 				_, wait = ask(TokenRate{PerMinute: 30, Policy: "another", Edit: 1})
 				Expect(wait).To(BeNumerically("~", time.Minute, 4*time.Second), "a policy made anew starts its edits again")
+			})
+			// The request was let in by a replica's own budget, and the shared one has not heard of the edit when the charge comes.
+			// Mutation that turns this red: leave the edit out of a charge.
+			It("cuts the budget to the edit a charge brings before it takes the tokens: "+name, func() {
+				l := build()
+				_, _, err := l.Budget(ctx, "a", TokenRate{PerMinute: 6000, Policy: "p", Edit: 1})
+				Expect(err).NotTo(HaveOccurred())
+				edit := TokenRate{PerMinute: 60, Policy: "p", Edit: 2}
+				Expect(l.Charge(ctx, "a", edit, 120)).To(Succeed())
+				_, wait, err := l.Budget(ctx, "a", edit)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(wait).To(BeNumerically("~", time.Minute, 2*time.Second), "a full minute of 60 less 120")
 			})
 			// Mutation that turns this red: leave out an edit that names the rate in force already.
 			It("records an edit that brings the rate in force back: "+name, func() {

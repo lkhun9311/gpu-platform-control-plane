@@ -247,12 +247,12 @@ var (
 		},
 	)
 
-	// redisDegraded counts requests decided without Redis, by failure policy.
+	// redisDegraded counts decisions made without Redis, by failure policy; a request held to a request rate and a token rate needs two.
 	// Under local each one was judged against a bucket only this replica sees, so the tenant's limit was not the shared one.
 	redisDegraded = promauto.With(metrics.Registry).NewCounterVec(
 		prometheus.CounterOpts{
 			Name: metricPrefix + "ratelimit_degraded_decisions_total",
-			Help: "Requests the shared rate limiter decided without Redis, by failure policy (local or closed).",
+			Help: "Rate and token limit decisions made without Redis, by failure policy (local or closed).",
 		},
 		[]string{"policy"},
 	)

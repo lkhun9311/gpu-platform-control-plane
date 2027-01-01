@@ -483,7 +483,7 @@ The second part is the overshoot: every open request may have been let in on the
 The gateway does not cap the prompt, so the longest prompt is what the engine's context length allows.
 The bound holds because a request asks the budget only after it has its slot, and is charged before it gives the slot back.
 `--tenant-max-inflight` can stand in for `maxOpenRequests`, and without either of them or without `maxOutputTokens` there is no such bound.
-It also needs every charge to arrive, so it does not cover a store that failed or lost its data.
+It also needs every charge to arrive and every count to be whole, so it does not cover a store that failed or lost its data, or the requests under Limits below.
 
 Going over is not forgiven: the budget goes below zero, and the tenant waits until the debt is refilled.
 
@@ -497,7 +497,7 @@ With one token left and four open requests of 60 tokens each, the budget ends at
 - Under `local` every charge also goes to the own budget of the replica that served it, so an outage starts with what that replica's requests have used and not with a full minute. That budget decides only while Redis does not.
 - A Redis that lost its data gives a tenant a full minute again and forgets its debt, as a lost request bucket is full again. `maxOpenRequests` refuses for one lease instead.
 - A request budget and a token budget have keys of their own. The gateway does not start with a `--rate-limit-redis-key-prefix` that does not end in a colon, and it does not count open requests under a `--tenant-inflight-redis-key-prefix` that overlaps the token budgets' keys, which are `<prefix without its colon>.tokens:<tenant>`: it stops when `--tenant-max-inflight` is set, and otherwise refuses the tenants whose policy sets `maxOpenRequests`. Two deployments on one Redis must not use prefixes that overlap these either, which a gateway cannot check.
-- An edit holds from the next request and needs no restart. A request that waited in admission is held to the rate of the moment its wait ends, so it cannot bring an older rate back. A question that reaches the store late is ordered by the policy's `generation`, and one from before the edit in force is answered at the rate in force. The store keeps a budget, and the edit with it, without an expiry, so a tenant that is gone leaves one small Redis hash behind. Two policies have no such order, so while one replaces the other a late question can hold the old rate until the next one. Time before it is refilled at the old rate, a debt stays, and a lower rate cuts the budget to its own minute.
+- An edit holds from the next request and needs no restart. A request that waited in admission is held to the rate of the moment its wait ends, so it cannot bring an older rate back. A question that reaches the store late is ordered by the policy's `generation`, and one from before the edit in force is answered at the rate in force. The store keeps a budget, and the edit with it, without an expiry, so a tenant that is gone leaves one small Redis hash behind. A cluster restored from a backup can hand out a lower `generation` again, and the edits then pass for old ones until the tenant's hash is deleted. Two policies have no such order, so while one replaces the other a late question can hold the old rate until the next one. Time before it is refilled at the old rate, a debt stays, and a lower rate cuts the budget to its own minute.
 - A policy without the field asks no store, and the request and its answer pass as before.
 
 `gpuaas_gateway_token_limit_decisions_total{tenant,decision}` counts `admitted`, `exhausted` and `unavailable`.
@@ -507,6 +507,7 @@ While the last two do not grow, the tokens charged are the tokens on the tenant'
 Limits:
 
 - A tenant whose clients leave before the engine gives a count is not charged for that work. Engines without a running count, and answers that are not streamed, have only the count at the end. The open-request cap and the request rate still hold, and `no_count` shows it.
+- The same holds for a JSON answer of more than 8 MiB, whose count the meter does not read. A cancelled stream with several choices (`n`) is charged for the running count that came last, which is that of one choice.
 - A request that went to the engine while the tenant had no rate is not charged. One that was let in under a rate is charged also when the rate is removed before it ends.
 - A refused request has spent a token of `requestsPerMinute`, as one refused by `maxOpenRequests` has.
 - A client that is not streaming can have its whole answer a moment before the charge, so its next request may still be let in. The bound above covers that.
