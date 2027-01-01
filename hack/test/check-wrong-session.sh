@@ -73,7 +73,7 @@ session() {
   : >"$calls"
   rm -rf "$work/ex/run"
   out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" LAB_ACCOUNT=111122223333 STATE_BUCKET=stub-state STATE_KMS=stub-key \
-    GPUAAS_LAB_ENV=/nonexistent SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge-spot TTL_MINUTES=488 EXDIR="$work/ex/run" "$@" \
+    GPUAAS_LAB_ENV=/nonexistent SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge-spot TTL_MINUTES=494 EXDIR="$work/ex/run" "$@" \
     timeout 60 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
   watchdog="$(cat "$work/ex/run/ttl.pid" 2>/dev/null || true)"
@@ -95,7 +95,7 @@ session "without the session's confirmation" "SESSION_CONFIRM=yes is required" S
 session "without the study's confirmation" "needs WRONG_CONFIRM=2xg5.xlarge-spot or 2xg5.xlarge-ondemand" WRONG_CONFIRM=
 session "with a yes that names no purchase" "needs WRONG_CONFIRM=2xg5.xlarge-spot or 2xg5.xlarge-ondemand" WRONG_CONFIRM=yes
 session "with a yes that does not say how the nodes are bought" "needs WRONG_CONFIRM=2xg5.xlarge-spot or 2xg5.xlarge-ondemand" WRONG_CONFIRM=2xg5.xlarge
-session "with a short TTL" "needs TTL_MINUTES of at least 488" TTL_MINUTES=487
+session "with a short TTL" "needs TTL_MINUTES of at least 494" TTL_MINUTES=493
 session "with KEEP_UP" "refuses KEEP_UP=yes" KEEP_UP=yes
 session "with SERVE" "would buy GPUs twice" SERVE=yes TTL_MINUTES=700
 session "with a higher price ceiling" "is not a lower price" WRONG_MAX_PRICE=0.76

@@ -50,7 +50,7 @@ wrong_settings() {
   # Five minutes more for the calls between the bounded phases.
   WRONG_GPU_MIN=$(((WRONG_GPU_BUDGET + 59) / 60 + 5))
   # What Argo CD and the operator may still owe after the baseline, each with its own bound and before a GPU is bought.
-  WRONG_WAIT_BUDGET=$((DEPLOY_SYNC_WAIT + 2 * ${WAIT_SERVE_SYNC:-300} + 120 + WRONG_IMAGE_BOUND + WRONG_PREPARE_BOUND))
+  WRONG_WAIT_BUDGET=$((DEPLOY_SYNC_WAIT + 2 * ${WAIT_SERVE_SYNC:-300} + ${WAIT_SERVE_CHARGED:-330} + 120 + WRONG_IMAGE_BOUND + WRONG_PREPARE_BOUND))
   # An hour for the build, the baseline and the destroy, as the other studies allow, and ten minutes between the two clocks.
   WRONG_MIN_TTL=$((WRONG_GPU_MIN + 70 + (WRONG_WAIT_BUDGET + 59) / 60))
 }
