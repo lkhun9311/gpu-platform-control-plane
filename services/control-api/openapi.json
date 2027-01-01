@@ -421,6 +421,7 @@
             "type" : "number"
           }
         },
+        "required" : [ "monthlyUsd" ],
         "type" : "object"
       },
       "Settlement" : {

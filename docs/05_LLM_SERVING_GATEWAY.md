@@ -259,6 +259,7 @@ The demo and session namespaces this page's runs used are not enrolled, so for t
 gpuaas_gateway_requests_total{tenant,model,code}
 gpuaas_gateway_request_duration_seconds_bucket{model}
 gpuaas_gateway_rate_limited_total{tenant}
+gpuaas_gateway_rate_admitted_total{tenant}
 gpuaas_gateway_upstream_errors_total{tenant,model}
 ```
 
@@ -270,7 +271,7 @@ The four latency histograms (`request_duration_seconds`, `time_to_first_byte_sec
 They carried a `tenant` label before, which made 61 series for every tenant and model on every replica, and no rule, panel or console query in this repository read it.
 A query that selects one `tenant` in these four finds nothing from a gateway with this change, and one that groups by `tenant` returns a single total, so a private dashboard that does either must change before the upgrade.
 A tenant's total latency is still in the request lines, as `duration_ms` on the finished line with its `tenant`; per-tenant first-content time and chunk gap are no longer exposed as series.
-The counters (`requests_total`, `rate_limited_total`, `upstream_errors_total`, `stream_outcomes_total`) and `admission_wait_seconds` keep their `tenant` label.
+The counters (`requests_total`, `rate_limited_total`, `rate_admitted_total`, `upstream_errors_total`, `stream_outcomes_total`) and `admission_wait_seconds` keep their `tenant` label.
 
 `request_duration_seconds` and `time_to_first_byte_seconds` start at the handler's entry, before authentication, the policy lookup, the rate-limit decision, the body read and routing, and the first byte is stamped after the first flush to the client returned without error, or just before the handler returns for a response never flushed (issue #709); before that both started at admission.
 The first byte is gateway-side: a flush that returned means the bytes left for the client's socket, not that the client read them, and for a response never flushed it is an estimate taken at the handler's return.

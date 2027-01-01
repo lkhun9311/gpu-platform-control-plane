@@ -102,6 +102,16 @@ class TenantBudgetTest : PostgresTest() {
         assertThat(changes()).hasSize(before)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["{}", """{"monthlyUSD": 5}""", "null", ""])
+    fun `a body that does not name the budget takes none away`(body: String) {
+        assertThat(set("root", """{"monthlyUsd": 9}""")).isEqualTo(200)
+        val before = changes().size
+        assertThat(set("root", body)).isEqualTo(400)
+        assertThat(read("root").second["monthlyUsd"].decimalValue()).isEqualByComparingTo("9")
+        assertThat(changes()).hasSize(before)
+    }
+
     @Test
     fun `a tenant nobody made has no budget to read or set`() {
         assertThat(read("root", "no-such-tenant").first).isEqualTo(404)

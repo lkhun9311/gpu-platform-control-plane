@@ -663,6 +663,7 @@ func (s *Server) takeRateToken(ctx context.Context, rs *requestSpan, w http.Resp
 		s.fail(w, tenant, "", http.StatusTooManyRequests)
 		return false
 	}
+	rateAdmitted.WithLabelValues(tenant).Inc()
 	return true
 }
 

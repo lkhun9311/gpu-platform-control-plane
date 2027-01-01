@@ -147,8 +147,8 @@ function ChargedFrom({ charged }: { charged: NonNullable<Panel["charged"]["value
   const { invoices: final, notCounted, through } = charged;
   return (
     <p className="footnote">
-      {final > 0 && through ? `The amount is the sum of ${fmtInt(final)} final invoice${final === 1 ? "" : "s"}, up to ${fmtShortWhen(through)} UTC.` : "No invoice of this month is final yet."}
-      {notCounted > 0 && ` ${invoices(notCounted)} of this month ${notCounted === 1 ? "has" : "have"} no final amount and ${notCounted === 1 ? "is" : "are"} not in it.`}
+      {final > 0 && through ? `The amount is the sum of ${fmtInt(final)} final invoice${final === 1 ? "" : "s"}, up to ${fmtShortWhen(through)} UTC.` : "No final invoice lies wholly in this month yet."}
+      {notCounted > 0 && ` ${invoices(notCounted)} ${notCounted === 1 ? "is" : "are"} not in it, because ${notCounted === 1 ? "it is" : "they are"} not final or ${notCounted === 1 ? "reaches" : "reach"} into another month.`}
     </p>
   );
 }

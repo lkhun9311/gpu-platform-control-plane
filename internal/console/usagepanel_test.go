@@ -73,10 +73,8 @@ func TestTheUsagePanelHoldsEachSourcesFigures(t *testing.T) {
 		}
 	}
 	query, _ := url.QueryUnescape(asked)
-	for _, one := range []string{`requests_total{tenant="team-a"}[120s]`, `rate_limited_total{tenant="team-a"}[120s]`, "vector(0)"} {
-		if !strings.Contains(query, one) {
-			t.Errorf("the rate's query has no %s: %s", one, query)
-		}
+	if one := `60 * sum(rate(gpuaas_gateway_rate_admitted_total{tenant="team-a"}[120s]))`; !strings.Contains(query, one) {
+		t.Errorf("the rate's query is not %s: %s", one, query)
 	}
 }
 

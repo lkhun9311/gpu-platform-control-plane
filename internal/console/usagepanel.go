@@ -214,14 +214,11 @@ func (s *Server) usagePanel(ctx context.Context, sess session, _ caller, r *http
 	return out, nil
 }
 
-// requestRate is how many requests a minute the rate limit let through, because those it refused took nothing from it.
+// requestRate is how many requests a minute the rate limit let through, counted when it did.
+// The gateway's count of all requests would miss a stream that is still open and hold requests that never reached the limit.
 // The tenant's name passed tenantName, so it cannot end the label's value.
 func (s *Server) requestRate(ctx context.Context, tenant string) (*panelRate, error) {
-	rate := func(metric string) string {
-		return "sum(rate(gpuaas_gateway_" + metric + `{tenant="` + tenant + `"}[` + strconv.Itoa(int(rateWindow/time.Second)) + "s]))"
-	}
-	// A tenant that was never refused has no series of refusals, and the subtraction would then answer nothing.
-	query := "60 * clamp_min(" + rate("requests_total") + " - (" + rate("rate_limited_total") + " or vector(0)), 0)"
+	query := `60 * sum(rate(gpuaas_gateway_rate_admitted_total{tenant="` + tenant + `"}[` + strconv.Itoa(int(rateWindow/time.Second)) + "s]))"
 	var answer struct {
 		Status string
 		Data   *struct {

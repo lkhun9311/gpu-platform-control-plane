@@ -1,5 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.tenant.web;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
 import io.github.lkhun9311.gpuaas.controlapi.tenant.port.TenantBudgetUseCase;
 import java.math.BigDecimal;
@@ -15,8 +16,10 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class TenantBudgetController {
 
-    /** @param monthlyUsd null takes the budget away */
-    public record SetBudget(BigDecimal monthlyUsd) {}
+    /**
+     * @param monthlyUsd null takes the budget away, so it is required: a missing or misspelled field must not be read as that null
+     */
+    public record SetBudget(@JsonProperty(required = true) BigDecimal monthlyUsd) {}
 
     private final TenantBudgetUseCase budgets;
 
