@@ -83,6 +83,8 @@ type tokenBudget struct {
 	tokens float64
 	at     time.Time
 	rate   TokenRate
+	// used is when a call last came for it, which a sweep's own refill does not move.
+	used time.Time
 }
 
 // refill adds what the time since the last call earned at the rate that was in force over it.
@@ -120,18 +122,20 @@ func (t *tokenBudgets) find(tenant string, rate TokenRate) *tokenBudget {
 		t.budgets[tenant] = b
 	}
 	b.refill(now)
+	b.used = now
 	return b
 }
 
 // forgetPaid drops the budgets that are full again, for the reason and at the pace of bucketRegistry.forgetIdle; the caller holds mu.
 // One that owes is kept however long its tenant stays away.
+// One that was just used is kept too, because it holds the edit in force, and a call from before that edit may still be on its way.
 func (t *tokenBudgets) forgetPaid(now time.Time) {
 	if now.Sub(t.swept) < idleSweepEvery {
 		return
 	}
 	t.swept = now
 	for tenant, b := range t.budgets {
-		if b.refill(now); b.tokens >= float64(b.rate.PerMinute) {
+		if b.refill(now); b.tokens >= float64(b.rate.PerMinute) && now.Sub(b.used) >= idleSweepEvery {
 			delete(t.budgets, tenant)
 		}
 	}
@@ -164,9 +168,11 @@ func (t *tokenBudgets) Charge(_ context.Context, tenant string, rate TokenRate, 
 
 // tokenBudgetScript is tokenBudgets in one step that Redis runs to completion, on Redis's own clock, for the reasons tokenBucketScript gives.
 //
-// A call that asks writes only when it puts an edited rate into force, so asking costs Redis a read.
+// A call that asks writes only when it brings a newer edit or finds no key, so asking costs Redis a read.
+// The edit is written also when its rate is the one in force, or an edit between the two could still come and pass for the newest.
 // A call that charges keeps the stored rate and names one only for a key that has expired.
 // The key expires once the debt is paid and the minute is full, and a missing key reads as full, so expiry forgives nothing.
+// It stays a minute more, because it holds the edit in force, and a call from before that edit waits no longer than its timeout.
 //
 // KEYS[1] is the tenant's hash; ARGV[1] is the rate per minute and ARGV[2] the tokens to charge, or 0 to ask.
 // ARGV[3] and ARGV[4] are the policy and the edit that set the rate, compared as TokenRate.follows does.
@@ -182,7 +188,8 @@ local s = redis.call('HMGET', KEYS[1], 'tokens', 'ts', 'tpm', 'policy', 'edit')
 local tokens = tonumber(s[1])
 local ts = tonumber(s[2])
 local tpm = tonumber(s[3])
-if tokens == nil or ts == nil or tpm == nil then
+local fresh = tokens == nil or ts == nil or tpm == nil
+if fresh then
   tokens = asked
   ts = now
   tpm = asked
@@ -191,7 +198,7 @@ if now > ts then
   tokens = math.min(tpm, tokens + (now - ts) * tpm / 60000000)
   ts = now
 end
-local edited = charge == 0 and tpm ~= asked and (s[4] ~= policy or tonumber(s[5]) <= edit)
+local edited = charge == 0 and (fresh or s[4] ~= policy or tonumber(s[5]) < edit or (tonumber(s[5]) == edit and tpm ~= asked))
 if edited then
   tpm = asked
   tokens = math.min(tokens, tpm)
@@ -203,7 +210,7 @@ if charge > 0 and s[4] then
 end
 if edited or charge > 0 then
   redis.call('HSET', KEYS[1], 'policy', policy, 'edit', string.format('%.0f', edit), 'tokens', string.format('%.17g', tokens), 'ts', string.format('%.17g', ts), 'tpm', tpm)
-  redis.call('PEXPIRE', KEYS[1], string.format('%.0f', math.min(math.ceil((tpm - tokens) * 60000 / tpm) + 1000, 1e12)))
+  redis.call('PEXPIRE', KEYS[1], string.format('%.0f', math.min(math.ceil((tpm - tokens) * 60000 / tpm) + 60000, 1e12)))
 end
 if tokens > 0 then
   return {1, 0}

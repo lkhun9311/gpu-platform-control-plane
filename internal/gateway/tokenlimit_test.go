@@ -895,12 +895,38 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 				_, wait = ask(TokenRate{PerMinute: 30, Policy: "another", Edit: 1})
 				Expect(wait).To(BeNumerically("~", time.Minute, 4*time.Second), "a policy made anew starts its edits again")
 			})
+			// Mutation that turns this red: leave out an edit that names the rate in force already.
+			It("records an edit that brings the rate in force back: "+name, func() {
+				l := build()
+				first, raised, back := TokenRate{PerMinute: 60, Policy: "p", Edit: 1}, TokenRate{PerMinute: 6000, Policy: "p", Edit: 2}, TokenRate{PerMinute: 60, Policy: "p", Edit: 3}
+				Expect(l.Charge(ctx, "a", first, 120)).To(Succeed())
+				for _, r := range []TokenRate{back, raised} {
+					_, _, err := l.Budget(ctx, "a", r)
+					Expect(err).NotTo(HaveOccurred())
+				}
+				l.age("a", 30*time.Second)
+				_, wait, err := l.Budget(ctx, "a", back)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(wait).To(BeNumerically("~", 30*time.Second, 2*time.Second), "the edit in between came late and refilled at its rate")
+			})
 		}
+		// A full budget is forgotten, and the edit in force is kept with it.
+		// Mutations that turn this red: write nothing for a question that finds no key, or expire the key as soon as the minute is full.
+		It("keeps the edit in force in Redis for a minute past a full budget", func() {
+			l := newTestRedisLimiter(redisAddr, uniquePrefix(), RedisFailureClosed, 500*time.Millisecond)
+			_, _, err := l.Budget(ctx, "a", TokenRate{PerMinute: 60, Policy: "p", Edit: 2})
+			Expect(err).NotTo(HaveOccurred())
+			key := tokenKey(l.prefix, "a")
+			Expect(admin.PTTL(ctx, key).Val()).To(BeNumerically("~", time.Minute, 2*time.Second))
+			_, _, err = l.Budget(ctx, "a", TokenRate{PerMinute: 6000, Policy: "p", Edit: 1})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(admin.HMGet(ctx, key, "tpm", "edit").Val()).To(Equal([]any{"60", "2"}))
+		})
 		// Mutation that turns this red: expire the key as if the tenant owed nothing.
 		It("keeps a debt in Redis until it is paid and the minute is full", func() {
 			l := newTestRedisLimiter(redisAddr, uniquePrefix(), RedisFailureClosed, 500*time.Millisecond)
 			Expect(l.Charge(ctx, "a", aMinute(600), 1200)).To(Succeed())
-			Expect(admin.PTTL(ctx, tokenKey(l.prefix, "a")).Val()).To(BeNumerically("~", 121*time.Second, time.Second))
+			Expect(admin.PTTL(ctx, tokenKey(l.prefix, "a")).Val()).To(BeNumerically("~", 180*time.Second, time.Second))
 		})
 		// The stored time is ahead here, as after Redis's clock stepped back, so no refill cuts the budget in place of the edit.
 		// Mutation that turns this red: leave the cut out of the script's edit.
@@ -956,5 +982,18 @@ var _ = Describe("the token budgets one process keeps", func() {
 		_, _, _ = m.Budget(context.Background(), "someone", aMinute(60))
 		Expect(m.budgets).To(HaveKey("owes"))
 		Expect(m.budgets).NotTo(HaveKey("paid"))
+	})
+
+	// The sweep can run on the very call that comes from before an edit.
+	// Mutation that turns this red: forget a full budget that was just used.
+	It("keeps the edit in force of a tenant that was just asked about", func() {
+		now := time.Now()
+		m := newTokenBudgets()
+		m.now = func() time.Time { return now }
+		_, _, _ = m.Budget(context.Background(), "a", TokenRate{PerMinute: 60, Policy: "p", Edit: 2})
+		m.swept = now.Add(-2 * idleSweepEvery)
+		now = now.Add(time.Second)
+		_, _, _ = m.Budget(context.Background(), "a", TokenRate{PerMinute: 6000, Policy: "p", Edit: 1})
+		Expect(m.budgets["a"].rate.PerMinute).To(Equal(int32(60)))
 	})
 })

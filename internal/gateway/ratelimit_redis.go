@@ -87,6 +87,10 @@ func (c RedisRateLimitConfig) Validate() error {
 	if c.Timeout <= 0 {
 		return fmt.Errorf("the redis rate limit timeout must be above zero, got %s", c.Timeout)
 	}
+	// tokenBudgetScript keeps the edit in force for a minute past its last use, and a call that waited longer could bring an older one back.
+	if c.Timeout >= time.Minute {
+		return fmt.Errorf("the redis rate limit timeout must be under a minute, got %s", c.Timeout)
+	}
 	switch c.FailurePolicy {
 	case RedisFailureLocal, RedisFailureClosed:
 		return nil
