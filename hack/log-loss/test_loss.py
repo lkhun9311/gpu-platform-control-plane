@@ -45,7 +45,7 @@ class Cell:
         self.name, c = name, CELLS[name]
         self.cell = c
         self.meta = {"cell": name, "prefix": "p", "pod": POD, "begin": T0, "fault": FAULT, "restored": RESTORED, "end": END, "rotated": [stamp(FAULT + 20), stamp(FAULT + 90)] if "rotations" in c else [], "collector_restarts": int(c["fault"] == "collector-kill"), "store_started": RESTORED + 1 if c["fault"] == "store" else T0 - 600}
-        self.load, self.ledger, self.stored, n = {}, {}, [], 0
+        self.load, self.ledger, self.stored = {}, {}, []
         stop = FAULT if c["fault"] == "node" else T0 + LOAD_S
         for t in TENANTS:
             for i in range(int(c["rate"] * LOAD_S)):
@@ -56,8 +56,10 @@ class Cell:
                     continue
                 self.ledger[rid] = {"id": rid, "tenant": t, "status": 200, "ended_at": iso(at + 0.015)}
                 for msg in s.WRITES:
-                    n += 1
-                    self.stored.append({"_time": iso(at + 0.01), "_msg": msg, "request_id": rid, "entry_id": "e", "tenant": t, "pod": POD, "namespace": "sys", "service": "gateway", "log_writer": "w", "line_no": str(n)})
+                    self.stored.append({"_time": iso(at + 0.01), "_msg": msg, "request_id": rid, "entry_id": "e", "tenant": t, "pod": POD, "namespace": "sys", "service": "gateway", "log_writer": "w"})
+        # The gateway numbers its lines as it writes them, whoever sent the request.
+        for n, r in enumerate(sorted(self.stored, key=lambda r: r["_time"]), 1):
+            r["line_no"] = str(n)
         self.arrive = {}
         self.pulls = [{"pull": FAULT - 0.4, "ok": True}, {"pull": END, "ok": False}] if name == "node" else [{"pull": END, "ok": True}]
         self.missing, self.alerts, self.gaps = 0, [c["alert"]] if c["alert"] else [], []
@@ -102,8 +104,9 @@ class Cell:
         gone = FAULT if self.name == "node" else T0 + LOAD_S if self.name == "healthy" else END
         scraped = {k: [{"metric": {"pod": POD}, "values": [[t, str(self.missing)] for t in range(int(T0) + 15, int(to) + 1, 15) if not self.unscraped(k, t)]}]
                    for k, to in (("written", gone), ("newest", END), ("missing", END), ("silent", END))}
-        ran = [[t, str(t - 2)] for t in range(int(T0) - 5, int(END) + 1, 15) if not self.unscraped("evaluated", t)]
-        scraped |= {"evaluated": [{"metric": {}, "values": ran}], "failed": [{"metric": {}, "values": [[T0 + 15, self.failures], [self.last, self.failures]]}],
+        # One scrape reads the evaluations and their failures, so a missed one is missing of both.
+        ran = [[t, str(t - 2)] for t in [*range(int(T0) - 5, int(END) + 1, 15), self.last] if t <= self.last and not self.unscraped("evaluated", t)]
+        scraped |= {"evaluated": [{"metric": {}, "values": ran}], "failed": [{"metric": {}, "values": [[t, self.failures] for t, _ in ran]}],
                     "checked": [{"metric": {}, "values": [[t, str(min(t - 5, self.checked))] for t, _ in scraped["missing"][0]["values"] if not self.unscraped("checked", t)]}]}
         prom = {"alerts": {"status": "success", "data": {"result": alerts}}, **{k: {"status": "success", "data": {"result": r}} for k, r in scraped.items()}}
         files = {
@@ -653,7 +656,7 @@ class Refuses(unittest.TestCase):
 
     def test_a_fault_that_did_not_happen(self):
         def answers(watch):
-            return [{"t": w["t"], "held": {"team-a": i}, "cutoff": w["t"] - s.FRESH_S, "old": {"team-a": i}} for i, w in enumerate(watch)]
+            return [{"t": w["t"], "until": w["t"] + 0.1, "held": {"team-a": i}, "cutoff": w["t"] - s.FRESH_S, "old": {"team-a": i}} for i, w in enumerate(watch)]
         for name, word in (("store", "answered while"), ("collector", "lines arrived")):
             c = Cell(name)
             c.edit["watch.jsonl"] = answers
@@ -785,12 +788,11 @@ class Refuses(unittest.TestCase):
         self.assertTrue(names(gap(t - 0.01, t + 0.05, iso), t, t + 0.02))
         # A record from before the milliseconds ends somewhere in the second that it names.
         self.assertTrue(names(gap(t - 5, t, second), t + 0.1, t + 0.12))
-        # So it is the gap of the loss for certain only if it counts every line that is missing.
+        # So it is the gap of the loss for certain only if it counts the hole that the stored lines have there.
         for more, sure in ((0, True), (1, False)):
             c = Cell("rotate")
-            n = c.lose(lambda t: FAULT + 100 < t < FAULT + 101)
-            c.missing += more
-            c.gaps = [f'{n} lines that gateway Pod "{POD}" wrote between {second(FAULT + 100)} and {second(FAULT + 101)} are not in the log store']
+            n = c.lose(lambda t: FAULT + 100.3 < t < FAULT + 101.3)
+            c.gaps = [f'{n + more} lines that gateway Pod "{POD}" wrote between {second(FAULT + 100)} and {second(FAULT + 101)} are not in the log store']
             if sure:
                 self.assertNotIn("did not name them", " ".join(c.score()["refuted"]))
             else:
@@ -807,17 +809,35 @@ class Refuses(unittest.TestCase):
             (last + 0.0002, last + 1, False), (last - 0.0002, last + 1, True),
         ):
             report = s.Report(None, None, (g,))
-            args = (report, POD, {"r": {"sent": since}}, {"r": until}, [], 3)
+            args = report, POD, {"r": {"sent": since}}, {"r": until}
             if sure:
-                self.assertEqual(s.of_the_loss(*args), [g])
-            else:
+                self.assertEqual(s.of_the_loss(*args, []), [g])
+                continue
+            with self.assertRaisesRegex(s.NoResult, "too short to tell"):
+                s.of_the_loss(*args, [])
+
+            def around(at, n=2, first_no=1):
+                """The stored lines on both sides of a hole of n lines at these times."""
+                return [{"request_id": "x", "_msg": "", "line_no": str(k), "_time": iso(t)} for k, t in ((first_no, at[0]), (first_no + n + 1, at[1]))]
+            inside = first + 0.0001, last + 0.0009
+            self.assertEqual(s.of_the_loss(*args, around(inside)), [g])
+            # A hole of another length, one outside the gap and one beside the loss tell nothing of the gap at the loss.
+            beside = (until + 0.0001, last) if since < first else (first, since - 0.0001)
+            for at, n in ((inside, 3), ((first - 0.5, last), 2), ((first, last + 0.5), 2), (beside, 2)):
                 with self.assertRaisesRegex(s.NoResult, "too short to tell"):
-                    s.of_the_loss(*args)
-                # The gap that counts every missing line holds the loss wherever its ends are.
-                self.assertEqual(s.of_the_loss(*args[:-1], 2), [g])
-                # A check that counts no missing line makes no gap the one that counts them all.
-                with self.assertRaisesRegex(s.NoResult, "too short to tell"):
-                    s.of_the_loss(*args[:-1], 0)
+                    s.of_the_loss(*args, around(at, n))
+            # Of two holes of that length the gap can be either one.
+            middle = first + 0.4, first + 0.5
+            with self.assertRaisesRegex(s.NoResult, "too short to tell"):
+                s.of_the_loss(*args, around(inside) + around(middle, first_no=100))
+
+    # Mutations that turn this red: read a part of an answer only where the cell needs it.
+    def test_an_answer_that_lost_a_part(self):
+        for name in ("healthy", "flood", "node", "collector"):
+            for part in ("old", "cutoff", "until"):
+                c = Cell(name)
+                c.edit["watch.jsonl"] = lambda w, part=part: [{k: v for k, v in x.items() if k != part} if "held" in x else x for x in w]
+                self.no_result(c, "did not count the old lines apart")
 
     # Mutations that turn this red: take a record without an answer for a store that is down.
     def test_a_question_without_an_answer_or_an_error(self):
@@ -950,7 +970,11 @@ class Refuses(unittest.TestCase):
         for first in (END + 5, T0 + 32):
             c = Cell("healthy")
             c.edit["samples.json"] = lambda p, first=first: (p["failed"]["data"]["result"][0].update(values=[[first, "0"], [END + 5, "0"]]), p)[1]
-            self.no_result(c, "does not go back to the start")
+            self.no_result(c, "were not read together")
+        # The count alone at one scrape is the same sign from the other side.
+        c = Cell("healthy")
+        c.edit["samples.json"] = lambda p: (p["evaluated"]["data"]["result"][0]["values"].pop(8), p)[1]
+        self.no_result(c, "were not read together")
         # An evaluation 15 s before the first one that is seen would be of a process whose count is gone.
         for seen, lost in ((T0 + 20, True), (T0 + 8, False)):
             c = Cell("healthy")

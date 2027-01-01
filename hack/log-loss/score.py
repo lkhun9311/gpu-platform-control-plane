@@ -180,6 +180,9 @@ def ended(watch):
     # A record that is neither an answer nor a failure would pass for a failure, and so for a store that was down.
     if any(("held" in w) == ("error" in w) or ("error" in w and ("old" in w or "cutoff" in w or not isinstance(w["error"], str) or not w["error"].strip())) for w in watch):
         raise NoResult("a question to the store has neither an answer nor an error, or parts of both")
+    # Every cell reads the watch, and a question that lost a part of its answer may have lost another.
+    if any("held" in w and not {"old", "cutoff", "until"} <= w.keys() for w in watch):
+        raise NoResult("the watch did not count the old lines apart")
     after = [*(w["t"] for w in watch[1:]), float("inf")]
     return [{"until": t, **w} for w, t in zip(watch, after)]
 
@@ -255,7 +258,7 @@ def catch_up(meta, lines, watch):
         raise NoResult("the store was not asked often enough after the fault")
     caught = None
     for w in looks[first:]:
-        if "old" not in w or w.get("cutoff", w["t"]) > w["t"] - FRESH_S + 0.001:
+        if w["cutoff"] > w["t"] - FRESH_S + 0.001:
             raise NoResult("the watch did not count the old lines apart")
         held, final = count(w["old"]), sum(t < w["cutoff"] for t in times.values())
         if held > final:
@@ -298,19 +301,23 @@ def told(d, meta, cell):
     # Two series would be of two processes or two groups, and one of them says nothing of the other's evaluations.
     if any(len(series[name]) != 1 for name in ("evaluated", "failed")):
         raise NoResult("the evaluations of the log alerts are not one series, so their count is not of one process")
+    # One scrape reads both, so a time that only one of them has is of another process or of samples that were lost.
+    # The failures are asked for last and can have scrapes that came after the other answer.
+    read = [{v[0] for v in series[name][0]["values"]} for name in ("evaluated", "failed")]
+    if read[0] != {t for t in read[1] if t <= max(read[0], default=0)}:
+        raise NoResult("the evaluations of the log alerts and their failures were not read together, so the count may be of another process")
     # The value is the time of the evaluation itself, so a scrape that repeats an old one adds nothing.
     ran = sorted({float(v[1]) for s in series["evaluated"] for v in s["values"]})
     seen = [meta["begin"], *(t for t in ran if meta["begin"] < t <= meta["end"]), meta["end"]]
     if any(b - a > EVAL_GAP_S for a, b in zip(seen, seen[1:])):
         raise NoResult("Prometheus did not evaluate the log alerts for the whole cell, so their silence says nothing")
     # The counter only grows while its process lives, so a zero that was read after the end covers every evaluation before it.
-    # Its samples are in its container and go with it, so every evaluation seen above is of the process that kept this count.
-    # One that ran from the start has a sample within the first scrapes, which is before any fault.
+    # Its Pod is never started again (restartPolicy Never in run.sh) and its samples go with its container, so every evaluation seen above is of the process that kept this count.
     failed = [v for s in series["failed"] for v in s["values"]]
     if any(float(v) != 0 for _, v in failed) or not any(t >= meta["end"] for t, _ in failed):
         raise NoResult("an evaluation of the log alerts failed or was not recorded")
     # An evaluation of a process before it would be lost with its count, so the first one seen has to be the first of the cell.
-    if min(t for t, _ in failed) > meta["begin"] + SCRAPE_GAP_S or min(ran) > meta["begin"] + EVERY_S:
+    if min(ran) > meta["begin"] + EVERY_S:
         raise NoResult("the count of failed evaluations does not go back to the start of the cell, so Prometheus may have started again")
     # The number that is judged, and the time of the check it is from, which one scrape shows together.
     # While the store does not answer, the check goes on showing the numbers it had.
@@ -345,6 +352,11 @@ class Gap:
     def surely_meets(self, since, until):
         """That it and this time overlap wherever in their steps its own ends are."""
         return self.since + self.step <= until and since < self.until - self.step
+
+    def counts_a_hole_at(self, found, since, until):
+        """That the stored lines have a hole of its length within it, and that each such hole overlaps this time."""
+        mine = [(a, b) for n, a, b in found if n == self.lines and self.since <= a and b < self.until]
+        return bool(mine) and all(a <= until and since < b for a, b in mine)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -400,7 +412,14 @@ def reported(d, sent):
     return Report(min(at, default=None), max(at, default=None), tuple(gap(x) for x in said["leftOut"] or []))
 
 
-def of_the_loss(report, pod, sent, sure, lines, missing):
+def holes(lines):
+    """Each run of numbers that no stored line has, as its length and the exact times of the lines on both sides."""
+    at = {int(r["line_no"]): seconds(r["_time"]) for r in lines}
+    numbers = sorted(at)
+    return [(b - a - 1, at[a], at[b]) for a, b in zip(numbers, numbers[1:]) if b - a > 1]
+
+
+def of_the_loss(report, pod, sent, sure, lines):
     """The gaps in the report that hold the first loss, because another gap of the same Pod says nothing of it."""
     named = [g for g in report.gaps if g.pod == pod]
     have = {(r["request_id"], r["_msg"]) for r in lines}
@@ -411,8 +430,9 @@ def of_the_loss(report, pod, sent, sure, lines, missing):
     since, until = sent[first]["sent"], sure[first]
     # A report without a time looks through a week, and a gap it names there at the time of the loss is named all the same.
     held = [g for g in named if g.since <= until and since < g.until]
-    # Within what a report cuts off, a gap can begin after the loss or end before it, and only one that counts every missing line then holds it for certain.
-    if held and not any(g.surely_meets(since, until) or (missing >= 1 and g.lines >= missing) for g in held):
+    # Within what a report cuts off, a gap can begin after the loss or end before it.
+    # The stored lines have exact times, so the hole in their numbers that it counts tells which of them it is.
+    if held and not any(g.surely_meets(since, until) or g.counts_a_hole_at(holes(lines), since, until) for g in held):
         raise NoResult("the report cuts its times too short to tell the gap of the loss from another one")
     if held:
         return held
@@ -482,7 +502,7 @@ def score(d, name):
     complete(meta, cell, lines, watch)
     alerts, missing, checked = told(d, meta, cell)
     report = reported(d, sent)
-    named = [g.text for g in of_the_loss(report, meta["pod"], sent, sure, lines, missing)]
+    named = [g.text for g in of_the_loss(report, meta["pod"], sent, sure, lines)]
     catch = None if cell["fault"] in (None, "node") else catch_up(meta, lines, watch)
     if catch is not None and checked < meta["restored"] + catch + SETTLE_S:
         raise NoResult("the log check had no answer after the store caught up, so its numbers are old")
