@@ -18,10 +18,12 @@ package console
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/incident"
@@ -80,16 +82,26 @@ func TestARateFollowsTheCountFromOneKnownPointToTheNext(t *testing.T) {
 		"both sides of a restart":              {[][]scrape{changed(every(0, 30, 30, 60, 0, 60), restart(3, 550))}, 45},
 		// The scrape of the old process is in the window, and all of the new one's came at once.
 		"an old sample in the window before a restart": {[][]scrape{changed(every(0, 50, 50, 50, 50, 80), restart(4, 575))}, 40},
-		"two restarts":                      {[][]scrape{changed(changed(every(0, 9, 9, 9, 9, 9), restart(2, 515)), restart(4, 580))}, 9},
-		"a corrected clock":                 {[][]scrape{changed(every(0, 90000, 90000, 90000, 90000, 90000), restart(3, 9))}, 0},
-		"a node's clock behind":             {[][]scrape{changed(every(0, 60, 60, 60, 60, 60), restart(3, 527))}, 30},
-		"a replica that is gone":            {[][]scrape{every(0, 5, 5, 5, 5, 5), every(0, 9, 9, nan, nan, nan, nan, nan, nan)}, 0},
-		"the sum over replicas":             {[][]scrape{every(0, 10, 25, 40, 55, 70), every(530, 20, 20)}, 40},
-		"a sum with one that is not known":  {[][]scrape{every(0, 10, 25, 40, 55, 70), every(0, 900, 900)}, nan},
-		"a fall without a start time":       {[][]scrape{changed(every(nan, 0, 90, 90, 90, 60), func(int, *scrape) {})}, 75},
-		"a young process's corrected clock": {[][]scrape{changed(every(530, 60, 60, 60), restart(1, 530.5))}, 30},
-		"a last scrape as the window began": {[][]scrape{every(0, 5, nan, nan, nan, nan)}, nan},
-		"no replica":                        {nil, nan},
+		"two restarts":                           {[][]scrape{changed(changed(every(0, 9, 9, 9, 9, 9), restart(2, 515)), restart(4, 580))}, 9},
+		"a corrected clock":                      {[][]scrape{changed(every(0, 90000, 90000, 90000, 90000, 90000), restart(3, 9))}, 0},
+		"a node's clock behind":                  {[][]scrape{changed(every(0, 60, 60, 60, 60, 60), restart(3, 527))}, 30},
+		"a replica that is gone":                 {[][]scrape{every(0, 5, 5, 5, 5, 5), every(0, 9, 9, nan, nan, nan, nan, nan, nan)}, 0},
+		"the sum over replicas":                  {[][]scrape{every(0, 10, 25, 40, 55, 70), every(530, 20, 20)}, 40},
+		"a sum with one that is not known":       {[][]scrape{every(0, 10, 25, 40, 55, 70), every(0, 900, 900)}, nan},
+		"a fall with the start time of long ago": {[][]scrape{every(0, 0, 90, 90, 90, 60)}, 75},
+		"a young process's corrected clock":      {[][]scrape{changed(every(530, 60, 60, 60), restart(1, 530.5))}, 30},
+		// The new process started within the window, so the time before that is none of its count's.
+		"a restart after a gap":                   {[][]scrape{changed(every(0, 40, nan, nan, nan, nan, nan, nan, nan, 60, 60, 60, 60), restart(1, 485))}, 30},
+		"a restart after a gap before the window": {[][]scrape{changed(every(0, 40, nan, nan, nan, nan, 60, 60, 60), restart(1, 420))}, 20},
+		// By its node's clock the new process started 10 s before the old one's last scrape.
+		"a restart over the window's begin with a clock behind": {[][]scrape{changed(every(0, 60, nan, 60, 60, 60, 60), restart(1, 440))}, 24},
+		// One process with its clock put right, or two with the second as busy as the first: 60 requests or 120.
+		"a young process that may have been replaced": {[][]scrape{changed(every(535, 60, 60, 60), restart(1, 540))}, nan},
+		"the same with a lower count":                 {[][]scrape{changed(every(535, 60, 30, 30), restart(1, 545))}, 45},
+		"the same with no count before":               {[][]scrape{changed(every(535, 0, 60, 60), restart(1, 545))}, 30},
+		"the same before the window":                  {[][]scrape{changed(every(385, 60, 60, 60, 60, 60, 60, 60, 60), restart(1, 390))}, 0},
+		"a last scrape as the window began":           {[][]scrape{every(0, 5, nan, nan, nan, nan)}, nan},
+		"no replica":                                  {nil, nan},
 	} {
 		got := nan
 		if p := rateOf(c.replicas, 480).PerMinute; p != nil {
@@ -108,6 +120,13 @@ func TestReplicasThatEachAllowTheWholeLimitCountApart(t *testing.T) {
 	alone := func(counts ...float64) []scrape {
 		return changed(every(0, counts...), func(_ int, one *scrape) { one.alone = one.admitted })
 	}
+	again := func(at int, started float64) func(int, *scrape) {
+		return func(i int, one *scrape) {
+			if i >= at {
+				one.started = started
+			}
+		}
+	}
 	fine := func() []scrape { return every(0, 1, 1, 1, 1, 1) }
 	for name, c := range map[string]struct {
 		replicas [][]scrape
@@ -125,6 +144,9 @@ func TestReplicasThatEachAllowTheWholeLimitCountApart(t *testing.T) {
 		"alone at an unknown time":           {[][]scrape{fine(), alone(5, 5)}, true},
 		"a new replica that decided alone":   {[][]scrape{fine(), changed(alone(3, 3), func(_ int, one *scrape) { one.started = 550 })}, true},
 		"alone and the only one in the time": {[][]scrape{alone(0, 0, 0, 5, 5)}, false},
+		"memory that began anew":             {[][]scrape{changed(changed(fine(), memory), again(3, 545))}, true},
+		"memory that began anew before":      {[][]scrape{changed(changed(fine(), memory), again(1, 470))}, false},
+		"Redis over a restart":               {[][]scrape{changed(fine(), again(3, 545))}, false},
 	} {
 		if got := rateOf(c.replicas, 480).CountedApart; got != c.want {
 			t.Errorf("%s: apart is %v, want %v", name, got, c.want)
@@ -172,8 +194,8 @@ func TestTheCountIsEveryRequestThatAScrapeSaw(t *testing.T) {
 				missed--
 				continue
 			}
-			// A correction moves the start time of a process that has run for long.
-			if len(scrapes) > 0 && scrapes[len(scrapes)-1].at-started > 40 && r.IntN(20) == 0 {
+			// A correction moves the start time of a process that runs.
+			if r.IntN(20) == 0 {
 				moved = float64(r.IntN(9) - 4)
 			}
 			if at > end-rateWindow.Seconds()-rateLookback.Seconds() {
@@ -187,7 +209,12 @@ func TestTheCountIsEveryRequestThatAScrapeSaw(t *testing.T) {
 		rise, seconds, sure := grown(scrapes, func(one scrape) float64 { return one.admitted }, from)
 		if !sure {
 			unknown++
-			if first := scrapes[0]; first.at <= from || first.admitted == 0 || first.started > from-rateLookback.Seconds() {
+			doubt := false
+			for i, one := range scrapes[1:] {
+				moved := math.Abs(one.started - scrapes[i].started)
+				doubt = doubt || one.at > from && moved > startMoves && moved <= clocksApart && one.started > scrapes[i].at-clocksApart
+			}
+			if first := scrapes[0]; !doubt && (first.at <= from || first.admitted == 0 || first.started > from-rateLookback.Seconds()) {
 				t.Fatalf("seed %d: not sure although %+v says where the count began", seed, first)
 			}
 			continue
@@ -198,21 +225,28 @@ func TestTheCountIsEveryRequestThatAScrapeSaw(t *testing.T) {
 				since = one.at
 			}
 		}
-		want := 0.0
+		want, began := 0.0, from
 		for _, one := range requests {
-			seen := false
+			seen, known := false, one.started
+			for _, s := range scrapes {
+				if s.at <= one.at {
+					known = max(known, s.at)
+				}
+			}
 			for i, s := range scrapes {
 				seen = seen || s.at > one.at && s.at > from && of[i] == one.started
 			}
 			if one.at > since && seen {
 				want++
+				began = min(began, known)
 			}
 		}
 		if rise != want {
 			t.Fatalf("seed %d: %v requests, want %v of the scrapes %+v", seed, rise, want, scrapes)
 		}
-		if seconds < rateWindow.Seconds() || seconds > (rateWindow+rateLookback).Seconds()+clocksApart {
-			t.Fatalf("seed %d: counted over %v s", seed, seconds)
+		// The time is from the last moment that was known before the first of them, give or take what the clocks are apart.
+		if full := max(rateWindow.Seconds(), scrapes[len(scrapes)-1].at-began); seconds < rateWindow.Seconds() || math.Abs(seconds-full) > 20 {
+			t.Fatalf("seed %d: counted over %v s and not %v, of the scrapes %+v", seed, seconds, full, scrapes)
 		}
 	}
 	if restarts < 1000 || unknown < 100 {
@@ -232,8 +266,10 @@ func TestTheScrapesOfAReplicaAreJoinedByTheirMoment(t *testing.T) {
 	}
 	answer(g(sharedMetric, "a", "", `[1,"1"],[2,"0"]`) + "," + g(startMetric, "a", "", `[1,"0.5"],[2,"0.5"]`) + "," +
 		g(admittedMetric, "a", `,"tenant":"team-a"`, `[2,"7"]`) + "," + g(aloneMetric, "a", `,"policy":"local"`, `[2,"3"]`) + "," +
-		g(sharedMetric, "b", "", `[1,"0"]`) + "," + g(aloneMetric, "b", `,"policy":"closed"`, `[1,"9"]`) + "," + g(startMetric, "billing", "", `[1,"0"]`))
-	got, err := r.server.gatewayScrapes(t.Context(), "team-a", r.server.now())
+		g(sharedMetric, "b", "", `[1,"0"],[2,"0"]`) + "," + g(aloneMetric, "b", `,"policy":"closed"`, `[1,"9"]`) + "," +
+		// The second scrape of b has no start time, and billing is no gateway.
+		g(startMetric, "b", "", `[1,"0"]`) + "," + g(startMetric, "billing", "", `[1,"0"]`))
+	got, _, _, err := r.server.gatewayScrapes(t.Context(), "team-a", r.server.now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,6 +296,78 @@ func TestTheScrapesOfAReplicaAreJoinedByTheirMoment(t *testing.T) {
 		if part := get[usagePanel](r, panelPath).Rate; part.Value != nil || part.Source.State == incident.Answered {
 			b, _ := json.Marshal(part)
 			t.Errorf("%s: the rate is %s", name, b)
+		}
+	}
+}
+
+// A count that stands still because nobody reads it is no count of no requests.
+//
+// Mutations that turn it red: leave out any of the three ways to be silent; take a replica that is gone, or another program, for a silent one;
+// count from a try in place of an answer.
+func TestTheRateIsNotKnownWhileAGatewayDoesNotAnswer(t *testing.T) {
+	r, s := recordRig(t)
+	r.signIn(tenantUser)
+	now := seconds(r.server.now())
+	// Every 15 s from the first to the last of these seconds before now.
+	line := func(name, pod, job, extra, value string, first, last int) string {
+		var values []string
+		for ago := first; ago >= last; ago -= 15 {
+			values = append(values, fmt.Sprintf(`[%f,"%s"]`, now-float64(ago), value))
+		}
+		return fmt.Sprintf(`{"metric":{"__name__":"%s","namespace":"gw","pod":"%s","job":"%s"%s},"values":[%s]}`, name, pod, job, extra, strings.Join(values, ","))
+	}
+	gateway := func(pod string, last, tried int) string {
+		const job = "gateway"
+		return strings.Join([]string{line(sharedMetric, pod, job, "", "1", 405, last), line(startMetric, pod, job, "", "1000", 405, last),
+			line(admittedMetric, pod, job, `,"tenant":"team-a"`, "7", 405, last), line(triedMetric, pod, job, "", "1", 405, tried)}, ",")
+	}
+	for name, c := range map[string]struct {
+		series string
+		known  bool
+	}{
+		"all answer":                         {gateway("a", 0, 0) + "," + gateway("b", 0, 0), true},
+		"two scrapes were missed":            {gateway("a", 30, 0), true},
+		"the only one is silent":             {gateway("a", 105, 0), false},
+		"one of two is silent":               {gateway("a", 0, 0) + "," + gateway("b", 105, 0), false},
+		"one was silent before the window":   {gateway("a", 0, 0) + "," + gateway("b", 300, 0), false},
+		"one never answered":                 {gateway("a", 0, 0) + "," + line(triedMetric, "b", "gateway", "", "0", 405, 0), false},
+		"one is starting":                    {gateway("a", 0, 0) + "," + line(triedMetric, "b", "gateway", "", "0", 30, 0), true},
+		"one is gone":                        {gateway("a", 0, 0) + "," + gateway("b", 105, 75), true},
+		"one failed for a time and is gone":  {gateway("a", 0, 0) + "," + gateway("b", 165, 75), true},
+		"another program is silent":          {gateway("a", 0, 0) + "," + line(triedMetric, "x", "billing", "", "0", 405, 0), true},
+		"Prometheus asked nobody for a time": {gateway("a", 60, 60), false},
+	} {
+		s.answers[prometheusQueryPath] = says(`{"status":"success","data":{"resultType":"matrix","result":[` + c.series + `]}}`)
+		part := get[usagePanel](r, panelPath).Rate
+		if part.Value == nil || part.Source.State != incident.Answered {
+			t.Fatalf("%s: no answer: %+v", name, part.Source)
+		}
+		if (part.Value.PerMinute != nil) != c.known {
+			t.Errorf("%s: the rate is known: %v, want %v", name, !c.known, c.known)
+		}
+	}
+}
+
+// Mutation that turns it red: end the window at the time of the question.
+func TestALateScrapeDoesNotLowerTheRate(t *testing.T) {
+	r, s := recordRig(t)
+	r.signIn(tenantUser)
+	now := seconds(r.server.now())
+	for _, late := range []float64{0, 14, 16, 29} {
+		var counts, ones, starts []string
+		for i := range 20 {
+			at := now - late - 15*float64(i)
+			counts = append([]string{fmt.Sprintf(`[%f,"%d"]`, at, 9000-15*i)}, counts...)
+			ones = append([]string{fmt.Sprintf(`[%f,"1"]`, at)}, ones...)
+			starts = append([]string{fmt.Sprintf(`[%f,"1000"]`, at)}, starts...)
+		}
+		series := func(name, extra string, values []string) string {
+			return fmt.Sprintf(`{"metric":{"__name__":"%s","pod":"a"%s},"values":[%s]}`, name, extra, strings.Join(values, ","))
+		}
+		s.answers[prometheusQueryPath] = says(`{"status":"success","data":{"resultType":"matrix","result":[` + series(sharedMetric, "", ones) + "," +
+			series(startMetric, "", starts) + "," + series(admittedMetric, `,"tenant":"team-a"`, counts) + `]}}`)
+		if p := get[usagePanel](r, panelPath).Rate.Value; p == nil || p.PerMinute == nil || math.Abs(*p.PerMinute-60) > 0.01 {
+			t.Errorf("%v s late: the rate is %+v, want 60", late, p)
 		}
 	}
 }

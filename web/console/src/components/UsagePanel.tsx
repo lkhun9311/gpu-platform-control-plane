@@ -12,7 +12,8 @@ export const PANEL_POLL_MS = 30000;
 
 const LIMIT_WORDS: Record<Level, string> = { calm: "Within the limit", near: "Near the limit", at: "At the limit", over: "Over the limit" };
 const RATE_WORDS: Record<Level, string> = { calm: "Slower than the refill", near: "Slower than the refill", at: "As fast as the refill", over: "Faster than the refill" };
-const BUDGET_WORDS:Record<Level, string> = { calm: "Within the budget", near: "Near the budget", at: "At the budget", over: "Over the budget" };
+// The amount is of final invoices alone, so it says nothing of use that is not invoiced yet.
+const BUDGET_WORDS: Record<Level, string> = { calm: "Invoices within the budget", near: "Invoices near the budget", at: "Invoices at the budget", over: "Invoices over the budget" };
 
 const NO_LIMIT = "No limit set";
 const perMinute = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
@@ -81,15 +82,16 @@ function rateRow(p: Panel): Row {
   const used = rate?.perMinute ?? null;
   // The sum over replicas that each allow the whole limit says nothing of how near one of them is to it, so it gets no bar and no state.
   const apart = used !== null && rate?.countedApart === true;
+  const average = rate && used !== null ? `${perMinute.format(used)} on average over ${rate.windowSeconds / 60} minutes` : "";
   const missing = answered(p.requestRate.source) ? undefined : <NotKnown what="The request rate is" source={reason(p.requestRate)} />;
   return {
     name,
-    value: used === null ? `limit ${fmtInt(limit)}, use ${missing ? "not known" : "not reported"}` : apart ? `${perMinute.format(used)} over all gateway replicas, limit ${fmtInt(limit)} in each` : `${perMinute.format(used)} on average, refills at ${fmtInt(limit)}`,
+    value: used === null ? `limit ${fmtInt(limit)}, use ${missing ? "not known" : "not reported"}` : apart ? `${average} by all gateway replicas, limit ${fmtInt(limit)} in each` : `${average}, refills at ${fmtInt(limit)}`,
     // The limiter lets a full bucket go at once on top of the refill, so an average above the limit can be one that refused nothing.
     share: apart ? null : shareOf(used, limit),
     words: RATE_WORDS,
     mayExceed: true,
-    hint: `${apart ? "The gateway replicas do not share one count now, or did not a moment ago. " : ""}${rate && used !== null ? `Average of the last ${rate.windowSeconds / 60} minutes. ` : ""}${refill(limit, p.limits.value?.burst ?? null)}`,
+    hint: `${apart ? "Each gateway replica counts for itself now, or did a moment ago, and one that restarts counts anew. " : ""}${refill(limit, p.limits.value?.burst ?? null)}`,
     missing,
   };
 }
@@ -163,11 +165,14 @@ function budgetRow(p: Panel): Row {
 const invoices = (n: number) => `${fmtInt(n)} invoice${n === 1 ? "" : "s"}`;
 const leftOut = (n: number) => `${invoices(n)} ${n === 1 ? "is" : "are"} not in the amount, because ${n === 1 ? "it is" : "they are"} not final or ${n === 1 ? "reaches" : "reach"} into another month.`;
 
-function ChargedFrom({ charged }: { charged: NonNullable<Panel["charged"]["value"]> }) {
+function ChargedFrom({ charged, className = "footnote" }: { charged: NonNullable<Panel["charged"]["value"]>; className?: string }) {
   const { invoices: final, notCounted, through } = charged;
   return (
-    <p className="footnote">
-      {final > 0 && through ? `The amount is the sum of ${fmtInt(final)} final invoice${final === 1 ? "" : "s"}, up to ${fmtShortWhen(through)} UTC.` : "No final invoice lies wholly in this month yet."}
+    <p className={className}>
+      {/* A day without an invoice is not among those left out, so the end of the last one is all that is known of the time it covers. */}
+      {final > 0 && through
+        ? `The amount is the sum of ${fmtInt(final)} final invoice${final === 1 ? "" : "s"}. Use after ${fmtShortWhen(through)} UTC is not in it.`
+        : "No final invoice lies wholly in this month yet."}
       {notCounted > 0 && ` ${leftOut(notCounted)}`}
     </p>
   );
@@ -249,7 +254,7 @@ export function UsageBrief({ api, tenant, replies, lost = 0 }: { api: ConsoleApi
             rows={[...(p.limits.value === null ? [] : [rateRow(p)]), budgetRow(p)].map(({ name, value, share, words, mayExceed }) => ({ name, value, share, words, mayExceed }))}
           />
           {/* Without this the share beside a budget would pass for the whole month's. */}
-          {p.charged.value !== null && p.charged.value.chargedUsd !== null && p.charged.value.notCounted > 0 && <p className="sub">{leftOut(p.charged.value.notCounted)}</p>}
+          {p.charged.value !== null && p.charged.value.chargedUsd !== null && <ChargedFrom charged={p.charged.value} className="sub" />}
           {p.limits.value === null && <p className="sub">The limits are not known now.</p>}
           {/* A new tab, because leaving the chat ends the conversation. */}
           <a href="#/usage" target="_blank" rel="noreferrer">

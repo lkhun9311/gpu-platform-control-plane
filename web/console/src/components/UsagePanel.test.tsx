@@ -51,8 +51,8 @@ describe("UsagePanel", () => {
     const row = await show();
     expect(row("GPUs").getByText("5 of 8, 62.5%")).toBeInTheDocument();
     expect(row("GPUs").getByRole("meter")).toHaveAttribute("aria-valuetext", "5 of 8, 62.5%. Within the limit");
-    expect(row("Requests a minute").getByText("12.5 on average, refills at 30, 41.6%")).toBeInTheDocument();
-    expect(row("Requests a minute").getByText("Average of the last 2 minutes. Refills by one request every 2 seconds, up to 10 at once.")).toBeInTheDocument();
+    expect(row("Requests a minute").getByText("12.5 on average over 2 minutes, refills at 30, 41.6%")).toBeInTheDocument();
+    expect(row("Requests a minute").getByText("Refills by one request every 2 seconds, up to 10 at once.")).toBeInTheDocument();
     expect(row("Open requests").getByText("4 at once in the policy")).toBeInTheDocument();
     expect(row("Open requests").getByText(/^The gateway can hold a lower cap of its own, which is not reported here\./)).toBeInTheDocument();
     expect(row("Output tokens").getByText("4,096 for each request")).toBeInTheDocument();
@@ -88,8 +88,8 @@ describe("UsagePanel", () => {
   it("gives no state to a rate that the gateway replicas did not count together", async () => {
     const apart = { ...limits({ requestsPerMinute: 60 }), requestRate: { source: OK, value: { perMinute: 80, windowSeconds: 120, countedApart: true } } };
     const row = await show(apart);
-    expect(row("Requests a minute").getByText("80 over all gateway replicas, limit 60 in each")).toBeInTheDocument();
-    expect(row("Requests a minute").getByText(/^The gateway replicas do not share one count now/)).toBeInTheDocument();
+    expect(row("Requests a minute").getByText("80 on average over 2 minutes by all gateway replicas, limit 60 in each")).toBeInTheDocument();
+    expect(row("Requests a minute").getByText(/^Each gateway replica counts for itself now/)).toBeInTheDocument();
     expect(row("Requests a minute").queryByRole("meter")).toBeNull();
     expect(row("Requests a minute").queryByText(/the limit$/)).toBeNull();
   });
@@ -102,7 +102,7 @@ describe("UsagePanel", () => {
     [54, "90%", "Slower than the refill"],
   ])("does not warn of %s requests a minute where the bucket refills at 60", async (perMinute, share, words) => {
     const over = { ...limits({ requestsPerMinute: 60, burst: 60 }), requestRate: { source: OK, value: { perMinute, windowSeconds: 120, countedApart: false } } };
-    const text = `${perMinute} on average, refills at 60, ${share}`;
+    const text = `${perMinute} on average over 2 minutes, refills at 60, ${share}`;
     const check = (row: ReturnType<typeof within>) => {
       expect(row.getByText(words)).toHaveClass("status-neutral");
       expect(row.getByRole("meter")).toHaveClass("meter-calm");
@@ -116,15 +116,15 @@ describe("UsagePanel", () => {
 
   // Mutations that turn it red: move WARN_AT; give the error state only above the limit; round the share.
   it.each([
-    ["399.99", "500.00", "$399.99 of $500.00, 79.9%", "Within the budget", "ok"],
-    ["400.00", "500.00", "$400.00 of $500.00, 80%", "Near the budget", "warn"],
-    ["499.99", "500.00", "$499.99 of $500.00, 99.9%", "Near the budget", "warn"],
-    ["500.00", "500.00", "$500.00 of $500.00, 100%", "At the budget", "bad"],
-    ["1234.50", "500.00", "$1,234.50 of $500.00, 246.9%", "Over the budget", "bad"],
+    ["399.99", "500.00", "$399.99 of $500.00, 79.9%", "Invoices within the budget", "ok"],
+    ["400.00", "500.00", "$400.00 of $500.00, 80%", "Invoices near the budget", "warn"],
+    ["499.99", "500.00", "$499.99 of $500.00, 99.9%", "Invoices near the budget", "warn"],
+    ["500.00", "500.00", "$500.00 of $500.00, 100%", "Invoices at the budget", "bad"],
+    ["1234.50", "500.00", "$1,234.50 of $500.00, 246.9%", "Invoices over the budget", "bad"],
     // A double puts the first of these below 80% and rounds the other two to the limit.
-    ["80.16", "100.20", "$80.16 of $100.20, 80%", "Near the budget", "warn"],
-    ["999999999.99", "1000000000.00", "$999,999,999.99 of $1,000,000,000.00, 99.9%", "Near the budget", "warn"],
-    ["1000000000.01", "1000000000.00", "$1,000,000,000.01 of $1,000,000,000.00, 100%", "Over the budget", "bad"],
+    ["80.16", "100.20", "$80.16 of $100.20, 80%", "Invoices near the budget", "warn"],
+    ["999999999.99", "1000000000.00", "$999,999,999.99 of $1,000,000,000.00, 99.9%", "Invoices near the budget", "warn"],
+    ["1000000000.01", "1000000000.00", "$1,000,000,000.01 of $1,000,000,000.00, 100%", "Invoices over the budget", "bad"],
   ])("with %s charged of %s says so in words beside the colour", async (charged, budget, text, state, tone) => {
     const row = await show(money(charged, budget));
     expect(row("Budget of this month").getByText(text)).toBeInTheDocument();
@@ -134,19 +134,20 @@ describe("UsagePanel", () => {
 
   it("names how the amount was made and what is not in it", async () => {
     await show();
-    expect(screen.getByText("The amount is the sum of 24 final invoices, up to Dec 25, 00:00 UTC. 1 invoice is not in the amount, because it is not final or reaches into another month.")).toBeInTheDocument();
+    expect(screen.getByText("The amount is the sum of 24 final invoices. Use after Dec 25, 00:00 UTC is not in it. 1 invoice is not in the amount, because it is not final or reaches into another month.")).toBeInTheDocument();
   });
 
-  // Mutations that turn it red: leave the line out beside the chat; show it with nothing left out, or twice when the amount's own words say it.
+  // Mutations that turn it red: leave the line out beside the chat, or when no invoice was left out; show it without an amount.
+  const SUM = "The amount is the sum of 24 final invoices. Use after Dec 25, 00:00 UTC is not in it.";
   it.each([
-    [1, "401.20", "1 invoice is not in the amount, because it is not final or reaches into another month."],
-    [2, "401.20", "2 invoices are not in the amount, because they are not final or reach into another month."],
-    [0, "401.20", null],
+    [1, "401.20", `${SUM} 1 invoice is not in the amount, because it is not final or reaches into another month.`],
+    [2, "401.20", `${SUM} 2 invoices are not in the amount, because they are not final or reach into another month.`],
+    [0, "401.20", SUM],
     [2, null, null],
-  ])("says beside the chat what is left out (%i of them, charged %s)", async (notCounted, chargedUsd, text) => {
+  ])("says beside the chat what the amount is of (%i left out, charged %s)", async (notCounted, chargedUsd, text) => {
     render(<UsageBrief api={apiOf({ charged: { source: OK, value: { ...CHARGED, chargedUsd, notCounted } } })} tenant="team-a" replies={[]} />);
     await screen.findByRole("heading", { level: 3, name: "Budget of this month" });
-    expect(screen.queryByText(/not in the amount/)?.textContent ?? null).toBe(text);
+    expect(screen.queryByText(/The amount is the sum|not in the amount/)?.textContent ?? null).toBe(text);
   });
 
   // Billing leaves out a final invoice that crosses the month's end, so "none is final" would be false of it.
