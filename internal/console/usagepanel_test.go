@@ -151,7 +151,7 @@ func TestARefusalOfTheControlAPIIsTheWholePanels(t *testing.T) {
 	}
 }
 
-// Mutations that turn it red: ask about the replicas of now only; take the answer's value for a yes; pass over a question that failed.
+// Mutations that turn it red: ask about the replicas of now only; take the answer's value for a yes; leave out what the scrapes of the gauge missed; pass over a question that failed.
 func TestARateOfReplicasThatCountApartSaysSo(t *testing.T) {
 	r, s := recordRig(t)
 	r.signIn(tenantUser)
@@ -177,8 +177,9 @@ func TestARateOfReplicasThatCountApartSaysSo(t *testing.T) {
 		if state := [2]bool{got.Value != nil, got.Value != nil && got.Value.CountedApart}; state != c.want {
 			t.Errorf("%s: has a value and counts apart %v, want %v", name, state, c.want)
 		}
+		alone := `sum(increase(gpuaas_gateway_ratelimit_degraded_decisions_total{policy="local"}[120s])) > 0`
 		over := "min_over_time(gpuaas_gateway_ratelimit_redis_available[120s])"
-		if want := "count(" + over + ") > 1 and min(" + over + ") < 1"; asked != want {
+		if want := "count(" + over + ") > 1 and (min(" + over + ") < 1 or " + alone + ")"; asked != want {
 			t.Errorf("%s: asked %q, want %q", name, asked, want)
 		}
 	}

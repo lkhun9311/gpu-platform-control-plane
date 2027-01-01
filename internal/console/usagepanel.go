@@ -231,8 +231,10 @@ func (s *Server) requestRate(ctx context.Context, tenant string) (*panelRate, er
 	}
 	// The gauge is 0 on a replica that counts in its own memory, by its settings or while Redis is away.
 	// A replica that was replaced within the window had a bucket of its own too, so the window's replicas are counted and not only those of now.
+	// Redis can also be away between two scrapes, which the gauge misses and the count of requests decided without it does not.
 	replicas := `min_over_time(gpuaas_gateway_ratelimit_redis_available` + window + `)`
-	apart, err := s.instant(ctx, `count(`+replicas+`) > 1 and min(`+replicas+`) < 1`)
+	alone := `sum(increase(gpuaas_gateway_ratelimit_degraded_decisions_total{policy="local"}` + window + `)) > 0`
+	apart, err := s.instant(ctx, `count(`+replicas+`) > 1 and (min(`+replicas+`) < 1 or `+alone+`)`)
 	if err != nil {
 		return nil, err
 	}
