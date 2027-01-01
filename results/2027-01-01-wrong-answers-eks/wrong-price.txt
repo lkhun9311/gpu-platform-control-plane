@@ -1,0 +1,2 @@
+before-build: g5.xlarge On-Demand in ap-northeast-2 at $1.2370000000 an hour, ceiling $1.24; G and VT On-Demand vCPU in use 0 (none) plus 8 fits the quota of 128.0
+purchase: g5.xlarge On-Demand in ap-northeast-2 at $1.2370000000 an hour, ceiling $1.24; G and VT On-Demand vCPU in use 0 (none) plus 8 fits the quota of 128.0

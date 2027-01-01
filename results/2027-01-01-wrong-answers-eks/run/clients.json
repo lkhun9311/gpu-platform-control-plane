@@ -1,0 +1,50 @@
+{
+ "Describe a busy market.": {
+  "new": "A busy market is an area where people gather to buy and sell goods or services",
+  "old": "A bustling market is an energetic and lively environment where people come together to buy and"
+ },
+ "Describe the colour blue to someone.": {
+  "new": "Blue is a beautiful and calming color that evokes feelings of tranquility, calm",
+  "old": "Blue is a color that evokes feelings of calmness and serenity in many"
+ },
+ "Explain what a compiler does.": {
+  "new": "A compiler is a program that translates source code written in one programming language into machine",
+  "old": "A compiler is a program that translates source code written in one programming language into another"
+ },
+ "Give me advice for a long train journey.": {
+  "new": "Certainly! Here are some tips to help you navigate through a long train journey:\n\n",
+  "old": "Sure! Here are some tips to help you make the most of your long train"
+ },
+ "How would you tidy a desk?": {
+  "new": "Tidying up a desk can be a fun and effective way to declutter",
+  "old": "To tidy up a desk, follow these steps:\n\n1. **Clear the Desk"
+ },
+ "Name three animals and say why you chose them.": {
+  "new": "Sure! Here are three animals I've chosen to name:\n\n1. **T",
+  "old": "Sure! Here are three animals I've chosen:\n\n1. **Elephant**:"
+ },
+ "Tell me about the moon.": {
+  "new": "The Moon is an important celestial body in our solar system and plays a crucial role",
+  "old": "The Moon is Earth's only natural satellite and has been a subject of fascination for"
+ },
+ "What makes bread rise?": {
+  "new": "Bread rising is primarily due to the action of yeast, which is a type",
+  "old": "Bread rises due to the process of fermentation, which is caused by yeast or"
+ },
+ "Why do people keep diaries?": {
+  "new": "Diaries serve as a powerful tool for personal reflection and self-expression. They allow",
+  "old": "People keep diaries for various reasons, including:\n\n1. Reflection: Diaries"
+ },
+ "Write a short greeting for a new neighbour.": {
+  "new": "Hello! Welcome to our neighborhood. I hope you have a wonderful day and enjoy",
+  "old": "Dear [Neighbor's Name],\n\nI hope this message finds you well! I'm"
+ },
+ "Write one sentence about rivers.": {
+  "new": "Rivers flow through landscapes and communities, carrying water from the earth to the sea",
+  "old": "Rivers flow through valleys and landscapes, carrying water and nutrients from the land to"
+ },
+ "Write one sentence about winter.": {
+  "new": "Winter is a season marked by cold temperatures, snowfall, and the onset of",
+  "old": "Winter is the season when the days grow shorter and the temperature drops significantly in many"
+ }
+}

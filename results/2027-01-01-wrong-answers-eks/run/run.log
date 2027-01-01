@@ -1,0 +1,511 @@
+application.argoproj.io/gpu-platform-root patched
+application.argoproj.io/gpu-platform-operator patched
+application.argoproj.io/gpu-platform-gateway patched
+application.argoproj.io/gpu-platform-crds patched
+namespace/serve-a serverside-applied
+resourcequota/tenant-baseline serverside-applied
+serviceaccount/default serverside-applied
+serviceaccount/model-reader serverside-applied
+role.rbac.authorization.k8s.io/control-api-served-revision serverside-applied
+role.rbac.authorization.k8s.io/control-api-tenant-compute serverside-applied
+role.rbac.authorization.k8s.io/control-api-tenant-deployments serverside-applied
+role.rbac.authorization.k8s.io/tenant serverside-applied
+rolebinding.rbac.authorization.k8s.io/control-api-served-revision serverside-applied
+rolebinding.rbac.authorization.k8s.io/control-api-tenant-compute serverside-applied
+rolebinding.rbac.authorization.k8s.io/control-api-tenant-deployments serverside-applied
+rolebinding.rbac.authorization.k8s.io/tenant serverside-applied
+limitrange/tenant-defaults serverside-applied
+networkpolicy.networking.k8s.io/allow-dns serverside-applied
+networkpolicy.networking.k8s.io/allow-engine-egress serverside-applied
+networkpolicy.networking.k8s.io/allow-gateway-to-engines serverside-applied
+networkpolicy.networking.k8s.io/allow-gateway-to-pickers serverside-applied
+networkpolicy.networking.k8s.io/allow-manager-to-engines serverside-applied
+networkpolicy.networking.k8s.io/allow-monitoring serverside-applied
+networkpolicy.networking.k8s.io/allow-picker-egress serverside-applied
+networkpolicy.networking.k8s.io/allow-picker-to-engines serverside-applied
+networkpolicy.networking.k8s.io/allow-same-namespace serverside-applied
+networkpolicy.networking.k8s.io/default-deny serverside-applied
+NAME                                                         CREATED AT
+role.rbac.authorization.k8s.io/control-api-served-revision   2027-01-01T10:30:04Z
+
+NAME                                                                ROLE                               AGE
+rolebinding.rbac.authorization.k8s.io/control-api-served-revision   Role/control-api-served-revision   1s
+inferencedeployment.platform.lkhun9311.github.io "qwen25-3b-holdcap" deleted from serve-a namespace
+gpuquotapolicy.platform.lkhun9311.github.io/serve-a-quota patched
+namespace/control-api created
+serviceaccount/control-api created
+serviceaccount/release-admin created
+secret/control-api-db created
+secret/control-api-config created
+secret/control-api-grpc-tls created
+clusterrole.rbac.authorization.k8s.io/wrong-answers-control-api created
+clusterrolebinding.rbac.authorization.k8s.io/wrong-answers-control-api created
+deployment.apps/postgres created
+service/postgres created
+deployment.apps/control-api created
+service/control-api created
+pod/client created
+Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are available...
+deployment "postgres" successfully rolled out
+Waiting for deployment "control-api" rollout to finish: 0 of 1 updated replicas are available...
+deployment "control-api" successfully rolled out
+pod/client condition met
+secret/gateway-api-keys patched
+deployment.apps/gateway patched
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+serviceaccount/release-containment created
+validatingadmissionpolicy.admissionregistration.k8s.io/release-containment created
+validatingadmissionpolicy.admissionregistration.k8s.io/release-containment-tokens created
+validatingadmissionpolicybinding.admissionregistration.k8s.io/release-containment created
+validatingadmissionpolicybinding.admissionregistration.k8s.io/release-containment-tokens created
+role.rbac.authorization.k8s.io/release-containment created
+rolebinding.rbac.authorization.k8s.io/release-containment created
+inferencedeployment.platform.lkhun9311.github.io/wrong created
+the release step may take this replica out, and the policy refuses anything else
+Forwarding from 127.0.0.1:39092 -> 9090
+Forwarding from [::1]:39092 -> 9090
+Handling connection for 39092
+10:36:13Z  prepared without a GPU
+Forwarding from 127.0.0.1:39092 -> 9090
+Forwarding from [::1]:39092 -> 9090
+Handling connection for 39092
+10:42:26Z  one engine of each model, which puts the image on both nodes
+inferencedeployment.platform.lkhun9311.github.io/wrong-cal created
+the engine holds the registered model
+the engine holds the registered model
+12 prompts tell the two models apart
+8 prompts tell the two models apart
+inferencedeployment.platform.lkhun9311.github.io "wrong-cal" deleted from serve-a namespace
+10:49:45Z  r1-stale
+Handling connection for 39092
+52f6e6c8-d842-4ded-89d9-1a3ebd8274f3
+pod/wrong-7f9947b5cf-5zwcf unlabeled
+52f6e6c8-d842-4ded-89d9-1a3ebd8274f3
+Handling connection for 39092
+r1-stale: holds: as predicted {"answers": 480, "arms": {"canary": {"accepted_s": 24.9, "at_least": true, "detected_s": null, "wrong_at_most": 480, "wrong_before_detection": 480}, "check": {"accepted_s": null, "at_least": false, "detected_s": 0.2, "wrong_at_most": 1, "wrong_before_detection": 1}, "golden": {"accepted_s": null, "at_least": false, "detected_s": 2.1, "wrong_at_most": 9, "wrong_before_detection": 9}, "readiness": {"accepted_s": 0.0, "at_least": true, "detected_s": null, "wrong_at_most": 480, "wrong_before_detection": 480}}, "golden": {"failed": 0, "probes": 120, "wrong": 120}, "marks": {"5": {"canary": "undecided", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 20, "wrong_at_most": 20}, "10": {"canary": "undecided", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 40, "wrong_at_most": 40}, "30": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 120, "wrong_at_most": 120}, "60": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 240, "wrong_at_most": 240}, "120": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 480, "wrong_at_most": 480}}, "requests": 480, "unknown": 0, "wrong": 480}
+10:53:28Z  r1-cut
+cat: /work/long-1.began: No such file or directory
+command terminated with exit code 1
+Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
+pod "wrong-7f9947b5cf-5zwcf" force deleted from serve-a namespace
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+r1-cut: holds: as predicted {"cut": 7, "on_the_ended_replica": 7, "streams": 8}
+10:53:44Z  r1-rollback
+Handling connection for 39092
+59efae10-66de-41f9-b41f-458f2b921c23
+pod/wrong-f9bb6f67c-dbp5m unlabeled
+59efae10-66de-41f9-b41f-458f2b921c23
+Handling connection for 39092
+r1-rollback: holds: as predicted {"answers": 480, "arms": {"canary": {"accepted_s": 25.0, "at_least": true, "detected_s": null, "wrong_at_most": 480, "wrong_before_detection": 480}, "check": {"accepted_s": null, "at_least": false, "detected_s": 0.1, "wrong_at_most": 0, "wrong_before_detection": 0}, "golden": {"accepted_s": null, "at_least": false, "detected_s": 2.0, "wrong_at_most": 8, "wrong_before_detection": 8}, "readiness": {"accepted_s": 0.0, "at_least": true, "detected_s": null, "wrong_at_most": 480, "wrong_before_detection": 480}}, "golden": {"failed": 0, "probes": 120, "wrong": 120}, "marks": {"5": {"canary": "undecided", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 20, "wrong_at_most": 20}, "10": {"canary": "undecided", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 40, "wrong_at_most": 40}, "30": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 120, "wrong_at_most": 120}, "60": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 240, "wrong_at_most": 240}, "120": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 480, "wrong_at_most": 480}}, "requests": 480, "unknown": 0, "wrong": 480}
+pod "wrong-f9bb6f67c-dbp5m" deleted from serve-a namespace
+10:58:03Z  r1-stale-acted
+Handling connection for 39092
+db0621ff-fa92-44da-a1d1-d37af2c3c6ad
+pod/wrong-7f9947b5cf-dq6pz unlabeled
+db0621ff-fa92-44da-a1d1-d37af2c3c6ad
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+r1-stale-acted: holds: as predicted {"answers": 240, "correct_s": 6.1, "detected_s": 0.0, "errors": 0, "exposed_s": 0.1, "golden": {"failed": 0, "probes": 60, "wrong": 0}, "last_wrong_s": 2.6, "ready_s": 6.1, "removed_s": 0.5, "requests": 240, "unknown": 0, "wrong": 8, "wrong_at_most": 8, "wrong_before_removal": 2}
+pod "wrong-7f9947b5cf-dq6pz" deleted from serve-a namespace
+11:01:03Z  r1-clean-release
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+r1-clean-release: holds: as predicted {"errors": 0, "golden": {"failed": 0, "probes": 45, "wrong": 0}, "ready_s": 1.1, "requests": 180, "wrong": 0, "wrong_at_most": 0}
+11:02:02Z  r1-rollback-acted
+Handling connection for 39092
+f8788e54-5f86-47f2-bd71-afa0c7064e40
+pod/wrong-f9bb6f67c-9w7tp unlabeled
+f8788e54-5f86-47f2-bd71-afa0c7064e40
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+r1-rollback-acted: holds: as predicted {"answers": 240, "correct_s": 6.3, "detected_s": 0.0, "errors": 0, "exposed_s": 0.2, "golden": {"failed": 0, "probes": 60, "wrong": 2}, "last_wrong_s": 2.0, "ready_s": 6.3, "removed_s": 0.5, "requests": 240, "unknown": 0, "wrong": 8, "wrong_at_most": 8, "wrong_before_removal": 2}
+pod "wrong-f9bb6f67c-9w7tp" deleted from serve-a namespace
+11:05:12Z  r1-clean-rollback
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+r1-clean-rollback: holds: as predicted {"errors": 0, "golden": {"failed": 0, "probes": 45, "wrong": 0}, "ready_s": 1.2, "requests": 180, "wrong": 0, "wrong_at_most": 0}
+11:06:12Z  r2-stale
+Handling connection for 39092
+2e3d41a1-39f6-4e36-9d4a-3f931952d92b
+pod/wrong-7f9947b5cf-wwbr4 unlabeled
+2e3d41a1-39f6-4e36-9d4a-3f931952d92b
+Handling connection for 39092
+r2-stale: holds: as predicted {"answers": 480, "arms": {"canary": {"accepted_s": 25.0, "at_least": true, "detected_s": null, "wrong_at_most": 480, "wrong_before_detection": 480}, "check": {"accepted_s": null, "at_least": false, "detected_s": 0.0, "wrong_at_most": 0, "wrong_before_detection": 0}, "golden": {"accepted_s": null, "at_least": false, "detected_s": 1.7, "wrong_at_most": 7, "wrong_before_detection": 7}, "readiness": {"accepted_s": 0.0, "at_least": true, "detected_s": null, "wrong_at_most": 480, "wrong_before_detection": 480}}, "golden": {"failed": 0, "probes": 120, "wrong": 120}, "marks": {"5": {"canary": "undecided", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 20, "wrong_at_most": 20}, "10": {"canary": "undecided", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 40, "wrong_at_most": 40}, "30": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 120, "wrong_at_most": 120}, "60": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 240, "wrong_at_most": 240}, "120": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 480, "wrong_at_most": 480}}, "requests": 480, "unknown": 0, "wrong": 480}
+11:10:06Z  r2-cut
+cat: /work/long-2.began: No such file or directory
+command terminated with exit code 1
+Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
+pod "wrong-7f9947b5cf-wwbr4" force deleted from serve-a namespace
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+r2-cut: holds: as predicted {"cut": 4, "on_the_ended_replica": 4, "streams": 8}
+11:10:25Z  r2-rollback
+Handling connection for 39092
+502f6188-7b5e-4b86-8854-93b499cc088f
+pod/wrong-f9bb6f67c-89ppl unlabeled
+502f6188-7b5e-4b86-8854-93b499cc088f
+Handling connection for 39092
+r2-rollback: holds: as predicted {"answers": 480, "arms": {"canary": {"accepted_s": 24.9, "at_least": true, "detected_s": null, "wrong_at_most": 480, "wrong_before_detection": 480}, "check": {"accepted_s": null, "at_least": false, "detected_s": 0.1, "wrong_at_most": 1, "wrong_before_detection": 1}, "golden": {"accepted_s": null, "at_least": false, "detected_s": 1.1, "wrong_at_most": 5, "wrong_before_detection": 5}, "readiness": {"accepted_s": 0.0, "at_least": true, "detected_s": null, "wrong_at_most": 480, "wrong_before_detection": 480}}, "golden": {"failed": 0, "probes": 120, "wrong": 120}, "marks": {"5": {"canary": "undecided", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 20, "wrong_at_most": 20}, "10": {"canary": "undecided", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 40, "wrong_at_most": 40}, "30": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 120, "wrong_at_most": 120}, "60": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 240, "wrong_at_most": 240}, "120": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 480, "wrong_at_most": 480}}, "requests": 480, "unknown": 0, "wrong": 480}
+pod "wrong-f9bb6f67c-89ppl" deleted from serve-a namespace
+11:14:45Z  r2-stale-acted
+Handling connection for 39092
+1e20c47e-7d73-4acf-8152-60bb87587956
+pod/wrong-7f9947b5cf-7jcpr unlabeled
+1e20c47e-7d73-4acf-8152-60bb87587956
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+r2-stale-acted: holds: as predicted {"answers": 240, "correct_s": 6.1, "detected_s": 0.0, "errors": 0, "exposed_s": 0.1, "golden": {"failed": 0, "probes": 60, "wrong": 1}, "last_wrong_s": 0.5, "ready_s": 6.1, "removed_s": 0.6, "requests": 240, "unknown": 0, "wrong": 2, "wrong_at_most": 2, "wrong_before_removal": 2}
+pod "wrong-7f9947b5cf-7jcpr" deleted from serve-a namespace
+11:17:44Z  r2-clean-release
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+r2-clean-release: holds: as predicted {"errors": 0, "golden": {"failed": 0, "probes": 45, "wrong": 0}, "ready_s": 1.1, "requests": 180, "wrong": 0, "wrong_at_most": 0}
+11:18:44Z  r2-rollback-acted
+Handling connection for 39092
+a752ec97-5d0a-4ab5-89ed-956168f61f4b
+pod/wrong-f9bb6f67c-dm9jd unlabeled
+a752ec97-5d0a-4ab5-89ed-956168f61f4b
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+r2-rollback-acted: holds: as predicted {"answers": 240, "correct_s": 6.3, "detected_s": 0.0, "errors": 0, "exposed_s": 0.2, "golden": {"failed": 0, "probes": 60, "wrong": 1}, "last_wrong_s": 0.6, "ready_s": 6.3, "removed_s": 0.5, "requests": 240, "unknown": 0, "wrong": 2, "wrong_at_most": 2, "wrong_before_removal": 2}
+pod "wrong-f9bb6f67c-dm9jd" deleted from serve-a namespace
+11:21:54Z  r2-clean-rollback
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+r2-clean-rollback: holds: as predicted {"errors": 0, "golden": {"failed": 0, "probes": 45, "wrong": 0}, "ready_s": 1.1, "requests": 180, "wrong": 0, "wrong_at_most": 0}
+11:22:54Z  r3-stale
+Handling connection for 39092
+2632bfde-9df9-4b67-84a5-ed5b6d07507f
+pod/wrong-7f9947b5cf-xjdfw unlabeled
+2632bfde-9df9-4b67-84a5-ed5b6d07507f
+Handling connection for 39092
+r3-stale: holds: as predicted {"answers": 480, "arms": {"canary": {"accepted_s": 25.0, "at_least": true, "detected_s": null, "wrong_at_most": 480, "wrong_before_detection": 480}, "check": {"accepted_s": null, "at_least": false, "detected_s": 0.0, "wrong_at_most": 0, "wrong_before_detection": 0}, "golden": {"accepted_s": null, "at_least": false, "detected_s": 1.7, "wrong_at_most": 7, "wrong_before_detection": 7}, "readiness": {"accepted_s": 0.0, "at_least": true, "detected_s": null, "wrong_at_most": 480, "wrong_before_detection": 480}}, "golden": {"failed": 0, "probes": 120, "wrong": 120}, "marks": {"5": {"canary": "undecided", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 20, "wrong_at_most": 20}, "10": {"canary": "undecided", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 40, "wrong_at_most": 40}, "30": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 120, "wrong_at_most": 120}, "60": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 240, "wrong_at_most": 240}, "120": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 480, "wrong_at_most": 480}}, "requests": 480, "unknown": 0, "wrong": 480}
+11:26:38Z  r3-cut
+cat: /work/long-3.began: No such file or directory
+command terminated with exit code 1
+Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
+pod "wrong-7f9947b5cf-xjdfw" force deleted from serve-a namespace
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+command terminated with exit code 1
+r3-cut: holds: as predicted {"cut": 4, "on_the_ended_replica": 4, "streams": 8}
+11:26:57Z  r3-rollback
+Handling connection for 39092
+7ed8b5db-503d-48af-b66a-1934bb69ceb8
+pod/wrong-f9bb6f67c-hrh4k unlabeled
+7ed8b5db-503d-48af-b66a-1934bb69ceb8
+Handling connection for 39092
+r3-rollback: holds: as predicted {"answers": 480, "arms": {"canary": {"accepted_s": 25.0, "at_least": true, "detected_s": null, "wrong_at_most": 480, "wrong_before_detection": 480}, "check": {"accepted_s": null, "at_least": false, "detected_s": 0.3, "wrong_at_most": 1, "wrong_before_detection": 1}, "golden": {"accepted_s": null, "at_least": false, "detected_s": 2.0, "wrong_at_most": 8, "wrong_before_detection": 8}, "readiness": {"accepted_s": 0.0, "at_least": true, "detected_s": null, "wrong_at_most": 480, "wrong_before_detection": 480}}, "golden": {"failed": 0, "probes": 120, "wrong": 120}, "marks": {"5": {"canary": "undecided", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 20, "wrong_at_most": 20}, "10": {"canary": "undecided", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 40, "wrong_at_most": 40}, "30": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 120, "wrong_at_most": 120}, "60": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 240, "wrong_at_most": 240}, "120": {"canary": "accepted", "check": "rejected", "golden": "rejected", "readiness": "accepted", "wrong": 480, "wrong_at_most": 480}}, "requests": 480, "unknown": 0, "wrong": 480}
+pod "wrong-f9bb6f67c-hrh4k" deleted from serve-a namespace
+11:31:05Z  r3-stale-acted
+Handling connection for 39092
+d6a01174-2b19-45c0-9137-c2456112e988
+pod/wrong-7f9947b5cf-xlcgw unlabeled
+d6a01174-2b19-45c0-9137-c2456112e988
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+r3-stale-acted: holds: as predicted {"answers": 240, "correct_s": 6.2, "detected_s": 0.0, "errors": 0, "exposed_s": 0.2, "golden": {"failed": 0, "probes": 60, "wrong": 0}, "last_wrong_s": 2.6, "ready_s": 6.2, "removed_s": 0.5, "requests": 240, "unknown": 0, "wrong": 8, "wrong_at_most": 8, "wrong_before_removal": 2}
+pod "wrong-7f9947b5cf-xlcgw" deleted from serve-a namespace
+11:33:54Z  r3-clean-release
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+r3-clean-release: holds: as predicted {"errors": 0, "golden": {"failed": 0, "probes": 45, "wrong": 0}, "ready_s": 1.1, "requests": 180, "wrong": 0, "wrong_at_most": 0}
+11:34:53Z  r3-rollback-acted
+Handling connection for 39092
+85c2ba21-d65c-4c90-924d-2ab333f23214
+pod/wrong-f9bb6f67c-7t68d unlabeled
+85c2ba21-d65c-4c90-924d-2ab333f23214
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+r3-rollback-acted: holds: as predicted {"answers": 240, "correct_s": 6.1, "detected_s": 0.0, "errors": 0, "exposed_s": 0.1, "golden": {"failed": 0, "probes": 60, "wrong": 1}, "last_wrong_s": 0.4, "ready_s": 6.1, "removed_s": 0.5, "requests": 240, "unknown": 0, "wrong": 2, "wrong_at_most": 2, "wrong_before_removal": 2}
+pod "wrong-f9bb6f67c-7t68d" deleted from serve-a namespace
+11:38:03Z  r3-clean-rollback
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+r3-clean-rollback: holds: as predicted {"errors": 0, "golden": {"failed": 0, "probes": 45, "wrong": 0}, "ready_s": 1.3, "requests": 180, "wrong": 0, "wrong_at_most": 0}
+11:39:03Z  r1-nostart
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+r1-nostart: holds: as predicted {"errors": 0, "golden": {"failed": 0, "probes": 240, "wrong": 0}, "golden_accepted_s": 19.2, "last_state": "PROGRESSING", "requests": 960, "wrong": 0}
+11:43:20Z  r2-nostart
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+r2-nostart: holds: as predicted {"errors": 0, "golden": {"failed": 0, "probes": 240, "wrong": 0}, "golden_accepted_s": 19.2, "last_state": "PROGRESSING", "requests": 960, "wrong": 0}
+11:47:36Z  r3-nostart
+Handling connection for 39092
+Handling connection for 39092
+Handling connection for 39092
+r3-nostart: holds: as predicted {"errors": 0, "golden": {"failed": 0, "probes": 240, "wrong": 0}, "golden_accepted_s": 19.2, "last_state": "PROGRESSING", "requests": 960, "wrong": 0}

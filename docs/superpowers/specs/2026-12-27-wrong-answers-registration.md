@@ -1,7 +1,8 @@
 # How many wrong answers a rollout sends before a stale model is caught: registration
 
 Issue #1128.
-Status: **registered, not run.** No cell has run on a real GPU, and the kind rehearsal is no result.
+Status: **run on 2027-01-01, all seven predictions held** in the seventh attempt ([result](../../../results/2027-01-01-wrong-answers-eks/README.md)).
+The text below is as it was registered, with each later change written as one.
 It was changed on 2026-12-27, before any paid cell, after a code review and an outside review; the section on that review says what was taken and what was not.
 It was changed again on the same day, before any paid cell, after the second kind rehearsal stopped at its first cell; the section on the stale replica says how it is left behind now.
 Any change to a prediction, a bound, a rule or the order after the first paid cell is an amendment and is written as one.
@@ -439,3 +440,9 @@ One rule changed after that cell was seen, and before any further one: the excha
 Each exchange is a bound of its own, so the tightest is as true as the first was.
 The limit of 2 s, the cells, the predictions and the scorer are unchanged, and the verdict of the sixth cell stays no result.
 The next attempt starts again from the first repetition, and no cell of this one is added to it.
+
+## The seventh attempt, 2027-01-01
+
+It bought two g5.xlarge On-Demand nodes and ran all 24 cells without a stop.
+Every cell holds, and so does each of the seven predictions.
+The figures, the limits and the evidence are in [the result](../../../results/2027-01-01-wrong-answers-eks/README.md).
