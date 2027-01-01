@@ -110,7 +110,7 @@ type Server struct {
 	// sharedStore is true when the rate limit is shared through Redis, which is the declaration that more than one replica may run.
 	// It is what makes the gateway refuse the per-process features those replicas would each apply on their own.
 	sharedStore bool
-	// inflight, when set, holds each tenant to its in-flight cap; nil caps nobody, as before the cap existed.
+	// inflight counts the open requests of every tenant that has a cap; while it is nil a capped tenant is refused.
 	inflight InflightLimiter
 	// pickers asks the endpoint pickers of delegated deployments, and picked is the transport to the engines they name.
 	pickers    endpointPickers
@@ -124,7 +124,7 @@ type Server struct {
 	served servedRuns
 	// resends is the budget for sending unanswered requests again; nil, the default, sends none.
 	resends *resendBudgets
-	// inflightLimits is the cap per tenant that inflight enforces.
+	// inflightLimits is the cap per tenant from the flag; openCap joins it with the policy's.
 	inflightLimits InflightLimits
 	// mode records which admission-control mode admitter implements, purely for the mode label on the admission metrics.
 	//
@@ -298,13 +298,11 @@ func (s *Server) useSharedLimiter(l RateLimiter) {
 	s.sharedStore = true
 }
 
-// InitInflightLimiter installs the tenant in-flight cap on the store the rate limit uses.
+// InitInflightLimiter installs the store that counts open requests, on the store the rate limit uses, and the flag's caps.
+// It is installed when the flag caps nobody too, because a policy can cap a tenant at any time.
 // The memory store counts in this process; the Redis store is shared, and returns the function that closes its pool.
 // The Redis store has no local fallback, so it is fail-closed whatever the rate limit's failure policy is.
 func (s *Server) InitInflightLimiter(limits InflightLimits, shared *RedisInflightConfig) (func() error, error) {
-	if !limits.Enabled() {
-		return func() error { return nil }, nil
-	}
 	s.inflightLimits = limits
 	if shared == nil {
 		s.inflight = newMemoryInflight()
@@ -327,15 +325,26 @@ func (s *Server) InitInflightLimiter(limits InflightLimits, shared *RedisInfligh
 	return r.Close, nil
 }
 
+// errNoInflightStore is why a capped tenant is refused by a gateway that logged at start that it could not build the store.
+var errNoInflightStore = errors.New("this gateway has no store to count open requests on")
+
 // acquireInflight takes the tenant's in-flight reservation, or answers the refusal and returns false.
 // A full cap is 429, because the tenant is over its own budget.
 // A store that cannot decide is 503, for the same reason as an undecided rate limit: nobody measured the tenant.
-func (s *Server) acquireInflight(ctx context.Context, w http.ResponseWriter, tenant, model, rid string) (InflightLease, bool) {
-	limit := s.inflightLimits.For(tenant)
-	if s.inflight == nil || limit <= 0 {
+// So is a gateway that has no store: it starts without one when only a policy could need it, and then must not serve that policy's tenant uncounted.
+func (s *Server) acquireInflight(ctx context.Context, w http.ResponseWriter, tenant, model string, limit int) (InflightLease, bool) {
+	if limit <= 0 {
 		return noLease{}, true
 	}
-	lease, outcome, wait, err := s.inflight.Acquire(ctx, tenant, limit)
+	var (
+		lease   InflightLease
+		outcome inflightOutcome
+		wait    time.Duration
+		err     = errNoInflightStore
+	)
+	if s.inflight != nil {
+		lease, outcome, wait, err = s.inflight.Acquire(ctx, tenant, limit)
+	}
 	switch {
 	case err != nil:
 		inflightDecisions.WithLabelValues(tenant, "unavailable").Inc()
@@ -894,6 +903,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		// The field's text has been read by now, and is dropped so that the request keeps nothing the charge leaves out.
 		meta.BodyBytes, meta.Correlation = r.ContentLength, ""
 	}
+	if !s.capOutput(w, r, tenant, policy, &meta) {
+		return
+	}
 	// The arrival record is synced before admission, so a request the gateway goes on to admit always has one.
 	// A record that cannot be written refuses the request: serving it would leave work the measurement cannot see.
 	began := time.Now()
@@ -1032,7 +1044,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Who serves is settled and the in-flight slot is taken here, the last two places a request can be refused.
-	pl, lease, ok := s.placeAndReserve(rs, w, r, newGrant(targets, pinnedToHead(res, reason)), tenant, meta.Model, rid)
+	pl, lease, ok := s.placeAndReserve(rs, w, r, newGrant(targets, pinnedToHead(res, reason)), tenant, meta.Model, s.openCap(tenant, policy))
 	// Both run on every way out, the pick last: one that was finished below is left as it is.
 	defer pl.abandon()
 	defer lease.Release()
