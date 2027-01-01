@@ -192,6 +192,9 @@ def ended(watch):
     for w in watch:
         if "held" in w:
             count(w["held"]), count(w["old"])
+            # One question counts both, and the old lines are some of the held ones.
+            if w["held"].keys() != w["old"].keys() or any(n > w["held"][t] for t, n in w["old"].items()):
+                raise NoResult("an answer of the store counts more old lines than lines")
         if not all(finite(w[k]) for k in ("t", "cutoff", "until") if k in w) or w.get("until", w["t"]) < w["t"] or w.get("cutoff", w["t"]) > w["t"]:
             raise NoResult("a question to the store has no usable time")
     if any(b["t"] < a["t"] for a, b in zip(watch, watch[1:])):

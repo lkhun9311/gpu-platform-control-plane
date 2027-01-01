@@ -106,7 +106,7 @@ class Cell:
                    for k, to in (("written", gone), ("newest", END), ("missing", END), ("silent", END))}
         # One scrape reads the evaluations and their failures, so a missed one is missing of both.
         ran = [[t, str(t - 2)] for t in [*range(int(T0) - 5, int(END) + 1, 15), self.last] if t <= self.last and not self.unscraped("evaluated", t)]
-        prometheus = {"instance": "10.0.0.9:9090", "rule_group": "rules;gateway.logs"}
+        prometheus = {"instance": "prometheus-1:9090", "rule_group": "rules;gateway.logs"}
         scraped |= {"evaluated": [{"metric": {"__name__": "last", **prometheus}, "values": ran}], "failed": [{"metric": {"__name__": "failures", **prometheus}, "values": [[t, self.failures] for t, _ in ran]}],
                     "checked": [{"metric": {}, "values": [[t, str(min(t - 5, self.checked))] for t, _ in scraped["missing"][0]["values"] if not self.unscraped("checked", t)]}]}
         prom = {"alerts": {"status": "success", "data": {"result": alerts}}, **{k: {"status": "success", "data": {"result": r}} for k, r in scraped.items()}}
@@ -286,7 +286,7 @@ class Holds(unittest.TestCase):
 
     def test_a_store_that_lost_what_it_held_has_not_caught_up(self):
         c = Cell("store")
-        c.edit["watch.jsonl"] = lambda w: [{**x, "old": {"team-a": x["old"]["team-a"] + 1}} if "old" in x and x["t"] > RESTORED + 20 else x for x in w]
+        c.edit["watch.jsonl"] = lambda w: [{**x, "held": {"team-a": max(x["held"]["team-a"], x["old"]["team-a"] + 1)}, "old": {"team-a": x["old"]["team-a"] + 1}} if "old" in x and RESTORED + 20 < x["t"] < RESTORED + 40 else x for x in w]
         with self.assertRaisesRegex(s.NoResult, "no longer has"):
             c.score()
 
@@ -833,6 +833,11 @@ class Refuses(unittest.TestCase):
                     c = Cell(name)
                     c.edit["watch.jsonl"] = lambda w, part=part, value=value: [{**x, part: value} if "held" in x else x for x in w]
                     self.no_result(c, why)
+        for name in ("healthy", "collector"):
+            for old in (lambda w: {"team-a": w["held"]["team-a"] + 1}, lambda w: {}, lambda w: {**w["old"], "team-c": 0}):
+                c = Cell(name)
+                c.edit["watch.jsonl"] = lambda w, old=old: [{**x, "old": old(x)} if "held" in x else x for x in w]
+                self.no_result(c, "more old lines than lines")
         c = Cell("healthy")
         c.edit["watch.jsonl"] = lambda w: [*w[:5], w[6], w[5], *w[7:]]
         self.no_result(c, "not in order")
@@ -986,7 +991,7 @@ class Refuses(unittest.TestCase):
         c.unscraped = lambda name, t: name == "evaluated" and T0 <= t < T0 + 20
         self.no_result(c, "does not go back to the start")
         # The scrape times of two instances can be equal, and then only their labels tell them apart.
-        for name, metric in (("failed", {"instance": "10.0.0.8:9090"}), ("evaluated", {"rule_group": "other"}), ("failed", None)):
+        for name, metric in (("failed", {"instance": "prometheus-2:9090"}), ("evaluated", {"rule_group": "other"}), ("failed", None)):
             c = Cell("healthy")
             def other(p, name=name, metric=metric):
                 for of in (name,) if metric else ("evaluated", "failed"):

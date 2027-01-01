@@ -15,6 +15,8 @@ MUTANTS = (
     ("a time to the millisecond is as wide as a second", "step = max(1e-6, *(10.0 ** -len(t.partition(\".\")[2].rstrip(\"Z\")) for t in times))", "step = 1"),
     ("a cut time is exact", "step = max(1e-6, *(10.0 ** -len(t.partition(\".\")[2].rstrip(\"Z\")) for t in times))", "step = 1e-6"),
     ("an answer may have no usable counts", 'count(w["held"]), count(w["old"])', "pass"),
+    ("an answer may count more old lines than lines", ' or any(n > w["held"][t] for t, n in w["old"].items()):', ":"),
+    ("an answer may count the old lines of other tenants", 'if w["held"].keys() != w["old"].keys() or any(', "if any("),
     ("an answer may have no usable time", 'if not all(finite(w[k]) for k in ("t", "cutoff", "until") if k in w) or', "if"),
     ("an answer may end before its question", 'or w.get("until", w["t"]) < w["t"]', ""),
     ("an answer may count lines from after its question", ' or w.get("cutoff", w["t"]) > w["t"]:', ":"),

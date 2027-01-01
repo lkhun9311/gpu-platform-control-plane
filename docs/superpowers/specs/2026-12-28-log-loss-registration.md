@@ -276,7 +276,7 @@ In 6 of its 24 cells the runner would now ask about another request, sent at mos
 |---|---|---|
 | The report wrote its times to the millisecond | A gap and a request can begin or end within the same one, and the report then does not say which gap is the loss | It writes them whole, to the nanosecond, as the store has them |
 | Where a cut time left that open, the stored lines that were read before the report told which gap it was | A late line can have filled the hole those lines show, and the report names the next one | Nothing but the report's own times tells, and a cut time that leaves it open is no result |
-| The values of an answer about the store were read only where the cell compares them | An answer whose counts or times were lost passed for one that was read | Every answer needs counts and times that can be used, in the order they were asked |
+| The values of an answer about the store were read only where the cell compares them | An answer whose counts or times were lost passed for one that was read | Every answer needs counts and times that can be used, in the order they were asked, and no tenant has more old lines than lines |
 | The evaluations of the alerts and their failures were matched by the time of the scrape | The failures could be those of another Prometheus | Both carry the same labels, and the instance is one of them |
 | An evaluation from before the cell counted as one from its start | The process that ran it can have ended, and its count of failures with it | The first one within the cell comes at most 16 s after its start |
 
