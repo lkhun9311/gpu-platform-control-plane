@@ -2,7 +2,6 @@ package io.github.lkhun9311.gpuaas.controlapi.tenant.web;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.deser.std.NumberDeserializers;
@@ -29,7 +28,7 @@ public class TenantBudgetController {
     public record SetBudget(
             @JsonProperty(required = true) @JsonDeserialize(using = Amount.class) BigDecimal monthlyUsd) {}
 
-    /** Jackson reads a blank string as null, and a form field left empty would then take the budget away. */
+    /** Jackson reads a blank string and the text "null" as null, and either would then take the budget away. */
     static final class Amount extends StdDeserializer<BigDecimal> {
 
         Amount() {
@@ -38,10 +37,9 @@ public class TenantBudgetController {
 
         @Override
         public BigDecimal deserialize(JsonParser p, DeserializationContext context) throws IOException {
-            if (p.hasToken(JsonToken.VALUE_STRING) && p.getText().isBlank()) {
-                return (BigDecimal) context.handleWeirdStringValue(BigDecimal.class, p.getText(), "a blank is no amount");
-            }
-            return NumberDeserializers.BigDecimalDeserializer.instance.deserialize(p, context);
+            // A JSON null does not come here, so nothing that does may end as one.
+            BigDecimal amount = NumberDeserializers.BigDecimalDeserializer.instance.deserialize(p, context);
+            return amount != null ? amount : context.reportInputMismatch(this, "monthlyUsd is no amount");
         }
     }
 
