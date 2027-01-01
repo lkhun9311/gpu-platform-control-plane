@@ -247,12 +247,12 @@ var (
 		},
 	)
 
-	// redisDegraded counts requests decided without Redis, by failure policy.
+	// redisDegraded counts decisions made without Redis, by failure policy; a request held to a request rate and a token rate needs two.
 	// Under local each one was judged against a bucket only this replica sees, so the tenant's limit was not the shared one.
 	redisDegraded = promauto.With(metrics.Registry).NewCounterVec(
 		prometheus.CounterOpts{
 			Name: metricPrefix + "ratelimit_degraded_decisions_total",
-			Help: "Requests the shared rate limiter decided without Redis, by failure policy (local or closed).",
+			Help: "Rate and token limit decisions made without Redis, by failure policy (local or closed).",
 		},
 		[]string{"policy"},
 	)
@@ -263,6 +263,25 @@ var (
 			Name: metricPrefix + "ratelimit_redis_available",
 			Help: "1 while this replica decides rate limits through Redis, 0 while its breaker keeps it on the failure policy.",
 		},
+	)
+
+	// tokenDecisions counts the token rate's decisions, so a refusal can be told from an unreachable store.
+	tokenDecisions = promauto.With(metrics.Registry).NewCounterVec(
+		prometheus.CounterOpts{
+			Name: metricPrefix + "token_limit_decisions_total",
+			Help: "Token rate decisions: admitted, exhausted (the tenant's budget is not above zero) or unavailable (the store did not answer).",
+		},
+		[]string{"tenant", "decision"},
+	)
+
+	// tokenCharges counts the requests served under a token rate by what became of their charge.
+	// Only charged ones are in the shared budget, so the other two say how far it can be from what was served.
+	tokenCharges = promauto.With(metrics.Registry).NewCounterVec(
+		prometheus.CounterOpts{
+			Name: metricPrefix + "token_limit_charges_total",
+			Help: "Requests served under a token rate: charged, no_count (the engine gave no count) or lost (the shared store did not take the charge).",
+		},
+		[]string{"tenant", "result"},
 	)
 
 	// inflightDecisions counts the tenant in-flight cap's decisions, so a refusal can be told from an unreachable store.

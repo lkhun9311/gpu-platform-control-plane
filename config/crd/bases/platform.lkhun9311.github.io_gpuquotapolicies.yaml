@@ -119,6 +119,40 @@ spec:
                 - message: gpuCount must equal the sum of classes[].gpuCount
                   rule: '!has(self.classes) || self.gpuCount == self.classes.map(c,
                     c.gpuCount).sum()'
+              maxOpenRequests:
+                description: |-
+                  maxOpenRequests is the most requests of this tenant that may be at an engine at once, over every gateway replica that shares a store.
+
+                  The gateway answers one more with a 429 and the code inflight_limited.
+                  When the gateway's --tenant-max-inflight flag also caps the tenant, the smaller of the two holds.
+
+                  Lowering it ends no request: new ones are refused until fewer than the new cap are open.
+                  A request that was sent while the tenant had no cap at all is not counted, so the first cap holds fully once those have ended.
+                  On the shared store a tenant's first cap can also be answered 503 for one lease, as after a restart of the store that lost its data.
+
+                  While the gateway cannot count, because its store does not answer or cannot hold a cap, a tenant with this cap is refused with a 503 and never served uncounted.
+
+                  It is optional: without it only the flag applies.
+                format: int32
+                minimum: 1
+                type: integer
+              maxOutputTokens:
+                description: |-
+                  maxOutputTokens is the most output tokens one request of this tenant may ask for, over all the completions it asks for.
+
+                  The gateway refuses a request that asks for more with a 400 that names the cap, and no engine sees it.
+                  It reads max_tokens and max_completion_tokens, and a request that sends both is held to the larger.
+                  A limit that is not a whole number of at least 1 is refused too, because an engine may read it as another number than the gateway does.
+
+                  A request that sends no limit, or null, is not refused: the gateway writes the cap into it as max_tokens.
+                  Without that, leaving the field out would ask for as much as the engine allows.
+
+                  The request's n multiplies its output, so each completion may ask for the cap divided by n, rounded down.
+
+                  It is optional: without it the gateway passes a request's own limit on untouched.
+                format: int32
+                minimum: 1
+                type: integer
               rateLimit:
                 description: |-
                   rateLimit caps the per-tenant serving request rate enforced at the gateway (admission Layer 4).
@@ -172,6 +206,24 @@ spec:
                 x-kubernetes-validations:
                 - message: tenant is immutable
                   rule: self == oldSelf
+              tokensPerMinute:
+                description: |-
+                  tokensPerMinute is the rate at which this tenant may use tokens, prompt and output together, over every gateway replica that shares a store.
+
+                  It is a budget of one minute's tokens that refills at this rate.
+                  A request is served while the budget is above zero and is charged when it ends, with the engine's own count, which is also what its usage record holds.
+                  So the requests that are open when the budget runs out take it below zero, and the tenant waits until that is refilled too.
+                  Set maxOpenRequests and maxOutputTokens beside it, because together with the longest prompt they bound how far below zero it goes.
+
+                  The gateway answers one more with a 429, the code token_limited and a Retry-After that says when the budget is above zero again.
+                  A response for which the engine gave no count is charged nothing, as its usage record holds no tokens.
+
+                  While the shared store does not answer, the gateway's --rate-limit-redis-failure-policy decides, as it does for rateLimit.
+
+                  It is optional: without it no tokens are counted against the tenant.
+                format: int32
+                minimum: 1
+                type: integer
               trainingQuota:
                 description: |-
                   trainingQuota, when true, also publishes this tenant's GPU ceiling as a Kueue ClusterQueue for training admission.
@@ -275,6 +327,20 @@ spec:
                 description: lastTransitionTime is the time the phase last changed.
                 format: date-time
                 type: string
+              maxOpenRequests:
+                description: |-
+                  maxOpenRequests is the cap on open requests of the generation in observedGeneration, and absent when it sets none.
+
+                  A smaller --tenant-max-inflight on the gateway still holds, and the controller cannot see that flag.
+                format: int32
+                type: integer
+              maxOutputTokens:
+                description: |-
+                  maxOutputTokens is the output cap of the generation in observedGeneration, and absent when it sets none.
+
+                  The gateway applies the caps of the tenant's oldest policy, in any phase, so those of a second policy for the tenant are reported here and not applied.
+                format: int32
+                type: integer
               observedGeneration:
                 description: observedGeneration is the most recent generation observed
                   by the controller.
@@ -287,6 +353,11 @@ spec:
                 - Synced
                 - Degraded
                 type: string
+              tokensPerMinute:
+                description: tokensPerMinute is the token rate of the generation in
+                  observedGeneration, and absent when it sets none.
+                format: int32
+                type: integer
             type: object
         required:
         - spec

@@ -7,8 +7,10 @@ GATEWAY_IMG ?= gateway:latest
 GPU_SIMULATOR_IMG ?= gpu-simulator:latest
 # benchharness stub-serve runs in-cluster as the backend the gateway-path evidence routes to, so it needs its own tag too.
 BENCHHARNESS_IMG ?= benchharness:latest
-# YEAR defines the year value used for substituting the YEAR placeholder in the boilerplate header.
-YEAR ?= $(shell date +%Y)
+# YEAR fills the YEAR placeholder in the boilerplate header.
+# It is the year the generated files carry and not the clock's year, because CI compares the generated files with the committed ones.
+# A year read from the clock changes them on the first of January.
+YEAR ?= 2026
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))

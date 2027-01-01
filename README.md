@@ -32,7 +32,8 @@ The fuller record, including negative results and corrections, is [docs/19_PROJE
 - **Serving.** An `InferenceDeployment` is reconciled into an owned Deployment and Service, or into a pinned vLLM engine with `spec.engine.vllm`.
   A tenant-aware gateway maps an API key to a tenant, applies that tenant's token bucket and routes by model.
   It runs in one of two profiles: one replica with in-memory buckets, where HoldCap admission can hold contenders back, or several replicas sharing buckets through Redis, with admission off.
-  A per-tenant in-flight cap (`--tenant-max-inflight`) is kept on whichever store is in use.
+  A per-tenant in-flight cap (`--tenant-max-inflight`, or `maxOpenRequests` in the tenant's policy) is kept on whichever store is in use.
+  The policy's `maxOutputTokens` caps the output one request may ask for, and `tokensPerMinute` the tokens the tenant may use per minute, charged from the engine's own count.
   When several `InferenceDeployment`s serve one model, `spec.routing.policy` spreads its requests by `RoundRobin`, `LeastQueue`, `PrefixAffinity` or `PendingPrefill`; it does not apply alongside HoldCap.
   `spec.backend` selects the native engine or KServe.
   `spec.endpointSelection: Delegated` has the operator render a Gateway API `InferencePool` and an llm-d endpoint picker for the deployment; the gateway then sends each request to the Pod that picker names, and refuses it when the picker gives no usable answer.
