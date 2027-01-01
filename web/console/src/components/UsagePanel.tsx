@@ -11,7 +11,8 @@ import { ErrorState, Facts, LoadingState, NotKnown, SourceLine, StatusPill, Term
 export const PANEL_POLL_MS = 30000;
 
 const LIMIT_WORDS: Record<Level, string> = { calm: "Within the limit", near: "Near the limit", at: "At the limit", over: "Over the limit" };
-const BUDGET_WORDS: Record<Level, string> = { calm: "Within the budget", near: "Near the budget", at: "At the budget", over: "Over the budget" };
+const RATE_WORDS: Record<Level, string> = { calm: "Slower than the refill", near: "Slower than the refill", at: "As fast as the refill", over: "Faster than the refill" };
+const BUDGET_WORDS:Record<Level, string> = { calm: "Within the budget", near: "Near the budget", at: "At the budget", over: "Over the budget" };
 
 const NO_LIMIT = "No limit set";
 const perMinute = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
@@ -23,16 +24,18 @@ interface Row {
   // Null where there is no limit or the use is not known, and then there is no bar.
   share: number | null;
   words: Record<Level, string>;
+  // A share that may pass 100% with nothing refused, so its words come without a warning colour.
+  mayExceed?: boolean;
   hint?: string;
   // Why a figure is missing, when its source did not answer.
   missing?: ReactNode;
 }
 
 // Bar is drawn only from a known share; a bar at 0 for an unknown one would say that nothing is used.
-function Bar({ name, share, text }: { name: string; share: number; text: string }) {
+function Bar({ name, share, level, text }: { name: string; share: number; level: Level; text: string }) {
   const filled = Math.min(Math.max(share, 0), 1) * 100;
   return (
-    <div className={`meter meter-${levelOf(share)}`} role="meter" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(filled)} aria-valuetext={text}>
+    <div className={`meter meter-${level}`} role="meter" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(filled)} aria-valuetext={text}>
       <b style={{ width: `${filled}%` }} />
     </div>
   );
@@ -49,9 +52,9 @@ function Rows({ rows, label }: { rows: Row[]; label: string }) {
             <div className="meter-head">
               <h3>{r.name}</h3>
               <span>{text}</span>
-              {level && <StatusPill tone={LEVEL_TONE[level]}>{r.words[level]}</StatusPill>}
+              {level && <StatusPill tone={r.mayExceed ? "neutral" : LEVEL_TONE[level]}>{r.words[level]}</StatusPill>}
             </div>
-            {r.share !== null && <Bar name={r.name} share={r.share} text={`${text}. ${level ? r.words[level] : ""}`} />}
+            {r.share !== null && level && <Bar name={r.name} share={r.share} level={r.mayExceed ? "calm" : level} text={`${text}. ${r.words[level]}`} />}
             {r.hint && <p className="sub">{r.hint}</p>}
             {r.missing}
           </li>
@@ -81,9 +84,11 @@ function rateRow(p: Panel): Row {
   const missing = answered(p.requestRate.source) ? undefined : <NotKnown what="The request rate is" source={reason(p.requestRate)} />;
   return {
     name,
-    value: used === null ? `limit ${fmtInt(limit)}, use ${missing ? "not known" : "not reported"}` : apart ? `${perMinute.format(used)} over all gateway replicas, limit ${fmtInt(limit)} in each` : `${perMinute.format(used)} of ${fmtInt(limit)}`,
+    value: used === null ? `limit ${fmtInt(limit)}, use ${missing ? "not known" : "not reported"}` : apart ? `${perMinute.format(used)} over all gateway replicas, limit ${fmtInt(limit)} in each` : `${perMinute.format(used)} on average, refills at ${fmtInt(limit)}`,
+    // The limiter lets a full bucket go at once on top of the refill, so an average above the limit can be one that refused nothing.
     share: apart ? null : shareOf(used, limit),
-    words: LIMIT_WORDS,
+    words: RATE_WORDS,
+    mayExceed: true,
     hint: `${apart ? "The gateway replicas do not share one count now, or did not a moment ago. " : ""}${rate && used !== null ? `Average of the last ${rate.windowSeconds / 60} minutes. ` : ""}${refill(limit, p.limits.value?.burst ?? null)}`,
     missing,
   };
@@ -238,7 +243,7 @@ export function UsageBrief({ api, tenant, replies }: { api: ConsoleApi; tenant: 
           <h2>{tenant}</h2>
           <Rows
             label="Limits and budget"
-            rows={[...(p.limits.value === null ? [] : [rateRow(p)]), budgetRow(p)].map(({ name, value, share, words }) => ({ name, value, share, words }))}
+            rows={[...(p.limits.value === null ? [] : [rateRow(p)]), budgetRow(p)].map(({ name, value, share, words, mayExceed }) => ({ name, value, share, words, mayExceed }))}
           />
           {p.limits.value === null && <p className="sub">The limits are not known now.</p>}
           {/* A new tab, because leaving the chat ends the conversation. */}

@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { createComputeApi } from "../api/compute";
 import type { UsagePanel as Panel } from "../api/compute-types";
@@ -51,7 +51,7 @@ describe("UsagePanel", () => {
     const row = await show();
     expect(row("GPUs").getByText("5 of 8, 62.5%")).toBeInTheDocument();
     expect(row("GPUs").getByRole("meter")).toHaveAttribute("aria-valuetext", "5 of 8, 62.5%. Within the limit");
-    expect(row("Requests a minute").getByText("12.5 of 30, 41.6%")).toBeInTheDocument();
+    expect(row("Requests a minute").getByText("12.5 on average, refills at 30, 41.6%")).toBeInTheDocument();
     expect(row("Requests a minute").getByText("Average of the last 2 minutes. Refills by one request every 2 seconds, up to 10 at once.")).toBeInTheDocument();
     expect(row("Open requests").getByText("4 at once in the policy")).toBeInTheDocument();
     expect(row("Open requests").getByText(/^The gateway can hold a lower cap of its own, which is not reported here\./)).toBeInTheDocument();
@@ -87,6 +87,26 @@ describe("UsagePanel", () => {
     expect(row("Requests a minute").getByText(/^The gateway replicas do not share one count now/)).toBeInTheDocument();
     expect(row("Requests a minute").queryByRole("meter")).toBeNull();
     expect(row("Requests a minute").queryByText(/the limit$/)).toBeNull();
+  });
+
+  // A full bucket of 60 and two minutes of refill at 60 let 180 requests through, which is 90 a minute with none refused.
+  // Mutations that turn it red: give the rate the words or the colour of a limit, in the panel or beside the chat.
+  it.each([
+    [90, "150%", "Faster than the refill"],
+    [60, "100%", "As fast as the refill"],
+    [54, "90%", "Slower than the refill"],
+  ])("does not warn of %s requests a minute where the bucket refills at 60", async (perMinute, share, words) => {
+    const over = { ...limits({ requestsPerMinute: 60, burst: 60 }), requestRate: { source: OK, value: { perMinute, windowSeconds: 120, countedApart: false } } };
+    const text = `${perMinute} on average, refills at 60, ${share}`;
+    const check = (row: ReturnType<typeof within>) => {
+      expect(row.getByText(words)).toHaveClass("status-neutral");
+      expect(row.getByRole("meter")).toHaveClass("meter-calm");
+      expect(row.getByRole("meter")).toHaveAttribute("aria-valuetext", `${text}. ${words}`);
+    };
+    check((await show(over))("Requests a minute"));
+    cleanup();
+    render(<UsageBrief api={apiOf(over)} tenant="team-a" replies={[]} />);
+    check(within((await screen.findByRole("heading", { level: 3, name: "Requests a minute" })).closest("li") as HTMLElement));
   });
 
   // Mutations that turn it red: move WARN_AT; give the error state only above the limit; round the share.
