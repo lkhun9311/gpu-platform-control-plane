@@ -99,6 +99,17 @@ function gpuRow({ gpuLimit, gpusUsed }: { gpuLimit: number | null; gpusUsed: num
   };
 }
 
+// openRow speaks for the tenant's policy alone: the gateway's --tenant-max-inflight can hold a smaller cap, and no source reports that flag.
+function openRow(cap: number | null): Row {
+  return {
+    name: "Open requests",
+    value: cap === null ? "No limit in the policy" : `${fmtInt(cap)} at once in the policy`,
+    share: null,
+    words: LIMIT_WORDS,
+    hint: `The gateway can hold a ${cap === null ? "cap" : "lower cap"} of its own, which is not reported here. How many are open now is not reported either.`,
+  };
+}
+
 function limitRows(p: Panel): Row[] {
   const limits = p.limits.value;
   if (limits === null) return [];
@@ -113,7 +124,7 @@ function limitRows(p: Panel): Row[] {
     gpuRow(limits),
     rateRow(p),
     // A limit on tokens a minute gets its row here, once the quota has one.
-    cap("Open requests", limits.maxOpenRequests, "at once", "How many are open now is not reported. Each one that ends makes room."),
+    openRow(limits.maxOpenRequests),
     cap("Output tokens", limits.maxOutputTokens, "for each request", "It holds for each request alone, so nothing of it is used up."),
   ];
 }

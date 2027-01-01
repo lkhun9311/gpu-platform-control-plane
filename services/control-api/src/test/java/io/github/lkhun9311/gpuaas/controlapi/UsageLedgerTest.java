@@ -158,7 +158,7 @@ class UsageLedgerTest extends PostgresTest {
         assertThat(a.conflicts()).isEqualTo(1);
     }
 
-    private static GatewayLedger.Row cached(GatewayLedger.Row r, Long cached) {
+    static GatewayLedger.Row cached(GatewayLedger.Row r, Long cached) {
         return new GatewayLedger.Row(r.seq(), r.entryId(), r.requestId(), r.tenant(), r.model(), r.status(), r.outcome(),
                 r.cutShort(), r.accuracy(), r.inputTokens(), r.outputTokens(), r.contentEvents(), r.costUSD(),
                 r.priceSource(), r.startedAt(), r.endedAt(), r.traceId(), cached);

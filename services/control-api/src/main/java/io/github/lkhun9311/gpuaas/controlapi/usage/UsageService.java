@@ -50,7 +50,12 @@ public class UsageService implements TenantUsageQuery, ReconcileUsageUseCase, Pu
         this.sources = sources;
     }
 
+    /**
+     * One snapshot for the totals and the cached input.
+     * A pull that commits between the two reads would otherwise show more rows that report their cache than there are requests.
+     */
     @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public TenantUsage usage(String tenant, OffsetDateTime from, OffsetDateTime to) {
         tenants.require(tenant);
         UsageWindow w = UsageWindow.of(from, to);

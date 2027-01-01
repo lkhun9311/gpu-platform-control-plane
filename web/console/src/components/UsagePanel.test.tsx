@@ -53,7 +53,8 @@ describe("UsagePanel", () => {
     expect(row("GPUs").getByRole("meter")).toHaveAttribute("aria-valuetext", "5 of 8, 62.5%. Within the limit");
     expect(row("Requests a minute").getByText("12.5 of 30, 41.6%")).toBeInTheDocument();
     expect(row("Requests a minute").getByText("Average of the last 2 minutes. Refills by one request every 2 seconds, up to 10 at once.")).toBeInTheDocument();
-    expect(row("Open requests").getByText("4 at once")).toBeInTheDocument();
+    expect(row("Open requests").getByText("4 at once in the policy")).toBeInTheDocument();
+    expect(row("Open requests").getByText(/^The gateway can hold a lower cap of its own, which is not reported here\./)).toBeInTheDocument();
     expect(row("Output tokens").getByText("4,096 for each request")).toBeInTheDocument();
     expect(row("Budget of this month").getByText(/^Starts anew on Jan 1, 00:00 UTC/)).toBeInTheDocument();
   });
@@ -61,7 +62,10 @@ describe("UsagePanel", () => {
   // Mutations that turn it red: draw a bar at 0 without a limit; read a null limit as 0.
   it("says that no limit is set and draws no bar for it", async () => {
     const row = await show({ ...limits({ gpuLimit: null, requestsPerMinute: null, burst: null, maxOutputTokens: null, maxOpenRequests: null }), ...money("401.20", null) });
-    for (const name of ["GPUs", "Requests a minute", "Open requests", "Output tokens"]) expect(row(name).getByText("No limit set")).toBeInTheDocument();
+    for (const name of ["GPUs", "Requests a minute", "Output tokens"]) expect(row(name).getByText("No limit set")).toBeInTheDocument();
+    // The gateway's own flag can cap a tenant whose policy names no cap, so this row speaks for the policy alone.
+    expect(row("Open requests").getByText("No limit in the policy")).toBeInTheDocument();
+    expect(row("Open requests").getByText(/^The gateway can hold a cap of its own, which is not reported here\./)).toBeInTheDocument();
     expect(row("Budget of this month").getByText("$401.20 charged. No limit set")).toBeInTheDocument();
     expect(screen.queryByRole("meter")).toBeNull();
   });
