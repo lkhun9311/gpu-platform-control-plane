@@ -56,6 +56,22 @@ rows in rowid order, the file's random `ledgerId`, and `maxSeq`.
 
 The gateway never calls the API, so the API being down only delays its copy.
 
+A row can carry `cachedInputTokens`, how many of its input tokens the engine read from its prefix cache.
+It is null when the engine did not report it, which is also every row from before migration V10, and 0 is a reported miss.
+Two copies of a row conflict over it only when both carry it and the numbers differ.
+`GET /api/v1/tenants/{t}/usage` sums it under `cachedInput`, with the input tokens of the same rows and the number of rows that carry no count.
+It is not on the gRPC stream, because no price depends on it.
+
+### A tenant's monthly budget
+
+`GET /api/v1/tenants/{t}/budget` answers what a tenant plans to spend in a calendar month in UTC, and `PUT` with `{"monthlyUsd": ...}` sets it, or takes it away with null.
+Only an administrator sets one, and every change is in the audit log as `budget.set`.
+
+The budget is for display: nothing is refused or slowed by it.
+That is why it is a row here and not a field of the `GPUQuotaPolicy`, whose every limit the gateway or the operator enforces.
+It is not in billing either, because there only the rating job writes, and no person.
+The amount it is compared with comes from billing (`GET /invoices/{tenant}/charged`), so changing a budget never changes a charge.
+
 ### Reading every gateway replica
 
 Replicas do not share a ledger, so each one is a source with a cursor, a watermark and gaps of its own.
@@ -477,7 +493,7 @@ Each command below is the one a workflow job runs, from the directory shown.
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-696 tests: `TenantAnswersTest` (8, which fields each role gets of every route a tenant reaches), `TenantAuditTest` (15, what a tenant reads of the audit log and that its pages stay in place), `TenantDeploymentsTest` (15, what a tenant reads of its deployments, whose namespace that is and an unreachable cluster), `TenantDeploymentStateTest` (17, what each of the controller's reasons becomes for a tenant), `TenantComputeTest` (23, the training jobs, queue and GPU quota a tenant reads, that nothing meant for the platform is in them, and a cluster that does not answer), `UsageSourcesTest` (16, every gateway replica as a source and what a changed replica count does to an invoice), `UsageSettlementTest` (12, who may settle a usage gap, what is refused, and what billing is told), `RequestEvidenceTest` (10, the usage rows of one request ID and what the ledger can vouch for), `PermissionTest` (65), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (26), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+717 tests: `TenantBudgetTest` (17, who reads and who sets a monthly budget, and what is refused as one), `TenantAnswersTest` (9, which fields each role gets of every route a tenant reaches), `TenantAuditTest` (15, what a tenant reads of the audit log and that its pages stay in place), `TenantDeploymentsTest` (15, what a tenant reads of its deployments, whose namespace that is and an unreachable cluster), `TenantDeploymentStateTest` (17, what each of the controller's reasons becomes for a tenant), `TenantComputeTest` (23, the training jobs, queue and GPU quota a tenant reads, that nothing meant for the platform is in them, and a cluster that does not answer), `UsageSourcesTest` (16, every gateway replica as a source and what a changed replica count does to an invoice), `UsageSettlementTest` (12, who may settle a usage gap, what is refused, and what billing is told), `RequestEvidenceTest` (10, the usage rows of one request ID and what the ledger can vouch for), `PermissionTest` (65), `PersonSignInTest` (8, a person's token on the REST port), `PersonErrorDispatchTest` (1, a failure told to a person as one), `PermissionsTest` (2, one question for REST and gRPC, and no answer to it), `UsageLedgerTest` (29), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `KeySnapshotScheduleTest` (1, the resync beside a usage pull that does not come back), `MetricsPortTest` (3, what each port answers to a scrape), `MetricsOnOnePortTest` (1), `MetricsScrapeTest` (2, the ServiceMonitor against the deployed Service), `TracingTest` (3), `MarkResetMigrationTest` (1, an upgrade over a mark an earlier build wrote), `ReconciliationTest` (4), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `KeyLimitTest` (4), `AuditPagingTest` (2), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (6, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (22), `GrpcErrorsTest` (2),

@@ -38,14 +38,14 @@ public class JdbcRequestUsage implements RequestUsageQuery {
         }
         List<Entry> rows = jdbc.sql("""
                 SELECT entry_id, source, tenant_id, model, status, outcome, cut_short, accuracy, input_tokens,
-                    output_tokens, cost_usd, started_at, ended_at, trace_id
+                    output_tokens, cost_usd, started_at, ended_at, trace_id, cached_input_tokens
                 FROM usage_ledger WHERE request_id = ? AND (CAST(? AS text) IS NULL OR tenant_id = ?)
                     AND (CAST(? AS text) IS NULL OR entry_id = ?) ORDER BY started_at, entry_id LIMIT ?""")
                 .params(Arrays.asList(requestId, tenant, tenant, entryId, entryId, MOST + 1))
                 .query((rs, i) -> new Entry(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
                         rs.getInt(5), rs.getString(6), rs.getString(7), rs.getString(8), rs.getLong(9),
                         rs.getLong(10), rs.getBigDecimal(11), rs.getObject(12, OffsetDateTime.class),
-                        rs.getObject(13, OffsetDateTime.class), rs.getString(14)))
+                        rs.getObject(13, OffsetDateTime.class), rs.getString(14), rs.getObject(15, Long.class)))
                 .list();
         boolean more = rows.size() > MOST;
         List<Entry> sent = more ? rows.subList(0, MOST) : rows;

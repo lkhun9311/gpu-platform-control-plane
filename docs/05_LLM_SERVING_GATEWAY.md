@@ -301,9 +301,12 @@ It is per-tenant usage metering, not a billing record, and a record can still be
 By default the queue in front of the writer is in memory: a record still queued when the process is killed is gone, and that loss is not counted anywhere, because the counter dies with the process.
 `--usage-spool-dir` replaces that queue with a durable local spool, below.
 
-A record holds tenant, model, status, outcome (`completed`, `cut_short`, `incomplete`, `refused`, `failed`), an accuracy, input and output tokens, content events, cost with the price source it came from, and start and end time.
+A record holds tenant, model, status, outcome (`completed`, `cut_short`, `incomplete`, `refused`, `failed`), an accuracy, input and output tokens, the cached input tokens where the engine reports them, content events, cost with the price source it came from, and start and end time.
 
 - Tokens are the engine's `usage` object, read from the bytes that reached the client, so a request the gateway retried on another backend is metered once, on the answer the client got.
+- The cached input tokens are the engine's `usage.prompt_tokens_details.cached_tokens`, the part of the input it read from its prefix cache.
+  The field is absent from a record when the engine did not send it, and 0 only when the engine reported a miss.
+  vLLM sends it only when it runs with `--enable-prompt-tokens-details`, and the operator does not set that flag today, so a deployment made by it reads "not reported" on the console.
 - Every streaming request is rewritten after admission to send `stream_options.include_usage: true`, whatever the caller set, so the count does not depend on a client option. A caller that did not ask for it (`false` or absent) does not receive the usage chunk: the gateway takes that one event, empty `choices` with a `usage` object, out of its stream. Other chunks may carry `"usage": null` as an engine sends them under `include_usage`. The client's `Accept-Encoding` is dropped so the bytes stay readable.
 - An engine that is known to count while it runs is asked for a token count on every chunk as well (`stream_options.continuous_usage_stats`), so a stream cut before its usage chunk still has a count to be priced by.
   It is asked only when every backend the request may reach is a vLLM engine the controller reports in force for the current spec, on an image a recorded exchange covers: v0.27.1 today (`internal/gateway/testdata/vllm-wire`).

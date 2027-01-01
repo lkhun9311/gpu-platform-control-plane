@@ -57,10 +57,12 @@ public interface TenantComputeQuery {
     /**
      * @param gpusUsed null when nothing has counted them yet, which is not the same as none
      * @param requestsPerMinute null when no rate is set, and burst with it
+     * @param maxOutputTokens what one request may ask for, or null when no such cap is set
+     * @param maxOpenRequests how many requests may be at an engine at once, or null when no such cap is set
      * @param message what a state other than ACTIVE means, and null for ACTIVE
      */
     record TenantQuota(QuotaState state, int gpuLimit, Long gpusUsed, UsedFrom usedFrom, Integer requestsPerMinute,
-            Integer burst, String message) {}
+            Integer burst, Integer maxOutputTokens, Integer maxOpenRequests, String message) {}
 
     /** The newest first. */
     TrainingJobList trainingJobs(String tenant);

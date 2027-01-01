@@ -25,7 +25,8 @@ import org.springframework.stereotype.Service;
 public class AuditPagesService implements AuditPagesQuery {
 
     /** What a tenant is shown; the design document says why each other action is left out. */
-    static final List<String> SHOWN = List.of("tenant.create", "key.issue", "key.revoke", "usage.settle", "release.outcome");
+    static final List<String> SHOWN = List.of("tenant.create", "key.issue", "key.revoke", "usage.settle", "budget.set",
+            "release.outcome");
 
     private static final int MAX_LIMIT = 200;
 
@@ -121,9 +122,14 @@ public class AuditPagesService implements AuditPagesQuery {
             case "key.issue" -> "For " + StreamSupport.stream(d.path("scopes").spliterator(), false).map(JsonNode::asText)
                     .collect(Collectors.joining(", ")) + ".";
             case "usage.settle" -> settlement(d);
+            case "budget.set" -> budget(d.path("monthlyUsd").asText());
             case "release.outcome" -> release(d);
             default -> null;
         };
+    }
+
+    private static String budget(String monthlyUsd) {
+        return monthlyUsd.isEmpty() ? "Took the monthly budget away." : "Set the monthly budget to " + monthlyUsd + " USD.";
     }
 
     private static String settlement(JsonNode d) {

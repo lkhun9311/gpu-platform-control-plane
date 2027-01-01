@@ -8,6 +8,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantDeploymentsQuery
 import io.github.lkhun9311.gpuaas.controlapi.security.Access;
 import io.github.lkhun9311.gpuaas.controlapi.security.web.MeController;
 import io.github.lkhun9311.gpuaas.controlapi.tenant.TenantService;
+import io.github.lkhun9311.gpuaas.controlapi.tenant.port.TenantBudgetUseCase;
 import io.github.lkhun9311.gpuaas.controlapi.usage.Settlement;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageGap;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.RequestUsageQuery;
@@ -48,7 +49,7 @@ public class TenantAnswers implements ResponseBodyAdvice<Object> {
 
     record OwnEntry(String entryId, String tenant, String model, int status, String outcome, String cutShort,
             String accuracy, long inputTokens, long outputTokens, BigDecimal costUsd, OffsetDateTime startedAt,
-            OffsetDateTime endedAt, String traceId) {}
+            OffsetDateTime endedAt, String traceId, Long cachedInputTokens) {}
 
     /** An id nobody used and one that only others used give the same answer, because it names no other tenant's part. */
     record OwnRequest(String requestId, List<OwnEntry> entries, boolean truncated) {}
@@ -94,6 +95,7 @@ public class TenantAnswers implements ResponseBodyAdvice<Object> {
                     s.unit(), s.settledAt());
             // These are made field by field for the tenant where they are read, so they go out as they are.
             case TenantUsageQuery.TenantUsage u -> u;
+            case TenantBudgetUseCase.Budget b -> b;
             case AuditPagesQuery.TenantPage p -> p;
             case TenantDeploymentsQuery.TenantDeploymentList l -> l;
             case TenantComputeQuery.TrainingJobList l -> l;
@@ -112,6 +114,7 @@ public class TenantAnswers implements ResponseBodyAdvice<Object> {
 
     private static OwnEntry entry(RequestUsageQuery.Entry e) {
         return new OwnEntry(e.entryId(), e.tenant(), e.model(), e.status(), e.outcome(), e.cutShort(), e.accuracy(),
-                e.inputTokens(), e.outputTokens(), e.costUsd(), e.startedAt(), e.endedAt(), e.traceId());
+                e.inputTokens(), e.outputTokens(), e.costUsd(), e.startedAt(), e.endedAt(), e.traceId(),
+                e.cachedInputTokens());
     }
 }
