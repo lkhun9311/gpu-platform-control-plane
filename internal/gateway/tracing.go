@@ -45,6 +45,8 @@ const (
 	spanRequest   = "gateway.request"
 	spanAdmission = "gateway.admission"
 	spanUpstream  = "gateway.upstream"
+	// spanTokenLimit is the token budget being asked, for a tenant whose policy sets a token rate.
+	spanTokenLimit = "gateway.token_limit"
 	// spanPick is the endpoint picker being asked, repeats included.
 	spanPick = "gateway.endpoint_pick"
 	// spanUsage is a read of the usage report or export on the metrics port, by the control API.
