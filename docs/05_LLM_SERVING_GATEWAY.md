@@ -482,7 +482,8 @@ The 1 is the minute a full budget starts with.
 The second part is the overshoot: every open request may have been let in on the same last token.
 The gateway does not cap the prompt, so the longest prompt is what the engine's context length allows.
 The bound holds because a request asks the budget only after it has its slot, and is charged before it gives the slot back.
-Without `maxOpenRequests` or without `maxOutputTokens` there is no such bound.
+`--tenant-max-inflight` can stand in for `maxOpenRequests`, and without either of them or without `maxOutputTokens` there is no such bound.
+It also needs every charge to arrive, so it does not cover a store that failed or lost its data.
 
 Going over is not forgiven: the budget goes below zero, and the tenant waits until the debt is refilled.
 
