@@ -241,18 +241,21 @@ func (s *Server) requestRate(ctx context.Context, tenant string) (*panelRate, er
 //
 // PromQL's rate compares samples inside the window alone, so it misses what came before the first of them.
 // Each replica's count is compared with the one it had when the window began instead.
-// A count that restarted in the window has no such difference, and rate has to do for it.
+// A count that is seen to fall in the window has no such difference, and rate has to do for it.
+// A restart can also pass unseen, when the new process reaches the old count before its first scrape, so then the count of the new process is taken whole.
+// The start time tells the two apart, and it has to differ by more than the second by which a correction of the node's clock moves it.
 //
 // A tenant's first request creates its count, so a count that is younger than the window is taken whole.
 // Young means that its replica was scraped before the window without it, or started inside the window or so shortly before it that no scrape had come.
 // A replica that was only not scraped for a while keeps an old count, which is the traffic of its whole life.
 func rateQuery(namespace, tenant string) string {
-	return strings.NewReplacer("$ns", namespace, "$w", strconv.Itoa(int(rateWindow/time.Second))).Replace(strings.ReplaceAll(`60 * sum(`+
-		`((last_over_time($count[$ws]) - $count offset $ws >= 0) unless resets($count[$ws]) > 0) / $w`+
-		` or (last_over_time($count[$ws]) unless $count offset $ws and ignoring(tenant)`+
-		` (gpuaas_gateway_ratelimit_redis_available{namespace="$ns"} offset $ws or last_over_time(process_start_time_seconds{namespace="$ns"}[$ws]) > time() - 1.5 * $w)) / $w`+
-		` or rate($count[$ws]))`,
-		"$count", `gpuaas_gateway_rate_admitted_total{namespace="$ns",tenant="`+tenant+`"}`))
+	return strings.NewReplacer("$ns", namespace, "$w", strconv.Itoa(int(rateWindow/time.Second))).Replace(strings.NewReplacer(
+		"$count", `gpuaas_gateway_rate_admitted_total{namespace="$ns",tenant="`+tenant+`"}`, "$start", `process_start_time_seconds{namespace="$ns"}`).Replace(`60 * sum(` +
+		`((last_over_time($count[$ws]) and ignoring(tenant) last_over_time($start[$ws]) - $start offset $ws > 1) unless resets($count[$ws]) > 0) / $w` +
+		` or ((last_over_time($count[$ws]) - $count offset $ws >= 0) unless resets($count[$ws]) > 0) / $w` +
+		` or (last_over_time($count[$ws]) unless $count offset $ws and ignoring(tenant)` +
+		` (gpuaas_gateway_ratelimit_redis_available{namespace="$ns"} offset $ws or last_over_time($start[$ws]) > time() - 1.5 * $w)) / $w` +
+		` or rate($count[$ws]))`))
 }
 
 // apartQuery has an answer when several replicas each allowed the whole limit in the window.

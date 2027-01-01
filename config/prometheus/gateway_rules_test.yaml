@@ -428,7 +428,7 @@ tests:
       - series: 'gpuaas_gateway_rate_admitted_total{namespace="gw",pod="g0",container="gateway",tenant="team-a"}'
         values: '_x20 60x19'
     promql_expr_test:
-      - expr: &requestRate '60 * sum(((last_over_time(gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"}[120s]) - gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"} offset 120s >= 0) unless resets(gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"}[120s]) > 0) / 120 or (last_over_time(gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"}[120s]) unless gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"} offset 120s and ignoring(tenant) (gpuaas_gateway_ratelimit_redis_available{namespace="gw"} offset 120s or last_over_time(process_start_time_seconds{namespace="gw"}[120s]) > time() - 1.5 * 120)) / 120 or rate(gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"}[120s]))'
+      - expr: &requestRate '60 * sum(((last_over_time(gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"}[120s]) and ignoring(tenant) last_over_time(process_start_time_seconds{namespace="gw"}[120s]) - process_start_time_seconds{namespace="gw"} offset 120s > 1) unless resets(gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"}[120s]) > 0) / 120 or ((last_over_time(gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"}[120s]) - gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"} offset 120s >= 0) unless resets(gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"}[120s]) > 0) / 120 or (last_over_time(gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"}[120s]) unless gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"} offset 120s and ignoring(tenant) (gpuaas_gateway_ratelimit_redis_available{namespace="gw"} offset 120s or last_over_time(process_start_time_seconds{namespace="gw"}[120s]) > time() - 1.5 * 120)) / 120 or rate(gpuaas_gateway_rate_admitted_total{namespace="gw",tenant="team-a"}[120s]))'
         eval_time: 9m30s
         exp_samples: []
       - expr: *requestRate
@@ -504,20 +504,54 @@ tests:
         eval_time: 12m
         exp_samples: [{value: 0}]
 
-  # The count fell to 0 in the window and then passed its old value, which a difference alone would read as 30 requests.
-  - name: the usage panel counts what came after a restart of the gateway's container
+  # 30 requests came before the restart and 60 after it.
+  # A difference alone would read 30 of the 90, and the new process's count alone 60.
+  - name: the usage panel counts both sides of a restart of the gateway's container
     interval: 30s
     input_series:
       - series: 'process_start_time_seconds{namespace="gw",pod="g0",container="gateway"}'
-        values: '0x40'
+        values: '0x21 650x18'
       - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g0",container="gateway"}'
         values: '1x40'
       - series: 'gpuaas_gateway_rate_admitted_total{namespace="gw",pod="g0",container="gateway",tenant="team-a"}'
-        values: '30x20 0 60x18'
+        values: '30x20 60 0 60x17'
+    promql_expr_test:
+      - expr: *requestRate
+        eval_time: 11m45s
+        exp_samples: [{value: 59.99999999999999}]
+
+  # The new process took 60 requests before its first scrape, and the old one had stopped at 60 too.
+  - name: the usage panel counts a first burst after a restart that no scrape saw
+    interval: 30s
+    input_series:
+      - series: 'process_start_time_seconds{namespace="gw",pod="g0",container="gateway"}'
+        values: '0x20 605x19'
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g0",container="gateway"}'
+        values: '1x40'
+      - series: 'gpuaas_gateway_rate_admitted_total{namespace="gw",pod="g0",container="gateway",tenant="team-a"}'
+        values: '60x40'
     promql_expr_test:
       - expr: *requestRate
         eval_time: 11m30s
         exp_samples: [{value: 30}]
+      - expr: *requestRate
+        eval_time: 12m30s
+        exp_samples: [{value: 0}]
+
+  # The start time is computed from the node's clock, which was corrected by a second.
+  - name: the usage panel does not take a corrected clock for a restart
+    interval: 30s
+    input_series:
+      - series: 'process_start_time_seconds{namespace="gw",pod="g0",container="gateway"}'
+        values: '0x20 1x19'
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g0",container="gateway"}'
+        values: '1x40'
+      - series: 'gpuaas_gateway_rate_admitted_total{namespace="gw",pod="g0",container="gateway",tenant="team-a"}'
+        values: '90000x40'
+    promql_expr_test:
+      - expr: *requestRate
+        eval_time: 11m30s
+        exp_samples: [{value: 0}]
 
   # g0 has served 30 a minute for long, and g1 met the tenant for the first time.
   # The other namespace has a tenant of the same name, and its count is another company's.
