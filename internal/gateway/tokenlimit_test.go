@@ -717,9 +717,10 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 			It("never holds more than one minute: "+name, func() {
 				l := build()
 				charge(l, "a", 600, 1)
-				l.age("a", time.Hour)
+				// Less than idleSweepEvery, after which the memory store would forget the tenant and hide what it had saved.
+				l.age("a", 50*time.Second)
 				charge(l, "a", 600, 630)
-				expect(l, "a", 600, false, "an idle hour was saved up")
+				expect(l, "a", 600, false, "idle time was saved up")
 			})
 			// Mutation that turns this red: refill the time before an edit at the new rate.
 			It("refills the time before an edit at the old rate: "+name, func() {
@@ -744,9 +745,9 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 				charge(l, "a", 600, 1)
 				expect(l, "a", 6000, true, "")
 				charge(l, "a", 600, 1)
-				l.age("a", time.Minute)
-				charge(l, "a", 6000, 5000)
-				expect(l, "a", 6000, true, "the minute after the edit refilled at the old rate")
+				l.age("a", 50*time.Second)
+				charge(l, "a", 6000, 5300)
+				expect(l, "a", 6000, true, "the time after the edit refilled at the old rate")
 			})
 		}
 		// Mutation that turns this red: expire the key as if the tenant owed nothing.
@@ -754,6 +755,16 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 			l := newTestRedisLimiter(redisAddr, uniquePrefix(), RedisFailureClosed, 500*time.Millisecond)
 			Expect(l.Charge(ctx, "a", 600, 1200)).To(Succeed())
 			Expect(admin.PTTL(ctx, tokenKey(l.prefix, "a")).Val()).To(BeNumerically("~", 121*time.Second, time.Second))
+		})
+		// The stored time is ahead here, as after Redis's clock stepped back, so no refill cuts the budget in place of the edit.
+		// Mutation that turns this red: leave the cut out of the script's edit.
+		It("cuts a Redis budget to a lowered rate at the edit itself", func() {
+			l := newTestRedisLimiter(redisAddr, uniquePrefix(), RedisFailureClosed, 500*time.Millisecond)
+			key := tokenKey(l.prefix, "a")
+			Expect(admin.HSet(ctx, key, "tokens", 6000, "ts", time.Now().Add(time.Hour).UnixMicro(), "tpm", 6000).Err()).To(Succeed())
+			_, _, err := l.Budget(ctx, "a", 600)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(admin.HGet(ctx, key, "tokens").Float64()).To(BeNumerically("==", 600))
 		})
 		// The largest count a usage row can hold, at the lowest rate, takes two centuries to pay.
 		It("survives the largest debt at the lowest rate", func() {
@@ -765,7 +776,7 @@ var _ = Describe("the policy's token rate over three gateways and one Redis", Or
 				ok, wait, err := l.Budget(ctx, "a", 1)
 				Expect(err).NotTo(HaveOccurred(), name)
 				Expect(ok).To(BeFalse(), name)
-				Expect(wait).To(BeNumerically(">", 24*time.Hour), name)
+				Expect(wait).To(Equal(maxTokenWait), name)
 			}
 		})
 	})
