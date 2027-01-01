@@ -260,6 +260,7 @@ func rateQuery(namespace, tenant string) string {
 // The gauge is 0 on a replica that counts in its own memory, by its settings or while Redis is away.
 // A replica that was replaced within the window had a bucket of its own too, so the window's replicas are counted and not only those of now.
 // Redis can also be away between two scrapes, which the gauge misses and the count of requests decided without it does not.
+// That count is compared with the one it had when the window began, as in rateQuery, and with its own first sample in the window when it had none then.
 // On a replica that has just started that count may be above 0 at the first scrape, so there it is taken as it is.
 // A replica whose policy is "closed" refuses while Redis is away and allows nothing of its own, and it has that count under this name from its start.
 func apartQuery(namespace string) string {
@@ -267,6 +268,8 @@ func apartQuery(namespace string) string {
 		`count(min_over_time(gpuaas_gateway_ratelimit_redis_available{namespace="$ns"}[$ws])) > 1 and (` +
 			`min(min_over_time(gpuaas_gateway_ratelimit_redis_available{namespace="$ns"}[$ws])` +
 			` unless ignoring(policy) last_over_time(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="$ns",policy="closed"}[$ws])) < 1` +
+			` or count(last_over_time(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="$ns",policy="local"}[$ws])` +
+			` > gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="$ns",policy="local"} offset $ws) > 0` +
 			` or sum(increase(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="$ns",policy="local"}[$ws])) > 0` +
 			` or sum(last_over_time(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="$ns",policy="local"}[$ws])` +
 			` and ignoring(policy) last_over_time(process_start_time_seconds{namespace="$ns"}[$ws]) > time() - 1.5 * $w) > 0)`)

@@ -567,7 +567,7 @@ tests:
       - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw2",pod="g1",container="gateway",policy="local"}'
         values: '0+9x40'
     promql_expr_test:
-      - expr: &countedApart 'count(min_over_time(gpuaas_gateway_ratelimit_redis_available{namespace="gw"}[120s])) > 1 and (min(min_over_time(gpuaas_gateway_ratelimit_redis_available{namespace="gw"}[120s]) unless ignoring(policy) last_over_time(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",policy="closed"}[120s])) < 1 or sum(increase(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",policy="local"}[120s])) > 0 or sum(last_over_time(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",policy="local"}[120s]) and ignoring(policy) last_over_time(process_start_time_seconds{namespace="gw"}[120s]) > time() - 1.5 * 120) > 0)'
+      - expr: &countedApart 'count(min_over_time(gpuaas_gateway_ratelimit_redis_available{namespace="gw"}[120s])) > 1 and (min(min_over_time(gpuaas_gateway_ratelimit_redis_available{namespace="gw"}[120s]) unless ignoring(policy) last_over_time(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",policy="closed"}[120s])) < 1 or count(last_over_time(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",policy="local"}[120s]) > gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",policy="local"} offset 120s) > 0 or sum(increase(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",policy="local"}[120s])) > 0 or sum(last_over_time(gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",policy="local"}[120s]) and ignoring(policy) last_over_time(process_start_time_seconds{namespace="gw"}[120s]) > time() - 1.5 * 120) > 0)'
         eval_time: 10m
         exp_samples: []
 
@@ -607,6 +607,39 @@ tests:
       - expr: *countedApart
         eval_time: 13m
         exp_samples: []
+
+  # The window begins at 10m15s and its first scrape holds the decision already.
+  - name: a replica that decided alone before the window's first scrape is apart
+    interval: 30s
+    input_series:
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g0",container="gateway"}'
+        values: '1x40'
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g1",container="gateway"}'
+        values: '1x40'
+      - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="g0",container="gateway",policy="local"}'
+        values: '0x20 5x19'
+    promql_expr_test:
+      - expr: *countedApart
+        eval_time: 12m15s
+        exp_samples: [{value: 2}]
+      - expr: *countedApart
+        eval_time: 12m45s
+        exp_samples: []
+
+  # The count was last scraped seven minutes before the window, which is too long ago to compare with.
+  - name: a replica that decides alone after many missed scrapes is apart
+    interval: 30s
+    input_series:
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g0",container="gateway"}'
+        values: '1x10 _x14 1x15'
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="g1",container="gateway"}'
+        values: '1x40'
+      - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="g0",container="gateway",policy="local"}'
+        values: '0x10 _x14 1+1x15'
+    promql_expr_test:
+      - expr: *countedApart
+        eval_time: 14m
+        exp_samples: [{value: 2}]
 
   # They have no count of decisions without Redis, because they never use it.
   - name: replicas that count in their own memory are apart, and a single one is not
