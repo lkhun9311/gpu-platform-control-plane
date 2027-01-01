@@ -198,7 +198,7 @@ class Holds(unittest.TestCase):
                 near = [w for w in watch if since - 1 <= w["t"] < since + 21]
                 first, second = near[0], near[5]
                 self.assertAlmostEqual(second["t"] - first["t"], 10)
-                return [{**w, "until": w["t"] + 9} if w is second else w for w in watch if w not in near[1:5]]
+                return [{**w, "until": w["t"] + 9} if w is second else w for w in watch if w not in near[1:5] + near[6:10]]
             return edit
         # The last one is asked in the last 15 s, and its answer says nothing of what came after the question.
         for name, since, why in (("store", RESTORED + 30, "often enough after"), ("collector", FAULT + 40, "often enough during")):
@@ -270,7 +270,8 @@ class Holds(unittest.TestCase):
         """What it holds can have come until the answer was complete."""
         c = Cell("store")
         first = c.score()["catch_up_s"]
-        c.edit["watch.jsonl"] = lambda w: [{**x, "until": x["t"] + 9} if "until" in x else x for x in w]
+        asked = RESTORED + first - 0.1
+        c.edit["watch.jsonl"] = lambda w: [{**x, "until": x["t"] + 9} if abs(x["t"] - asked) < 0.01 else x for x in w if not asked + 0.01 < x["t"] < asked + 9]
         self.assertAlmostEqual(c.score()["catch_up_s"], first + 8.9, places=1)
 
     def test_lines_that_come_after_a_first_match_move_the_catch_up(self):
@@ -683,7 +684,7 @@ class Refuses(unittest.TestCase):
             def slow(watch, end=end):
                 down = [x for x in watch if FAULT <= x["t"] <= RESTORED]
                 kept = [x | {k: x["t"] + v for k, v in end.items()} for x in down[::5]]
-                return sorted([*kept, *(x for x in watch if not FAULT <= x["t"] <= RESTORED)], key=lambda x: x["t"])
+                return sorted([*kept, *(x for x in watch if x["t"] < FAULT or x["t"] >= max(RESTORED + 0.001, kept[-1].get("until", 0)))], key=lambda x: x["t"])
             c = Cell("store")
             c.edit["watch.jsonl"] = slow
             self.no_result(c, "not asked often enough during the fault")
@@ -712,7 +713,7 @@ class Refuses(unittest.TestCase):
         for name in ("store", "collector"):
             c = Cell(name)
             asked = {"t": RESTORED - 1, "until": RESTORED + 3, "held": {"team-a": 1}, "cutoff": RESTORED - 1 - s.FRESH_S, "old": {"team-a": 1}}
-            c.edit["watch.jsonl"] = lambda w, asked=asked: sorted([*w, asked], key=lambda x: x["t"])
+            c.edit["watch.jsonl"] = lambda w, asked=asked: sorted([*(x for x in w if not asked["t"] - 0.1 < x["t"] < asked["until"]), asked], key=lambda x: x["t"])
             # It raises when the fault is judged not to have happened.
             c.score()
             asked["until"] = RESTORED - 0.5
@@ -732,8 +733,29 @@ class Refuses(unittest.TestCase):
         c.edit["watch.jsonl"] = lambda w: [{k: v for k, v in x.items() if k not in ("cutoff", "old")} for x in w]
         self.no_result(c, "did not count the old lines apart")
         c = Cell("store")
-        c.edit["watch.jsonl"] = lambda w: [{**x, "cutoff": x["t"]} if "held" in x else x for x in w]
-        self.no_result(c, "did not count the old lines apart")
+
+    # Mutations that turn this red: hold the age only to one side, only where the catch-up is read, or to the whole second.
+    def test_an_answer_that_counted_by_another_age(self):
+        for name in ("store", "healthy", "node"):
+            for off in (s.FRESH_S, 0.002, -0.002, -60):
+                with self.subTest(cell=name, off=off):
+                    c = Cell(name)
+                    c.edit["watch.jsonl"] = lambda w, off=off: [{**x, "cutoff": x["cutoff"] + off} if "held" in x else x for x in w]
+                    self.no_result(c, "did not count the old lines apart")
+        c = Cell("healthy")
+        c.edit["watch.jsonl"] = lambda w: [{**x, "t": x["t"] + 0.0004, "cutoff": round(x["t"] + 0.0004 - s.FRESH_S, 3)} if "held" in x else x for x in w]
+        c.score()
+
+    # Mutations that turn this red: let a question end after the next one began.
+    def test_two_questions_at_once(self):
+        for name in ("healthy", "collector"):
+            for end, good in ((lambda a, b: b["t"] + 0.001, False), (lambda a, b: b["t"], True)):
+                c = Cell(name)
+                c.edit["watch.jsonl"] = lambda w, end=end: [*w[:5], {**w[5], "until": end(w[5], w[6])}, *w[6:]]
+                if good:
+                    c.score()
+                else:
+                    self.no_result(c, "ended after the next one began")
 
     def test_silence_that_nobody_evaluated(self):
         for name in ("written", "newest", "missing", "silent"):

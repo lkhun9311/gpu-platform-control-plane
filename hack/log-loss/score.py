@@ -197,8 +197,14 @@ def ended(watch):
                 raise NoResult("an answer of the store counts more old lines than lines")
         if not all(finite(w[k]) for k in ("t", "cutoff", "until") if k in w) or w.get("until", w["t"]) < w["t"] or w.get("cutoff", w["t"]) > w["t"]:
             raise NoResult("a question to the store has no usable time")
+        # An answer that counted by another age than the registered one says nothing of the old lines, and the client writes the time in milliseconds.
+        if "held" in w and abs(w["cutoff"] - (w["t"] - FRESH_S)) > 0.001:
+            raise NoResult("the watch did not count the old lines apart")
     if any(b["t"] < a["t"] for a, b in zip(watch, watch[1:])):
         raise NoResult("the questions to the store are not in order")
+    # One client asks, and it waits for an answer before it asks again.
+    if any(w.get("until", w["t"]) > after["t"] for w, after in zip(watch, watch[1:])):
+        raise NoResult("a question to the store ended after the next one began")
     after = [*(w["t"] for w in watch[1:]), float("inf")]
     return [{"until": t, **w} for w, t in zip(watch, after)]
 
@@ -274,8 +280,6 @@ def catch_up(meta, lines, watch):
         raise NoResult("the store was not asked often enough after the fault")
     caught = None
     for w in looks[first:]:
-        if w["cutoff"] > w["t"] - FRESH_S + 0.001:
-            raise NoResult("the watch did not count the old lines apart")
         held, final = count(w["old"]), sum(t < w["cutoff"] for t in times.values())
         if held > final:
             raise NoResult("the store held lines that it no longer has in the end")

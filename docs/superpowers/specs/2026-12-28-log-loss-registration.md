@@ -305,3 +305,12 @@ No prediction, bound or rule of refutation is changed.
 A cell still has no result when one answer lacks a scrape of the other inside the cell.
 The change was made after the run was seen, and the run was not repeated.
 Scored again with it, the fourth run has a result in all 24 cells and no prediction is refuted.
+
+Two more rules for the watch were added after that.
+
+| First written | What it could hide | Now |
+|---|---|---|
+| The age that makes a line old was checked only after the fault, and only against one that is too short | An answer that counted by a longer age leaves out lines that had not come, and the catch-up then reads too early | Every answer counted by the registered five seconds, give or take the millisecond the client writes |
+| A question could end after the next one began | The client asks one at a time, so such a record is not its own | It has no result |
+
+Scored again with them, the fourth run is the same in every figure and verdict.
