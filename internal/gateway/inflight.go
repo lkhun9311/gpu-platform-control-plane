@@ -18,6 +18,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -203,6 +204,8 @@ type RedisInflightConfig struct {
 	// Timeout bounds one call, and is also the margin by which a holder stops before Redis would expire its lease.
 	Timeout  time.Duration
 	LeaseTTL time.Duration
+	// TLS, when set, is how every connection is made; nil speaks plaintext.
+	TLS *tls.Config
 }
 
 // Validate refuses a lease the renewal cadence could not keep alive.
@@ -333,6 +336,7 @@ func newRedisInflight(cfg RedisInflightConfig) (*redisInflight, error) {
 	client := redis.NewClient(&redis.Options{
 		Addr:         cfg.Addr,
 		Password:     cfg.Password,
+		TLSConfig:    cfg.TLS,
 		DialTimeout:  cfg.Timeout,
 		ReadTimeout:  cfg.Timeout,
 		WriteTimeout: cfg.Timeout,

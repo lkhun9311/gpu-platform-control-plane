@@ -1,0 +1,30 @@
+{
+ "case": "default",
+ "streams": 3,
+ "whole": 0,
+ "cut": 3,
+ "exit_code": "0",
+ "each": [
+  {
+   "chunks": 23,
+   "finish": null,
+   "done": false,
+   "error": "TimeoutError: timed out",
+   "ended_after_signal_s": 120.1
+  },
+  {
+   "chunks": 24,
+   "finish": null,
+   "done": false,
+   "error": "TimeoutError: timed out",
+   "ended_after_signal_s": 120.1
+  },
+  {
+   "chunks": 23,
+   "finish": null,
+   "done": false,
+   "error": "TimeoutError: timed out",
+   "ended_after_signal_s": 120.0
+  }
+ ]
+}

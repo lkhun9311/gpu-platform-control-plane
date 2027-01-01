@@ -1,0 +1,6 @@
+CustomResourceDefinition	-	gpuquotapolicies.platform.lkhun9311.github.io
+CustomResourceDefinition	-	gpusharingbenchmarks.platform.lkhun9311.github.io
+CustomResourceDefinition	-	inferencedeployments.platform.lkhun9311.github.io
+CustomResourceDefinition	-	mltrainingjobs.platform.lkhun9311.github.io
+CustomResourceDefinition	-	nodehealths.platform.lkhun9311.github.io
+CustomResourceDefinition	-	workloadruns.platform.lkhun9311.github.io

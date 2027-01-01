@@ -196,9 +196,15 @@ if [ -n "$SAMPLER_URL" ]; then
     # inside a record rather than only between them.
     while :; do
       ts=$(date -u +%s)
-      curl -fsS --max-time 2 "$SAMPLER_URL" 2>/dev/null \
-        | grep '^DCGM_FI_DEV_GPU_UTIL' | sed "s/^/$ts\t/" >> /tmp/device-util.tsv \
-        || echo -e "$ts\tSCRAPE_FAILED" >> /tmp/device-util.tsv
+      # Each step is tested before a row is written, because this script runs without pipefail and a pipeline's status
+      # was then sed's, so a failed scrape left nothing behind.
+      # A scrape cut short keeps no rows, since half a sample beside a failure would read as a whole one.
+      if curl -fsS --max-time 2 "$SAMPLER_URL" -o /tmp/scrape.txt 2>/dev/null \
+        && grep '^DCGM_FI_DEV_GPU_UTIL' /tmp/scrape.txt > /tmp/scrape-util.txt; then
+        sed "s/^/$ts\t/" /tmp/scrape-util.txt >> /tmp/device-util.tsv
+      else
+        echo -e "$ts\tSCRAPE_FAILED" >> /tmp/device-util.tsv
+      fi
       sleep 2
     done
   ) &

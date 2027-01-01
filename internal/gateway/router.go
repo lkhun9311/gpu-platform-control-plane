@@ -73,11 +73,17 @@ type BackendRef struct {
 	// that do.
 	// It decides only whether a caller's own priority is removed, never whether the tier's is injected.
 	MayPrioritySchedule bool
+	// CountsWhileRunning says the engine serving this backend is one a recorded exchange shows to send a token count on
+	// every chunk when it is asked (runningcount.go).
+	// False for any other, which may refuse a request that carries the field.
+	CountsWhileRunning bool
 	// Routing is the routing policy the InferenceDeployment's spec names, empty when it names none.
 	// It is read from the spec because the gateway alone applies it: nothing is rendered or rolled out for it.
 	Routing string
 	// ServiceConflicted is serviceConflicted, which is false for every backend a request is routed to and may become true afterwards.
 	ServiceConflicted bool
+	// Traffic is the weight the deployment declares for a release in steps, and zero for one that declares none.
+	Traffic trafficShare
 	enginePicking
 	// Engines is how many engines may answer behind this backend's Service: the larger of the replicas asked for and
 	// the replicas reported ready, so a scale-down still counts the engines that have not gone yet.
@@ -109,7 +115,9 @@ func backendRefOf(d *platformv1.InferenceDeployment) *BackendRef {
 		URL:       &url.URL{Scheme: engineScheme(d), Host: fmt.Sprintf("%s.%s.svc:%d", d.Name, d.Namespace, port)},
 		Admission: mode, MaxHold: maxHold,
 		PriorityScheduled: enginePriorityScheduled(d), MayPrioritySchedule: engineMayPrioritySchedule(d),
-		Routing: specRouting(d), Engines: servingEngines(d), ServiceConflicted: serviceConflicted(d),
+		CountsWhileRunning: engineCountsWhileRunning(d),
+		Routing:            specRouting(d), Engines: servingEngines(d), ServiceConflicted: serviceConflicted(d),
+		Traffic:       trafficOf(d),
 		enginePicking: pickingOf(d),
 	}
 }

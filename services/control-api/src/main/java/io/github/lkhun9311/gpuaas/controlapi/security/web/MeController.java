@@ -15,8 +15,9 @@ public class MeController {
      *
      * @param admin whether it sees every tenant
      * @param tenant the one tenant it is bound to; null for a caller that is bound to none
+     * @param chat whether it may chat with that tenant's models
      */
-    public record Me(boolean admin, String tenant) {}
+    public record Me(boolean admin, String tenant, boolean chat) {}
 
     private final Access access;
 
@@ -26,6 +27,6 @@ public class MeController {
 
     @GetMapping("/api/v1/me")
     public Me me(@AuthenticationPrincipal Caller caller) {
-        return new Me(access.isAdmin(caller), caller.tenant());
+        return new Me(access.isAdmin(caller), caller.tenant(), access.canChat(caller));
     }
 }

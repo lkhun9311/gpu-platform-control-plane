@@ -17,7 +17,7 @@ const (
 // A flush that failed beneath the strip writer is reported as failed to the recorder above it.
 // Mutation that turns this red: remove usageStripWriter.FlushError, so http.ResponseController takes its Flush and sees no error.
 func TestUsageStripWriterReportsAFailedFlush(t *testing.T) {
-	timing := newStreamTiming(time.Now(), "strip-flush-tenant", "strip-flush-model")
+	timing := newStreamTiming(time.Now(), "strip-flush-model")
 	rec := &statusRecorder{ResponseWriter: &usageStripWriter{ResponseWriter: failingFlusher{httptest.NewRecorder()}},
 		code: http.StatusOK, stream: timing}
 	rec.Header().Set("Content-Type", "text/event-stream")
@@ -32,7 +32,7 @@ func TestUsageStripWriterReportsAFailedFlush(t *testing.T) {
 	if !rec.firstByteAt.IsZero() {
 		t.Fatal("a failed flush was stamped as the first byte")
 	}
-	if n, _ := histSample(timeToFirstContent, "strip-flush-tenant", "strip-flush-model"); n != 0 {
+	if n, _ := histSample(timeToFirstContent, "strip-flush-model"); n != 0 {
 		t.Fatalf("content that never reached the client was observed %d time(s)", n)
 	}
 }
@@ -48,7 +48,9 @@ func stripThrough(t *testing.T, step int, parts ...string) string {
 			t.Fatalf("write %q: %d, %v", chunk, n, err)
 		}
 	}
-	w.end()
+	if err := w.end(); err != nil {
+		t.Fatal(err)
+	}
 	return rr.Body.String()
 }
 

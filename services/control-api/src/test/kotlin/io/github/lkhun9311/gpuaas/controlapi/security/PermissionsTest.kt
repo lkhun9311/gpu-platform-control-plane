@@ -92,7 +92,10 @@ class PermissionsTest : PostgresTest() {
         permissions.answer = { false }
         assertThat(rest()).isEqualTo(403)
         assertThat(rpc()).isEqualTo(Status.Code.PERMISSION_DENIED)
-        assertThat(permissions.asked).hasSize(4).containsOnly(listOf(Verb.GET, Resource.USAGE, "team-a"))
+        // Who may read comes first, and then whether the answer goes out whole; a refused call asks only the first.
+        val mayRead = listOf(Verb.GET, Resource.USAGE, "team-a")
+        val whole = listOf(Verb.GET, Resource.USAGE, null)
+        assertThat(permissions.asked).containsExactly(mayRead, whole, mayRead, whole, mayRead, mayRead)
     }
 
     @Test

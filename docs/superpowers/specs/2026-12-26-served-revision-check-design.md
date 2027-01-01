@@ -248,7 +248,7 @@ That is on purpose, and it is the one change an existing client notices.
   caught.
 - Several deployments can serve one model; the check covers the released one and says nothing about the share of requests
   it gets.
-- `engine.triton` has no grammar here and its `modelRevision` is not part of a release, so a Triton replica is `UNVERIFIED`.
+- Triton's evidence is a file and not a command line; `2026-12-28-triton-served-revision-design.md` has its rows and limits.
 - On the KServe backend the Pod's arguments are written by KServe; the comparison was not run there.
 - `CreateRelease` still accepts a release on a deployment that is Ready and unverified; rollback targets proven healthy are
   #1016.

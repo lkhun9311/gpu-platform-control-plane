@@ -10,12 +10,15 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.toOffsetDateTime
 import io.github.lkhun9311.gpuaas.controlapi.grpc.toTimestamp
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.TenantUsageQuery
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.Settlements
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.SourceRegistry
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.UsageRecordReader
 import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayUsageClient
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePosition
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePuller
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageRecord as LedgerRow
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageService
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsageSources
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageWindow
 import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcProperties
@@ -77,6 +80,8 @@ class UsageGrpcTest : PostgresTest() {
     @Autowired lateinit var usage: TenantUsageQuery
     @Autowired lateinit var calls: DomainCalls
     @Autowired lateinit var marks: IngestMarks
+    @Autowired lateinit var settlements: Settlements
+    @Autowired lateinit var registry: SourceRegistry
     @Autowired lateinit var jdbc: JdbcClient
     @Autowired lateinit var puller: UsagePuller
     @Autowired lateinit var gatewayClient: GatewayUsageClient
@@ -90,6 +95,8 @@ class UsageGrpcTest : PostgresTest() {
 
     @BeforeEach
     fun start() {
+        // The suite shares one database, and a source another test met would hold every window here.
+        jdbc.sql("DELETE FROM usage_sources").update()
         tx.executeWithoutResult { tenants.create(ROOT, tenant, tenant) }
         if (tenants.find("team-b").isEmpty) {
             tx.executeWithoutResult { tenants.create(ROOT, "team-b", "team-b") }
@@ -358,6 +365,23 @@ class UsageGrpcTest : PostgresTest() {
     }
 
     /**
+     * The use cases join the call's transaction, so the isolation level a use case asks for itself is not applied
+     * there, and the call's own level is what its statements run at.
+     *
+     * Mutation that turns this red: build the template of the gRPC calls without an isolation level.
+     */
+    @Test
+    fun `a call on the gRPC port reads from one snapshot`() {
+        val seen = runBlocking {
+            calls.run {
+                jdbc.sql("SHOW transaction_isolation").query(String::class.java).single() to
+                    jdbc.sql("SHOW transaction_read_only").query(String::class.java).single()
+            }
+        }
+        assertThat(seen).isEqualTo("repeatable read" to "on")
+    }
+
+    /**
      * A window that overlaps a gap is complete only up to the gap's start, so billing, which refuses to finalize a
      * window whose ingested-through time is before its end, keeps that invoice open; a window clear of every gap keeps
      * the plain mark.
@@ -387,9 +411,9 @@ class UsageGrpcTest : PostgresTest() {
         val p = ControlApiProperties(
             listOf(),
             ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),
-            ControlApiProperties.Usage(sources.map { ControlApiProperties.Source(it, "http://unused.invalid", "/unused") }, Duration.ofHours(1), 100),
+            ControlApiProperties.Usage(sources.map { ControlApiProperties.Source(it, "http://unused.invalid", "/unused") }, listOf(), Duration.ofHours(1), 100),
         )
-        return UsageService(tenants, ledger, puller, gatewayClient, p, reader, marks)
+        return UsageService(tenants, ledger, puller, gatewayClient, UsageSources(p, registry) { setOf() }, reader, marks, settlements)
     }
 
     private fun streamOf(t: String) = streamUsageRecordsRequest {
@@ -436,6 +460,89 @@ class UsageGrpcTest : PostgresTest() {
                 .with(httpBasic("root", "root-pw")),
         ).andReturn().response.status
         assertThat(rest).isEqualTo(400)
+    }
+
+    private fun restStatus(from: OffsetDateTime, to: OffsetDateTime): Int = mvc.perform(
+        get("/api/v1/tenants/$tenant/usage").param("from", from.toString()).param("to", to.toString())
+            .with(httpBasic("root", "root-pw")),
+    ).andReturn().response.status
+
+    private fun rowsBetween(from: OffsetDateTime, to: OffsetDateTime) = runBlocking {
+        val request = streamUsageRecordsRequest {
+            tenantId = tenant
+            window = window {
+                this.from = from.toTimestamp()
+                this.to = to.toTimestamp()
+            }
+        }
+        stub.streamUsageRecords(request, signedIn("root")).toList()
+    }
+
+    private fun totalsBetween(from: OffsetDateTime, to: OffsetDateTime) = runBlocking {
+        val request = getTenantUsageRequest {
+            tenantId = tenant
+            window = window {
+                this.from = from.toTimestamp()
+                this.to = to.toTimestamp()
+            }
+        }
+        stub.getTenantUsage(request, signedIn("root"))
+    }
+
+    /**
+     * Postgres rounds a bound to the microsecond, so a window that starts 100 ns after a row would count that row.
+     *
+     * Mutation that turns this red: drop the check in UsageWindow.
+     */
+    @Test
+    fun aWindowFinerThanAMicrosecondIsRefusedOnBothFrontEnds() {
+        // Two rows, both ending at T0.
+        append(2, priced = false)
+        val hourBefore = T0.minusHours(1)
+        val hourAfter = T0.plusHours(1)
+        for ((from, to) in listOf(T0.plusNanos(100) to hourAfter, hourBefore to T0.plusNanos(100))) {
+            assertThat(restStatus(from, to)).describedAs("REST $from $to").isEqualTo(400)
+            assertCode(statusOf { totalsBetween(from, to) }, Status.Code.INVALID_ARGUMENT)
+            assertCode(statusOf { rowsBetween(from, to) }, Status.Code.INVALID_ARGUMENT)
+        }
+        // The exact microsecond is answered, and answered right: the start is in the window and the end is not.
+        val next = T0.plusNanos(1_000)
+        for ((window, rows) in listOf((T0 to hourAfter) to 2, (next to hourAfter) to 0, (hourBefore to T0) to 0, (hourBefore to next) to 2)) {
+            assertThat(restStatus(window.first, window.second)).isEqualTo(200)
+            assertThat(totalsBetween(window.first, window.second).requests).describedAs("$window").isEqualTo(rows.toLong())
+            assertThat(rowsBetween(window.first, window.second)).hasSize(rows)
+        }
+    }
+
+    /**
+     * The caller did not choose the clock's digits, so a bound this service makes is cut to what the database keeps.
+     *
+     * Mutation that turns this red: take the time as the clock gives it.
+     */
+    @Test
+    fun aWindowTheServiceMakesIsWholeMicroseconds() {
+        // The clock ends on a whole microsecond one time in a thousand, so one answer could be right by chance.
+        repeat(5) {
+            val u = usage.usage(tenant, null, null)
+            assertThat(listOf(u.from().nano % 1_000, u.to().nano % 1_000)).containsOnly(0)
+        }
+    }
+
+    /**
+     * A finer resume position would be rounded to another place in the order, so rows would be sent twice or left out.
+     *
+     * Mutation that turns this red: drop the check in UsagePosition.
+     */
+    @Test
+    fun aPositionFinerThanAMicrosecondIsInvalidArgument() {
+        append(4, priced = false)
+        fun after(at: OffsetDateTime) = streamOf(tenant).toBuilder()
+            .setAfter(StreamPosition.newBuilder().setEndedAt(at.toTimestamp())).build()
+        val status = statusOf { runBlocking { stub.streamUsageRecords(after(T0.plusNanos(100)), signedIn("root")).toList() } }
+        assertCode(status, Status.Code.INVALID_ARGUMENT)
+        // Rows three and four end a second after the first two.
+        val rest = runBlocking { stub.streamUsageRecords(after(T0.plusNanos(1_000)), signedIn("root")).toList() }
+        assertThat(rest).hasSize(2)
     }
 
     /** Nanos of a whole second or more are refused, not carried into the seconds as if the caller meant them. */

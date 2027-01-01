@@ -1,0 +1,12 @@
+# The driver of releases in weighted steps and the rights it adds to the release identity.
+#
+# Not composed by config/default: it is applied where the release API runs, after config/policy, whose binding names the same identity.
+# The image is built from Dockerfile.platformctl and set here, the way config/gateway sets its own.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- driver.yaml
+images:
+- name: platformctl
+  newName: platformctl
+  newTag: latest

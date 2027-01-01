@@ -47,7 +47,7 @@ service UsageService {
 }
 
 // An unset `to` is now and an unset `from` is a day before `to`, as in the REST API.
-// A window longer than 31 days is INVALID_ARGUMENT.
+// A window longer than 31 days is INVALID_ARGUMENT, and so is a bound finer than a microsecond, which the ledger would round.
 message Window {
   google.protobuf.Timestamp from = 1;
   google.protobuf.Timestamp to = 2;
@@ -77,6 +77,40 @@ message TenantUsage {
   // A total over a window ending after it may still grow, so a caller that must not undercount waits until it passes
   // the window's end.
   google.protobuf.Timestamp ingested_through = 8;
+  // The time ingested_through would have if the gaps that `settlements` name counted as complete.
+  // It is a decision and not evidence, so it is a field of its own: a caller that reads only ingested_through still sees
+  // the gap, and one that relies on this time has to say which settlements it relied on.
+  // Unset when no settled gap holds ingested_through back.
+  google.protobuf.Timestamp settled_through = 9;
+  // The decisions made for exactly this tenant and window: every one settled_through needs, and every one about requests
+  // without an engine count.
+  repeated UsageSettlement settlements = 10;
+}
+
+// An administrator's decision on usage the ledger cannot establish, for one tenant and one window.
+// It is written once and never changed.
+// A caller bound to a tenant gets it without id, reason and the gap's source and key, which are the platform's records.
+message UsageSettlement {
+  int64 id = 1;
+  // What was decided on; a caller that does not know the case must not rely on the decision.
+  oneof subject {
+    SettledGap gap = 2;
+    // How many served requests without an engine token count the decision covers.
+    // It covers that many and no other number, so a request that arrives later is not covered unseen.
+    int64 uncounted_requests = 3;
+  }
+  // A decimal string, never negative: what to add to the tenant's bill.
+  string adjustment = 4;
+  // The adjustment's unit; USD is the only one today.
+  string unit = 5;
+  string reason = 6;
+  google.protobuf.Timestamp settled_at = 7;
+}
+
+// The gap of one gateway's ledger, by the key the control API recorded it under.
+message SettledGap {
+  string source = 1;
+  string key = 2;
 }
 
 message StreamUsageRecordsRequest {
@@ -91,7 +125,7 @@ message StreamUsageRecordsRequest {
 
 // A place in StreamUsageRecords' (ended_at, entry_id) order: the ended_at and entry_id of the last row read.
 message StreamPosition {
-  // Required when the position is set.
+  // Required when the position is set, and never finer than a microsecond.
   google.protobuf.Timestamp ended_at = 1;
   // An empty id sorts before every id, so it positions before every row that ended at ended_at.
   string entry_id = 2;
@@ -99,6 +133,7 @@ message StreamPosition {
 
 message UsageRecord {
   string entry_id = 1;
+  // The gateway the row was read from; empty for a caller bound to a tenant.
   string source = 2;
   string request_id = 3;
   string model = 4;
@@ -131,7 +166,7 @@ message UsageRecord {
 // Each of them is announced in the audit log before it is sent, so they are UNAVAILABLE while that cannot be written.
 // docs/superpowers/specs/2026-12-16-grpc-model-release-design.md gives the reasons and the rejected alternatives.
 service ModelReleaseService {
-  // Writes the release into spec.model.storageUri, and into spec.image and spec.engine.vllm.modelRevision when set.
+  // Writes the release into spec.model.storageUri, and into spec.image and the modelRevision of spec.engine's vllm or triton block when set.
   // The release it replaces is kept on the object as the rollback target.
   // FAILED_PRECONDITION while the deployment is not Ready at its current generation, so a release never stacks on an
   // unfinished one; ALREADY_EXISTS when the spec already serves it; ABORTED when the object changed while being written, or
@@ -303,7 +338,7 @@ message ServedReplica {
   string reason = 4;
   // The address the engine says it loaded; empty when it does not say.
   string storage_uri = 5;
-  // The revision the engine says it loaded, or the one its command line pins when the engine reports none, as vLLM does.
+  // The revision the engine says it loaded, or the one its command line (vLLM) or its model.json (Triton) pins when the engine reports none.
   string model_revision = 6;
   string image = 7;
   // The image ID the kubelet reports, which is recorded and not compared: a release names an image and not its ID.

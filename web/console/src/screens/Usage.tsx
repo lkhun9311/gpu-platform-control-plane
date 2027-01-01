@@ -2,28 +2,37 @@ import { useState } from "react";
 import type { ConsoleApi } from "../api/client";
 import type { TenantUsage, UsageReport } from "../api/types";
 import {
+  Choice,
   EmptyState,
   ErrorState,
+  Facts,
   KpiRow,
   LoadingState,
   PageHeader,
   SourceBadge,
+  SourceLine,
   StatusPill,
   Term,
   Updated,
   fmtCompact,
   fmtInt,
+  fmtSeconds,
+  fmtSmallUsd,
   useViewToggle,
 } from "../components/common";
+import { ShareBar } from "../components/ShareBar";
 import { TokenChart } from "../components/TokenChart";
+import { fmtWhen } from "../time";
 import { usePoll } from "../usePoll";
+import { Cut } from "../components/Reading";
+import { useRequestUsage } from "../useRequestUsage";
 
 export const USAGE_POLL_MS = 60000;
 
 const WINDOWS = [
-  { label: "1h", ms: 3600e3 },
-  { label: "24h", ms: 24 * 3600e3 },
-  { label: "7d", ms: 7 * 24 * 3600e3 },
+  { id: "1h", text: "1h", ms: 3600e3 },
+  { id: "24h", text: "24h", ms: 24 * 3600e3 },
+  { id: "7d", text: "7d", ms: 7 * 24 * 3600e3 },
 ] as const;
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
@@ -60,13 +69,13 @@ function Table({ tenants }: { tenants: TenantUsage[] }) {
         <thead>
           <tr>
             <th scope="col">Tenant</th>
-            <th scope="col">Requests</th>
-            <th scope="col">Input tokens</th>
-            <th scope="col">Output tokens</th>
-            <th scope="col">
+            <th scope="col" className="num">Requests</th>
+            <th scope="col" className="num">Input tokens</th>
+            <th scope="col" className="num">Output tokens</th>
+            <th scope="col" className="num">
               <Term k="tokenCoverage" />
             </th>
-            <th scope="col">Cost (USD)</th>
+            <th scope="col" className="num">Cost (USD)</th>
           </tr>
         </thead>
         <tbody>
@@ -92,6 +101,19 @@ function Table({ tenants }: { tenants: TenantUsage[] }) {
   );
 }
 
+// CostShares names the tenants whose cost is not known and gives them no share, because a share of nothing would read as free.
+function CostShares({ tenants, total }: { tenants: TenantUsage[]; total: string }) {
+  const unknown = tenants.filter((t) => t.costUSD === null).map((t) => t.tenant);
+  return (
+    <ShareBar
+      label="Cost per tenant"
+      shares={tenants.flatMap((t) => (t.costUSD === null ? [] : [{ name: t.tenant, value: t.costUSD, text: usd.format(t.costUSD) }]))}
+      total={total}
+      note={unknown.length > 0 && `Left out, because no price is set for them: ${unknown.join(", ")}.`}
+    />
+  );
+}
+
 function totals(r: UsageReport) {
   const sum = (f: (t: TenantUsage) => number) => r.tenants.reduce((a, t) => a + f(t), 0);
   const requests = sum((t) => t.requests);
@@ -108,7 +130,10 @@ function totals(r: UsageReport) {
   };
 }
 
-function Report({ api, windowMs, windowLabel }: { api: ConsoleApi; windowMs: number; windowLabel: string }) {
+// requestId is the one request a link asked for, if any.
+export function Usage({ api, requestId }: { api: ConsoleApi; requestId?: string }) {
+  const [win, setWin] = useState<(typeof WINDOWS)[number]>(WINDOWS[1]);
+  const { ms: windowMs, text: windowLabel } = win;
   const [asTable, toggle] = useViewToggle();
   const poll = usePoll(
     (signal) => {
@@ -122,12 +147,14 @@ function Report({ api, windowMs, windowLabel }: { api: ConsoleApi; windowMs: num
   const t = report ? totals(report) : undefined;
   const missingPrices = (t?.unpricedRecords ?? 0) > 0;
   return (
-    <div className="stack" data-state={report ? "ready" : "loading"}>
-      <div className="toolbar">
-        <SourceBadge source={poll.data?.source} />
+    <section aria-labelledby="usage-h" data-state={report ? "ready" : "loading"}>
+      <PageHeader id="usage-h" title="Usage and cost" headline="What each tenant used, counted request by request at the gateway.">
+        <Choice legend="Window" options={WINDOWS} value={win.id} onChange={(id) => setWin(WINDOWS.find((w) => w.id === id) ?? WINDOWS[1])} />
         <Updated at={poll.updatedAt} loading={poll.loading} onRefresh={poll.refresh} />
-      </div>
-      {poll.error && <ErrorState error={poll.error} stale={report !== undefined} onRetry={poll.refresh} />}
+      </PageHeader>
+      {requestId && <OneRequest key={requestId} api={api} requestId={requestId} />}
+      <SourceBadge source={poll.data?.source} />
+      {poll.error && <ErrorState error={poll.error} staleSince={poll.updatedAt} onRetry={poll.refresh} />}
       {report === undefined && poll.loading && <LoadingState label="Loading the usage report" />}
       {report && t && (
         <>
@@ -160,15 +187,23 @@ function Report({ api, windowMs, windowLabel }: { api: ConsoleApi; windowMs: num
               gateway started, so every total here is short by those requests.
             </p>
           )}
+          {t.cost !== null && report.tenants.length > 1 && (
+            <div className="panel">
+              <div className="panel-head">
+                <h2>{missingPrices ? "Cost per tenant, partial" : "Cost per tenant"}</h2>
+              </div>
+              <CostShares tenants={report.tenants} total={usd.format(t.cost)} />
+            </div>
+          )}
           {report.tenants.length === 0 ? (
             <EmptyState title="No requests in this window">
-              The ledger recorded no request between {new Date(report.from).toLocaleString()} and{" "}
-              {new Date(report.to).toLocaleString()}.
+              The ledger recorded no request between {fmtWhen(report.from)} and{" "}
+              {fmtWhen(report.to)}.
             </EmptyState>
           ) : (
             <div className="panel">
               <div className="panel-head">
-                <h3>Tokens per tenant</h3>
+                <h2>Tokens per tenant</h2>
                 {toggle}
               </div>
               {asTable ? <Table tenants={report.tenants} /> : <TokenChart tenants={report.tenants} />}
@@ -177,28 +212,53 @@ function Report({ api, windowMs, windowLabel }: { api: ConsoleApi; windowMs: num
               </p>
             </div>
           )}
+          <SourceLine source={poll.data?.source} />
         </>
       )}
-    </div>
+    </section>
   );
 }
 
-export function Usage({ api }: { api: ConsoleApi }) {
-  const [win, setWin] = useState<(typeof WINDOWS)[number]>(WINDOWS[1]);
+// OneRequest is where a reply's link leads: every time the ledger counted that request id.
+function OneRequest({ api, requestId }: { api: ConsoleApi; requestId: string }) {
+  const { state, again } = useRequestUsage(api, requestId);
   return (
-    <section aria-labelledby="usage-h">
-      <PageHeader title="Usage" headline="How much each tenant used, counted request by request at the gateway.">
-        <fieldset className="segmented">
-          <legend className="visually-hidden">Window</legend>
-          {WINDOWS.map((w) => (
-            <label key={w.label}>
-              <input type="radio" name="usage-window" checked={win.ms === w.ms} onChange={() => setWin(w)} />
-              {w.label}
-            </label>
-          ))}
-        </fieldset>
-      </PageHeader>
-      <Report api={api} windowMs={win.ms} windowLabel={win.label} />
-    </section>
+    <div className="panel">
+      <div className="panel-head">
+        <h2>One request</h2>
+        <a href="#/usage">Close</a>
+      </div>
+      <p className="sub mono">{requestId}</p>
+      {state.kind === "waiting" && <p role="status">Looking for its usage record…</p>}
+      {state.kind === "missing" && (
+        <EmptyState title="No usage record of this request">
+          The ledger&apos;s copy is a few seconds behind the gateway, and a record can be lost.{" "}
+          <button type="button" className="link" onClick={again}>
+            Check again
+          </button>
+        </EmptyState>
+      )}
+      {state.kind === "error" && <ErrorState error={state.error} onRetry={again} />}
+      {state.kind === "found" &&
+        state.usage.records.map((r) => (
+          <Facts
+            key={r.id}
+            items={[
+              { label: "Outcome", value: r.outcome.replaceAll("_", " "), hint: `HTTP ${r.status}` },
+              { label: "Model", value: r.model },
+              { label: "Input tokens", value: r.inputTokens === null ? "not counted" : fmtInt(r.inputTokens) },
+              { label: "Output tokens", value: r.outputTokens === null ? "not counted" : fmtInt(r.outputTokens) },
+              { label: "Cost", value: r.costUSD === null ? "no price" : fmtSmallUsd(r.costUSD), hint: "at the model's price then, not an invoice" },
+              {
+                label: "At the gateway",
+                value: fmtSeconds((Date.parse(r.endedAt) - Date.parse(r.startedAt)) / 1000),
+                hint: `from ${fmtWhen(r.startedAt)}`,
+              },
+              ...(r.traceId ? [{ label: "Trace", value: <span className="mono">{r.traceId}</span> }] : []),
+            ]}
+          />
+        ))}
+      <Cut when={state.kind === "found" && state.usage.truncated} what="records of this request" />
+    </div>
   );
 }

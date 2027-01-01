@@ -1,0 +1,39 @@
+body:not(#\9){
+	--color-white-v6y4fc:#ffffff;
+	--color-background-container-content-mjfil9:#ffffff;
+	--color-background-layout-main-y4565g:#ffffff;
+	--font-size-body-m-tq5a14:16px;
+	--font-size-body-s-89y7qg:14px;
+	--line-height-body-m-5xw6xo:24px;
+	--line-height-body-s-gako33:20px;
+}
+@media not print {.awsui-dark-mode.awsui-dark-mode:not(#\9){
+	--color-background-container-content-mjfil9:#141a22;
+	--color-background-layout-main-y4565g:#0b0f14;
+}}
+.awsui-context-top-navigation.awsui-context-top-navigation:not(#\9){
+	--color-background-container-content-mjfil9:var(--color-neutral-850-d1tdt7);
+	--color-background-layout-main-y4565g:var(--color-neutral-850-d1tdt7);
+}
+.awsui-context-content-header.awsui-context-content-header:not(#\9){
+	--color-background-container-content-mjfil9:var(--color-neutral-850-d1tdt7);
+	--color-background-layout-main-y4565g:var(--color-neutral-950-qa1l7j);
+}
+.awsui-context-app-layout-toolbar.awsui-context-app-layout-toolbar:not(#\9){
+	--color-background-layout-main-y4565g:var(--color-neutral-50-rcv7d5);
+}
+.awsui-context-flashbar.awsui-context-flashbar:not(#\9):where(:not(.awsui-one-theme):not(.awsui-one-theme *)),.awsui-context-flashbar-warning.awsui-context-flashbar-warning:not(#\9):where(:not(.awsui-one-theme):not(.awsui-one-theme *)),.awsui-context-alert.awsui-context-alert:not(#\9):where(:not(.awsui-one-theme):not(.awsui-one-theme *)){
+	--color-background-container-content-mjfil9:var(--color-white-v6y4fc);
+	--color-background-layout-main-y4565g:var(--color-white-v6y4fc);
+}
+.awsui-context-content-header.awsui-context-content-header .awsui-context-alert:not(#\9):where(:not(.awsui-one-theme):not(.awsui-one-theme *)){
+	--color-background-container-content-mjfil9:var(--color-neutral-850-d1tdt7);
+	--color-background-layout-main-y4565g:var(--color-neutral-850-d1tdt7);
+}
+@media not print {.awsui-dark-mode.awsui-dark-mode .awsui-context-app-layout-toolbar:not(#\9),.awsui-context-app-layout-toolbar.awsui-context-app-layout-toolbar.awsui-dark-mode:not(#\9){
+	--color-background-layout-main-y4565g:var(--color-neutral-900-6ecnwi);
+}}
+@media not print {.awsui-dark-mode.awsui-dark-mode .awsui-context-flashbar:not(#\9):where(:not(.awsui-one-theme):not(.awsui-one-theme *)),.awsui-context-flashbar.awsui-context-flashbar:not(#\9):where(:not(.awsui-one-theme):not(.awsui-one-theme *)).awsui-dark-mode,.awsui-dark-mode.awsui-dark-mode .awsui-context-flashbar-warning:not(#\9):where(:not(.awsui-one-theme):not(.awsui-one-theme *)),.awsui-context-flashbar-warning.awsui-context-flashbar-warning:not(#\9):where(:not(.awsui-one-theme):not(.awsui-one-theme *)).awsui-dark-mode,.awsui-dark-mode.awsui-dark-mode .awsui-context-alert:not(#\9):where(:not(.awsui-one-theme):not(.awsui-one-theme *)),.awsui-context-alert.awsui-context-alert:not(#\9):where(:not(.awsui-one-theme):not(.awsui-one-theme *)).awsui-dark-mode{
+	--color-background-container-content-mjfil9:var(--color-neutral-850-d1tdt7);
+	--color-background-layout-main-y4565g:var(--color-neutral-850-d1tdt7);
+}}

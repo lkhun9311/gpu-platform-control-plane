@@ -1,0 +1,827 @@
+
+===== 0. provenance (04:31:24) =====
+commit=322bbcc21c8733d4dd4dd7d8482301cc812fb4e7
+target=kind run_id=c61f7578 n=200 c=8 cells=baseline dup-id redelivery api-restart ingest-lag mixed-late batch-kill engine-cut client-cancel gw-replaced gw-killed after-gap
+engine=CPU stub (stub://profile?tokens=32&ttft-ms=5&itl-ms=2&usage=request; long streams stub://profile?tokens=2000&ttft-ms=5&itl-ms=10&eos-after=60&usage=request), no GPU
+other_kind_clusters=platform 
+mem_available_kib=24845228
+
+===== 1. jars and images (tag billing-e2e) (04:31:24) =====
+> Task :checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :protobufDummy UP-TO-DATE
+> Task :extractIncludeProto
+> Task :extractProto
+> Task :generateProto
+> Task :processProtoResources
+> Task :processResources
+> Task :copyOtelAgent
+
+> Task :compileKotlin
+w: file://~/workspace/temp/runs/gpu-invoice/services/control-api/src/main/kotlin/io/github/lkhun9311/gpuaas/controlapi/grpc/DomainCalls.kt:67:27 Unchecked cast of 'T? (of fun <T> run)' to 'T (of fun <T> run)'.
+
+> Task :compileJava
+> Task :classes
+> Task :resolveMainClassName
+> Task :bootJar
+
+[Incubating] Problems report is available at: file://~/workspace/temp/runs/gpu-invoice/services/control-api/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.8.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 20s
+10 actionable tasks: 10 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.8.0/userguide/configuration_cache_enabling.html
+> Task :checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :protobufDummy UP-TO-DATE
+> Task :extractIncludeProto UP-TO-DATE
+> Task :extractProto UP-TO-DATE
+> Task :generateProto UP-TO-DATE
+> Task :compileKotlin UP-TO-DATE
+> Task :compileJava UP-TO-DATE
+> Task :processProtoResources UP-TO-DATE
+> Task :processResources UP-TO-DATE
+> Task :classes UP-TO-DATE
+> Task :copyOtelAgent
+> Task :resolveMainClassName
+> Task :bootJar
+
+[Incubating] Problems report is available at: file://~/workspace/temp/runs/gpu-invoice/services/billing/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.8.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 1s
+10 actionable tasks: 3 executed, 7 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.8.0/userguide/configuration_cache_enabling.html
+Total reclaimed space: 0B
++ docker build --cpuset-cpus 16-31 --build-arg TARGETARCH=amd64 -t controller:billing-e2e -f Dockerfile .
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  5.341MB
+Step 1/15 : FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS builder
+ ---> 69a66737734b
+Step 2/15 : LABEL gpuaas.build-stage=1
+ ---> Running in 8ffb233e2b92
+ ---> Removed intermediate container 8ffb233e2b92
+ ---> c8a1d73a9316
+Step 3/15 : ARG TARGETOS
+ ---> Running in 035b70650307
+ ---> Removed intermediate container 035b70650307
+ ---> 75bdd555dd84
+Step 4/15 : ARG TARGETARCH
+ ---> Running in 992952b3de59
+ ---> Removed intermediate container 992952b3de59
+ ---> c28b9835ed38
+Step 5/15 : WORKDIR /workspace
+ ---> Running in d8433b94c453
+ ---> Removed intermediate container d8433b94c453
+ ---> 3e7a6895b681
+Step 6/15 : COPY go.mod go.mod
+ ---> 8d4829454422
+Step 7/15 : COPY go.sum go.sum
+ ---> 371cb598034f
+Step 8/15 : RUN go mod download
+ ---> Running in 3f132d6dd4a5
+ ---> Removed intermediate container 3f132d6dd4a5
+ ---> 55d4440fd384
+Step 9/15 : COPY . .
+ ---> 25732aa65f03
+Step 10/15 : RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o manager cmd/main.go
+ ---> Running in c2482b38dea3
+ ---> Removed intermediate container c2482b38dea3
+ ---> 224d9d58b3ab
+Step 11/15 : FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+ ---> 8ce6dd87e982
+Step 12/15 : WORKDIR /
+ ---> Using cache
+ ---> 3cc9076cc6fc
+Step 13/15 : COPY --from=builder /workspace/manager .
+ ---> 72cfbb5bc752
+Step 14/15 : USER 65532:65532
+ ---> Running in 810119b8ea48
+ ---> Removed intermediate container 810119b8ea48
+ ---> 61dbad010f96
+Step 15/15 : ENTRYPOINT ["/manager"]
+ ---> Running in be0350f6300f
+ ---> Removed intermediate container be0350f6300f
+ ---> 15b239a2e016
+Successfully built 15b239a2e016
+Successfully tagged controller:billing-e2e
++ docker build --cpuset-cpus 16-31 --build-arg TARGETARCH=amd64 -t gateway:billing-e2e -f Dockerfile.gateway .
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  5.341MB
+Step 1/15 : FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS builder
+ ---> 69a66737734b
+Step 2/15 : LABEL gpuaas.build-stage=1
+ ---> Using cache
+ ---> c8a1d73a9316
+Step 3/15 : ARG TARGETOS
+ ---> Using cache
+ ---> 75bdd555dd84
+Step 4/15 : ARG TARGETARCH
+ ---> Using cache
+ ---> c28b9835ed38
+Step 5/15 : WORKDIR /workspace
+ ---> Using cache
+ ---> 3e7a6895b681
+Step 6/15 : COPY go.mod go.mod
+ ---> Using cache
+ ---> 8d4829454422
+Step 7/15 : COPY go.sum go.sum
+ ---> Using cache
+ ---> 371cb598034f
+Step 8/15 : RUN go mod download
+ ---> Using cache
+ ---> 55d4440fd384
+Step 9/15 : COPY . .
+ ---> Using cache
+ ---> 25732aa65f03
+Step 10/15 : RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o gateway ./cmd/gateway
+ ---> Running in 6451e053b7d7
+ ---> Removed intermediate container 6451e053b7d7
+ ---> b9b86e85df4a
+Step 11/15 : FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+ ---> 8ce6dd87e982
+Step 12/15 : WORKDIR /
+ ---> Using cache
+ ---> 3cc9076cc6fc
+Step 13/15 : COPY --from=builder /workspace/gateway .
+ ---> 16b53d76159f
+Step 14/15 : USER 65532:65532
+ ---> Running in ff154b57a257
+ ---> Removed intermediate container ff154b57a257
+ ---> 77189fdf0b44
+Step 15/15 : ENTRYPOINT ["/gateway"]
+ ---> Running in e6a60066d3df
+ ---> Removed intermediate container e6a60066d3df
+ ---> 64deb3de9df7
+Successfully built 64deb3de9df7
+Successfully tagged gateway:billing-e2e
++ docker build --cpuset-cpus 16-31 --build-arg TARGETARCH=amd64 -t benchharness:billing-e2e -f Dockerfile.benchharness .
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  5.341MB
+Step 1/15 : FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS builder
+ ---> 69a66737734b
+Step 2/15 : LABEL gpuaas.build-stage=1
+ ---> Using cache
+ ---> c8a1d73a9316
+Step 3/15 : ARG TARGETOS
+ ---> Using cache
+ ---> 75bdd555dd84
+Step 4/15 : ARG TARGETARCH
+ ---> Using cache
+ ---> c28b9835ed38
+Step 5/15 : WORKDIR /workspace
+ ---> Using cache
+ ---> 3e7a6895b681
+Step 6/15 : COPY go.mod go.mod
+ ---> Using cache
+ ---> 8d4829454422
+Step 7/15 : COPY go.sum go.sum
+ ---> Using cache
+ ---> 371cb598034f
+Step 8/15 : RUN go mod download
+ ---> Using cache
+ ---> 55d4440fd384
+Step 9/15 : COPY . .
+ ---> Using cache
+ ---> 25732aa65f03
+Step 10/15 : RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o benchharness ./cmd/benchharness
+ ---> Running in e6798a998406
+ ---> Removed intermediate container e6798a998406
+ ---> 5226d1e45d1c
+Step 11/15 : FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+ ---> 8ce6dd87e982
+Step 12/15 : WORKDIR /
+ ---> Using cache
+ ---> 3cc9076cc6fc
+Step 13/15 : COPY --from=builder /workspace/benchharness .
+ ---> 44b19ab21d6c
+Step 14/15 : USER 65532:65532
+ ---> Running in d448b6a74a66
+ ---> Removed intermediate container d448b6a74a66
+ ---> f28709249457
+Step 15/15 : ENTRYPOINT ["/benchharness", "stub-serve"]
+ ---> Running in 1882a88c42f6
+ ---> Removed intermediate container 1882a88c42f6
+ ---> e6b28450ef5c
+Successfully built e6b28450ef5c
+Successfully tagged benchharness:billing-e2e
++ docker build --cpuset-cpus 16-31 --build-arg TARGETARCH=amd64 -t control-api:billing-e2e services/control-api
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  124.8MB
+Step 1/7 : FROM eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b
+ ---> 29a28010cbba
+Step 2/7 : RUN useradd --system --uid 65532 control-api
+ ---> Using cache
+ ---> a31b67821241
+Step 3/7 : COPY build/libs/control-api-0.1.0.jar /app/control-api.jar
+ ---> Using cache
+ ---> d26b5cd5a3c7
+Step 4/7 : COPY build/otel/opentelemetry-javaagent.jar /app/otel/opentelemetry-javaagent.jar
+ ---> Using cache
+ ---> 150ac9d831bc
+Step 5/7 : USER 65532
+ ---> Using cache
+ ---> f0d526f8b25c
+Step 6/7 : EXPOSE 8080 9090
+ ---> Using cache
+ ---> 816e5502c36a
+Step 7/7 : ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/control-api.jar"]
+ ---> Using cache
+ ---> 731a687c1f95
+[Warning] One or more build-args [TARGETARCH] were not consumed
+Successfully built 731a687c1f95
+Successfully tagged control-api:billing-e2e
++ docker build --cpuset-cpus 16-31 --build-arg TARGETARCH=amd64 -t billing:billing-e2e services/billing
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  102.3MB
+Step 1/7 : FROM eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b
+ ---> 29a28010cbba
+Step 2/7 : RUN useradd --system --uid 65532 billing
+ ---> Using cache
+ ---> f0342f859349
+Step 3/7 : COPY build/libs/billing-0.1.0.jar /app/billing.jar
+ ---> 53e486809b42
+Step 4/7 : COPY build/otel/opentelemetry-javaagent.jar /app/otel/opentelemetry-javaagent.jar
+ ---> bb31ea0e3aa9
+Step 5/7 : USER 65532
+ ---> Running in 3a2bf8ea06ee
+ ---> Removed intermediate container 3a2bf8ea06ee
+ ---> d6fc5fdc3a7f
+Step 6/7 : EXPOSE 8080
+ ---> Running in 1ebe9c2c0978
+ ---> Removed intermediate container 1ebe9c2c0978
+ ---> 3b04ad602ecc
+Step 7/7 : ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-XX:-UsePerfData", "-Djava.io.tmpdir=/tmp", "-jar", "/app/billing.jar"]
+ ---> Running in 97baed0e64d1
+ ---> Removed intermediate container 97baed0e64d1
+ ---> 1b1e71eb9f8f
+[Warning] One or more build-args [TARGETARCH] were not consumed
+Successfully built 1b1e71eb9f8f
+Successfully tagged billing:billing-e2e
+
+===== 2. the kind cluster billing-e2e (04:36:05) =====
++ ko_create billing-e2e ~/workspace/temp/tmp/kind-owned-20261230T043124Z-2839889-25687
+Creating cluster "billing-e2e" ...
+ • Ensuring node image (kindest/node:v1.37.0) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+Set kubectl context to "kind-billing-e2e"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-billing-e2e
+
+Thanks for using kind! 😊
++ docker update --cpuset-cpus 16-31 billing-e2e-control-plane
+billing-e2e-control-plane
++ kind load docker-image controller:billing-e2e --name billing-e2e
+Image: "controller:billing-e2e" with ID "sha256:15b239a2e01679c0586a55c53a55ca33c1c0c336c938d689c5e7379ef60c2687" not yet present on node "billing-e2e-control-plane", loading...
++ kind load docker-image gateway:billing-e2e --name billing-e2e
+Image: "gateway:billing-e2e" with ID "sha256:64deb3de9df7b4c4e1208804c14f9dba72b3d01d93ca749a8e637f3b0cf76941" not yet present on node "billing-e2e-control-plane", loading...
++ kind load docker-image benchharness:billing-e2e --name billing-e2e
+Image: "benchharness:billing-e2e" with ID "sha256:e6b28450ef5c4f8fce4985370a34f06a7942a59ecef55753fb0d8bfd7aba8cc0" not yet present on node "billing-e2e-control-plane", loading...
++ kind load docker-image control-api:billing-e2e --name billing-e2e
+Image: "control-api:billing-e2e" with ID "sha256:731a687c1f95912edb5e217130e335c2443356f8d2a8d96aaf99941d3078b10a" not yet present on node "billing-e2e-control-plane", loading...
++ kind load docker-image billing:billing-e2e --name billing-e2e
+Image: "billing:billing-e2e" with ID "sha256:1b1e71eb9f8fecf645a9fd491a1a441628d5663600b62a0066df7cf4eeafcf74" not yet present on node "billing-e2e-control-plane", loading...
+
+===== 3. Kueue, the CRDs and the operator (04:36:52) =====
+namespace/kueue-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+serviceaccount/kueue-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kueue-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-secrets-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-user-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-cq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-lq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-secrets-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-metrics-auth-rolebinding serverside-applied
+configmap/kueue-manager-config serverside-applied
+secret/kueue-webhook-server-cert serverside-applied
+service/kueue-controller-manager-metrics-service serverside-applied
+service/kueue-visibility-server serverside-applied
+service/kueue-webhook-service serverside-applied
+deployment.apps/kueue-controller-manager serverside-applied
+apiservice.apiregistration.k8s.io/v1beta1.visibility.kueue.x-k8s.io serverside-applied
+apiservice.apiregistration.k8s.io/v1beta2.visibility.kueue.x-k8s.io serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kueue-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/kueue-validating-webhook-configuration serverside-applied
+error: resource mapping not found for name: "gpu" namespace: "" from "~/workspace/temp/tmp/tmp.P3CH1jcjN3/kueue-controller.yaml": no matches for kind "ResourceFlavor" in version "kueue.x-k8s.io/v1beta1"
+ensure CRDs are installed first
+namespace/kueue-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+serviceaccount/kueue-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kueue-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-secrets-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-user-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-cq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-lq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-secrets-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-metrics-auth-rolebinding serverside-applied
+configmap/kueue-manager-config serverside-applied
+secret/kueue-webhook-server-cert serverside-applied
+service/kueue-controller-manager-metrics-service serverside-applied
+service/kueue-visibility-server serverside-applied
+service/kueue-webhook-service serverside-applied
+deployment.apps/kueue-controller-manager serverside-applied
+apiservice.apiregistration.k8s.io/v1beta1.visibility.kueue.x-k8s.io serverside-applied
+apiservice.apiregistration.k8s.io/v1beta2.visibility.kueue.x-k8s.io serverside-applied
+Warning: This version is deprecated. Use v1beta2 instead.
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kueue-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/kueue-validating-webhook-configuration serverside-applied
+Error from server (InternalError): Internal error occurred: failed calling webhook "mresourceflavor.kb.io": failed to call webhook: Post "https://kueue-webhook-service.kueue-system.svc:443/mutate-kueue-x-k8s-io-v1beta2-resourceflavor?timeout=10s": dial tcp <ip>:443: connect: connection refused
+namespace/kueue-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+serviceaccount/kueue-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kueue-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-secrets-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-user-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-cq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-lq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-secrets-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-metrics-auth-rolebinding serverside-applied
+configmap/kueue-manager-config serverside-applied
+secret/kueue-webhook-server-cert serverside-applied
+service/kueue-controller-manager-metrics-service serverside-applied
+service/kueue-visibility-server serverside-applied
+service/kueue-webhook-service serverside-applied
+deployment.apps/kueue-controller-manager serverside-applied
+apiservice.apiregistration.k8s.io/v1beta1.visibility.kueue.x-k8s.io serverside-applied
+apiservice.apiregistration.k8s.io/v1beta2.visibility.kueue.x-k8s.io serverside-applied
+Warning: This version is deprecated. Use v1beta2 instead.
+resourceflavor.kueue.x-k8s.io/gpu serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kueue-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/kueue-validating-webhook-configuration serverside-applied
+deployment "kueue-controller-manager" successfully rolled out
+Warning: This version is deprecated. Use v1beta2 instead.
+Warning: resource resourceflavors/gpu is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.
+resourceflavor.kueue.x-k8s.io/gpu configured
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+namespace/gpu-platform-control-plane-system created
+namespace/gpu-platform-control-plane-system serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-endpoint-picker serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+service/gpu-platform-control-plane-controller-manager-metrics-service serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+
+===== 4. the gateway with its usage ledger, and a key Secret that starts empty (04:37:28) =====
+serviceaccount/gateway serverside-applied
+role.rbac.authorization.k8s.io/gateway-secret-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gateway-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gateway-secret-reader-binding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gateway-rolebinding serverside-applied
+service/gateway serverside-applied
+deployment.apps/gateway serverside-applied
+secret/gateway-api-keys created
+configmap/usage-prices created
+secret/usage-token created
+deployment.apps/gateway image updated
+deployment.apps/gateway patched
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+service/gateway-usage created
+
+===== 5. the tenant's policy and the stub engine (04:37:41) =====
+namespace/load-ns created
+gpuquotapolicy.platform.lkhun9311.github.io/load-quota created
+inferencedeployment.platform.lkhun9311.github.io/qwen-billing created
+inferencedeployment.platform.lkhun9311.github.io/qwen-long created
+Waiting for deployment "qwen-billing" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "qwen-billing" rollout to finish: 0 of 1 updated replicas are available...
+deployment "qwen-billing" successfully rolled out
+deployment "qwen-long" successfully rolled out
+
+===== 6. the control API and its Postgres, with an admin account and billing's token binding (04:37:43) =====
+namespace/control-api created
+secret/control-api-db created
+secret/usage-token created
+secret/control-api-grpc-tls created
+secret/control-api-config created
+Warning: resource namespaces/control-api is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.
+namespace/control-api configured
+serviceaccount/control-api created
+role.rbac.authorization.k8s.io/control-api-key-writer created
+rolebinding.rbac.authorization.k8s.io/control-api-key-writer created
+persistentvolumeclaim/postgres created
+deployment.apps/postgres created
+service/postgres created
+deployment.apps/control-api created
+service/control-api created
+Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are available...
+deployment "postgres" successfully rolled out
+Waiting for deployment "control-api" rollout to finish: 0 of 1 updated replicas are available...
+deployment "control-api" successfully rolled out
+
+===== 7. billing's namespace, Postgres and CronJob, from the shipped manifest (04:38:25) =====
+namespace/billing created
+secret/billing-db created
+configmap/control-api-ca created
+Warning: resource namespaces/billing is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.
+namespace/billing configured
+serviceaccount/billing created
+persistentvolumeclaim/billing-postgres created
+deployment.apps/billing-postgres created
+service/billing-postgres created
+cronjob.batch/billing-rate created
+Waiting for deployment "billing-postgres" rollout to finish: 0 of 1 updated replicas are available...
+deployment "billing-postgres" successfully rolled out
+job.batch/billing-migrate created
+ERROR:  relation "flyway_schema_history" does not exist
+LINE 1: SELECT count(*) FROM flyway_schema_history WHERE success AND...
+                             ^
+command terminated with exit code 1
+2026-12-30T04:38:41.957Z billing schema migrated; the migrate Job ended as 1/ (succeeded/failed)
+job.batch "billing-migrate" deleted from billing namespace
+BEGIN
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+COMMIT
+service/ledger-read-c61f7578 created
+
+===== 8. the client Pod, the tenant and its key, issued through the control API (04:38:42) =====
+namespace/billing-e2e-client created
+pod/client created
+pod/client condition met
+{"id":"load","displayName":"Billing e2e","createdAt":"2026-12-30T04:38:47.587483Z","createdBy":"root"}
+===== 9. smoke until the gateway serves the key, then open the window (04:38:47) =====
+2026-12-30T04:38:47.926Z smoke: served on try 1
+
+===== g1. the GPU simulator (04:38:47) =====
++ docker build --cpuset-cpus 16-31 --build-arg TARGETARCH=amd64 -t gpu-simulator:billing-e2e -f Dockerfile.gpu-simulator .
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  5.341MB
+Step 1/15 : FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS builder
+ ---> 69a66737734b
+Step 2/15 : LABEL gpuaas.build-stage=1
+ ---> Using cache
+ ---> c8a1d73a9316
+Step 3/15 : ARG TARGETOS
+ ---> Using cache
+ ---> 75bdd555dd84
+Step 4/15 : ARG TARGETARCH
+ ---> Using cache
+ ---> c28b9835ed38
+Step 5/15 : WORKDIR /workspace
+ ---> Using cache
+ ---> 3e7a6895b681
+Step 6/15 : COPY go.mod go.mod
+ ---> Using cache
+ ---> 8d4829454422
+Step 7/15 : COPY go.sum go.sum
+ ---> Using cache
+ ---> 371cb598034f
+Step 8/15 : RUN go mod download
+ ---> Using cache
+ ---> 55d4440fd384
+Step 9/15 : COPY . .
+ ---> Using cache
+ ---> 25732aa65f03
+Step 10/15 : RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o gpu-simulator ./cmd/gpu-simulator
+ ---> Running in 94873f5421ab
+ ---> Removed intermediate container 94873f5421ab
+ ---> 6fb9d2d71d75
+Step 11/15 : FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+ ---> 8ce6dd87e982
+Step 12/15 : WORKDIR /
+ ---> Using cache
+ ---> 3cc9076cc6fc
+Step 13/15 : COPY --from=builder /workspace/gpu-simulator .
+ ---> da7e51580c4c
+Step 14/15 : USER 65532:65532
+ ---> Running in b7cf60f0bf9d
+ ---> Removed intermediate container b7cf60f0bf9d
+ ---> ed291b967d3e
+Step 15/15 : ENTRYPOINT ["/gpu-simulator"]
+ ---> Running in b28041fad982
+ ---> Removed intermediate container b28041fad982
+ ---> d9c95b1293b7
+Successfully built d9c95b1293b7
+Successfully tagged gpu-simulator:billing-e2e
++ kind load docker-image gpu-simulator:billing-e2e --name billing-e2e
+Image: "gpu-simulator:billing-e2e" with ID "sha256:d9c95b1293b75a0f807758db3533b3e1eb19de9bb64e8aacfd48a241392e6db5" not yet present on node "billing-e2e-control-plane", loading...
+daemonset.apps/gpu-simulator created
+daemonset.apps/gpu-simulator image updated
+daemonset.apps/gpu-simulator patched
+Waiting for daemon set "gpu-simulator" rollout to finish: 0 out of 1 new pods have been updated...
+Waiting for daemon set "gpu-simulator" rollout to finish: 0 of 1 updated pods are available...
+daemon set "gpu-simulator" successfully rolled out
+2026-12-30T04:40:02.169Z allocatable nvidia.com/gpu per node: 1 
+
+===== g2. the operator's GPU meter and its export, and billing's way to it (04:40:02) =====
+secret/gpu-meter-export-token created
+secret/gpu-meter-export-token created
+namespace/gpu-platform-control-plane-system serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-endpoint-picker serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+service/gpu-meter serverside-applied
+service/gpu-platform-control-plane-controller-manager-metrics-service serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
+Waiting for deployment spec update to be observed...
+Waiting for deployment spec update to be observed...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+INSERT 0 1
+wget: can't connect to remote host (<ip>): Connection refused
+command terminated with exit code 1
+2026-12-30T04:40:21.856Z PASS: the export refuses a call that carries no token
+
+===== g3. held: one GPU for 60 s (04:40:21) =====
+pod/gpu-hold created
+job.batch/gpu-held-c61f7578 created
+2026-12-30T04:43:06.878Z held: rating Job: 1/ (succeeded/failed), Pod d423cd79-400c-4917-8b64-10171a5d32c9 held 60 s by the kubelet (2026-12-30T04:41:09Z to 2026-12-30T04:42:09Z)
+2026-12-30T04:43:06.885Z PASS: the held window's rating Job succeeded
+2026-12-30T04:43:07.148Z PASS: the held Pod has one line of its time times the price on a final invoice
+
+===== g4. a second run of the held window changes nothing (04:43:07) =====
+job.batch/gpu-held-again-c61f7578 created
+2026-12-30T04:43:16.657Z held again: rating Job: 1/, rows eabbd04c3fd150082b445403856c11f8 before and eabbd04c3fd150082b445403856c11f8 after
+2026-12-30T04:43:16.660Z PASS: the second run's Job ended (1/)
+2026-12-30T04:43:16.663Z PASS: a second run left every invoice and GPU row as it was
+
+===== g5. dropped: the meter is away for 105 s (04:43:16) =====
+deployment.apps/gpu-platform-control-plane-controller-manager scaled
+deployment.apps/gpu-platform-control-plane-controller-manager scaled
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+job.batch/gpu-dropped-c61f7578 created
+2026-12-30T04:46:03.385Z dropped: rating Job: /1 (succeeded/failed)
+2026-12-30T04:46:03.387Z PASS: the dropped window's rating Job failed
+2026-12-30T04:46:03.610Z dropped: final=f, GPU lines=0, reason: GPU time cannot be rated: the GPU meter has no record of [2026-12-30T04:43:16Z, 2026-12-30T04:45:18.160825078Z)
+2026-12-30T04:46:03.612Z PASS: the dropped window's invoice is not final
+2026-12-30T04:46:03.613Z PASS: the dropped window has no GPU line
+2026-12-30T04:46:03.615Z PASS: the reason names the span the meter did not record
+2026-12-30T04:46:03.618Z GPU invoice rehearsal: 9 checks, 0 failed; output in results/billing-e2e-kind/20261230T043124Z
+2026-12-30T04:46:03.621Z deleting kind cluster billing-e2e
+a20eab265851c34cd43d54fcfea8fc64db60418b726c8df8fee9af57f3825c13

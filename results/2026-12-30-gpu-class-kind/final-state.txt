@@ -1,0 +1,424 @@
+NAMESPACE                           NAME                                                             READY   STATUS    RESTARTS   AGE     IP           NODE                     NOMINATED NODE   READINESS GATES
+cert-manager                        cert-manager-677ff4974c-54mk4                                    1/1     Running   0          2m39s   <pod-ip>   gpuclass-worker2         <none>           <none>
+cert-manager                        cert-manager-cainjector-596f694bff-zq9sp                         1/1     Running   0          2m39s   <pod-ip>   gpuclass-worker2         <none>           <none>
+cert-manager                        cert-manager-webhook-587c4d4dc6-q6rh4                            1/1     Running   0          2m39s   <pod-ip>   gpuclass-worker          <none>           <none>
+classes                             a2-xgv4d                                                         1/1     Running   0          32s     <pod-ip>   gpuclass-worker          <none>           <none>
+classes                             l1-n9zl9                                                         1/1     Running   0          34s     <pod-ip>   gpuclass-worker2         <none>           <none>
+gpu-platform-control-plane-system   gpu-platform-control-plane-controller-manager-544fb5cbcd-z5s88   1/1     Running   0          2m4s    <pod-ip>   gpuclass-worker2         <none>           <none>
+gpu-platform-control-plane-system   gpu-simulator-78484                                              1/1     Running   0          111s    <pod-ip>   gpuclass-worker2         <none>           <none>
+gpu-platform-control-plane-system   gpu-simulator-ggrgm                                              1/1     Running   0          111s    <pod-ip>   gpuclass-control-plane   <none>           <none>
+gpu-platform-control-plane-system   gpu-simulator-vsvs5                                              1/1     Running   0          111s    <pod-ip>   gpuclass-worker          <none>           <none>
+kube-system                         coredns-559f6c778d-2qfgl                                         1/1     Running   0          2m55s   <pod-ip>   gpuclass-control-plane   <none>           <none>
+kube-system                         coredns-559f6c778d-r552x                                         1/1     Running   0          2m55s   <pod-ip>   gpuclass-control-plane   <none>           <none>
+kube-system                         etcd-gpuclass-control-plane                                      1/1     Running   0          3m4s    <node-ip>   gpuclass-control-plane   <none>           <none>
+kube-system                         kindnet-gzgvc                                                    1/1     Running   0          2m55s   <node-ip>   gpuclass-worker          <none>           <none>
+kube-system                         kindnet-m9jmn                                                    1/1     Running   0          2m55s   <node-ip>   gpuclass-worker2         <none>           <none>
+kube-system                         kindnet-wxm6m                                                    1/1     Running   0          2m55s   <node-ip>   gpuclass-control-plane   <none>           <none>
+kube-system                         kube-apiserver-gpuclass-control-plane                            1/1     Running   0          3m4s    <node-ip>   gpuclass-control-plane   <none>           <none>
+kube-system                         kube-controller-manager-gpuclass-control-plane                   1/1     Running   0          3m4s    <node-ip>   gpuclass-control-plane   <none>           <none>
+kube-system                         kube-proxy-7z76n                                                 1/1     Running   0          2m55s   <node-ip>   gpuclass-worker          <none>           <none>
+kube-system                         kube-proxy-kgw5x                                                 1/1     Running   0          2m55s   <node-ip>   gpuclass-worker2         <none>           <none>
+kube-system                         kube-proxy-qd7n2                                                 1/1     Running   0          2m55s   <node-ip>   gpuclass-control-plane   <none>           <none>
+kube-system                         kube-scheduler-gpuclass-control-plane                            1/1     Running   0          3m4s    <node-ip>   gpuclass-control-plane   <none>           <none>
+kueue-system                        kueue-controller-manager-c455fd98d-nxz8l                         1/1     Running   0          2m23s   <pod-ip>   gpuclass-worker          <none>           <none>
+local-path-storage                  local-path-provisioner-75f7fc7dc5-6fxch                          1/1     Running   0          2m55s   <pod-ip>   gpuclass-control-plane   <none>           <none>
+plain                               p1-5hrt4                                                         1/1     Running   0          1s      <pod-ip>   gpuclass-worker          <none>           <none>
+apiVersion: v1
+items:
+- apiVersion: kueue.x-k8s.io/v1beta2
+  kind: Workload
+  metadata:
+    creationTimestamp: "2026-12-30T01:40:54Z"
+    finalizers:
+    - kueue.x-k8s.io/resource-in-use
+    generation: 1
+    labels:
+      kueue.x-k8s.io/job-uid: 7edd65d3-7ee6-44ee-b3dd-ccf4fd97d668
+    name: job-a2-17d77
+    namespace: classes
+    ownerReferences:
+    - apiVersion: batch/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: Job
+      name: a2
+      uid: 7edd65d3-7ee6-44ee-b3dd-ccf4fd97d668
+    resourceVersion: "1676"
+    uid: ac137a3f-3097-41cc-b192-02ea927b6230
+  spec:
+    active: true
+    podSets:
+    - count: 1
+      name: main
+      template:
+        metadata:
+          labels:
+            batch.kubernetes.io/job-name: a2
+        spec:
+          containers:
+          - command:
+            - sleep
+            - "3600"
+            env:
+            - name: NVIDIA_DRIVER_CAPABILITIES
+              value: compute,utility
+            image: gpuclass-job:busybox
+            imagePullPolicy: IfNotPresent
+            name: trainer
+            resources:
+              limits:
+                nvidia.com/gpu: "1"
+            terminationMessagePath: /dev/termination-log
+            terminationMessagePolicy: File
+          dnsPolicy: ClusterFirst
+          restartPolicy: Never
+          schedulerName: default-scheduler
+          securityContext: {}
+          terminationGracePeriodSeconds: 30
+          tolerations:
+          - effect: NoSchedule
+            key: platform.lkhun9311.github.io/gpu-class
+            operator: Equal
+            value: a10g
+      topologyRequest:
+        podIndexLabel: batch.kubernetes.io/job-completion-index
+    priority: 0
+    queueName: gpu-classes
+  status:
+    admission:
+      clusterQueue: gpu-classes
+      podSetAssignments:
+      - count: 1
+        flavors:
+          nvidia.com/gpu: gpu-a10g
+        name: main
+        resourceUsage:
+          nvidia.com/gpu: "1"
+    conditions:
+    - lastTransitionTime: "2026-12-30T01:42:01Z"
+      message: Quota reserved in ClusterQueue gpu-classes
+      observedGeneration: 1
+      reason: QuotaReserved
+      status: "True"
+      type: QuotaReserved
+    - lastTransitionTime: "2026-12-30T01:42:01Z"
+      message: The workload is admitted
+      observedGeneration: 1
+      reason: Admitted
+      status: "True"
+      type: Admitted
+- apiVersion: kueue.x-k8s.io/v1beta2
+  kind: Workload
+  metadata:
+    creationTimestamp: "2026-12-30T01:41:58Z"
+    finalizers:
+    - kueue.x-k8s.io/resource-in-use
+    generation: 1
+    labels:
+      kueue.x-k8s.io/job-uid: 46ac8b35-3fbe-4d5f-a3ae-dcfa0e557a1a
+    name: job-l1-ffe5b
+    namespace: classes
+    ownerReferences:
+    - apiVersion: batch/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: Job
+      name: l1
+      uid: 46ac8b35-3fbe-4d5f-a3ae-dcfa0e557a1a
+    resourceVersion: "1637"
+    uid: 3ca805c8-9092-4ca7-8160-0e012870a1b9
+  spec:
+    active: true
+    podSets:
+    - count: 1
+      name: main
+      template:
+        metadata:
+          labels:
+            batch.kubernetes.io/job-name: l1
+        spec:
+          containers:
+          - command:
+            - sleep
+            - "3600"
+            env:
+            - name: NVIDIA_DRIVER_CAPABILITIES
+              value: compute,utility
+            image: gpuclass-job:busybox
+            imagePullPolicy: IfNotPresent
+            name: trainer
+            resources:
+              limits:
+                nvidia.com/gpu: "2"
+            terminationMessagePath: /dev/termination-log
+            terminationMessagePolicy: File
+            volumeMounts:
+            - mountPath: /dev/shm
+              name: dshm
+          dnsPolicy: ClusterFirst
+          restartPolicy: Never
+          schedulerName: default-scheduler
+          securityContext: {}
+          terminationGracePeriodSeconds: 30
+          tolerations:
+          - effect: NoSchedule
+            key: platform.lkhun9311.github.io/gpu-class
+            operator: Equal
+            value: l40s
+          volumes:
+          - emptyDir:
+              medium: Memory
+              sizeLimit: 1Gi
+            name: dshm
+      topologyRequest:
+        podIndexLabel: batch.kubernetes.io/job-completion-index
+    priority: 0
+    queueName: gpu-classes
+  status:
+    admission:
+      clusterQueue: gpu-classes
+      podSetAssignments:
+      - count: 1
+        flavors:
+          nvidia.com/gpu: gpu-l40s
+        name: main
+        resourceUsage:
+          nvidia.com/gpu: "2"
+    conditions:
+    - lastTransitionTime: "2026-12-30T01:41:58Z"
+      message: Quota reserved in ClusterQueue gpu-classes
+      observedGeneration: 1
+      reason: QuotaReserved
+      status: "True"
+      type: QuotaReserved
+    - lastTransitionTime: "2026-12-30T01:41:58Z"
+      message: The workload is admitted
+      observedGeneration: 1
+      reason: Admitted
+      status: "True"
+      type: Admitted
+- apiVersion: kueue.x-k8s.io/v1beta2
+  kind: Workload
+  metadata:
+    creationTimestamp: "2026-12-30T01:42:32Z"
+    finalizers:
+    - kueue.x-k8s.io/resource-in-use
+    generation: 1
+    labels:
+      kueue.x-k8s.io/job-uid: 564357b3-dda1-411b-97bb-fb0e6d294048
+    name: job-p1-880b3
+    namespace: plain
+    ownerReferences:
+    - apiVersion: batch/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: Job
+      name: p1
+      uid: 564357b3-dda1-411b-97bb-fb0e6d294048
+    resourceVersion: "1799"
+    uid: d2fa652f-c5db-46d4-bc55-e0c151f75d89
+  spec:
+    active: true
+    podSets:
+    - count: 1
+      name: main
+      template:
+        metadata:
+          labels:
+            batch.kubernetes.io/job-name: p1
+        spec:
+          containers:
+          - command:
+            - sleep
+            - "3600"
+            env:
+            - name: NVIDIA_DRIVER_CAPABILITIES
+              value: compute,utility
+            image: gpuclass-job:busybox
+            imagePullPolicy: IfNotPresent
+            name: trainer
+            resources:
+              limits:
+                nvidia.com/gpu: "1"
+            terminationMessagePath: /dev/termination-log
+            terminationMessagePolicy: File
+          dnsPolicy: ClusterFirst
+          restartPolicy: Never
+          schedulerName: default-scheduler
+          securityContext: {}
+          terminationGracePeriodSeconds: 30
+          tolerations:
+          - effect: NoSchedule
+            key: platform.lkhun9311.github.io/gpu-class
+            operator: Equal
+            value: l40s
+      topologyRequest:
+        podIndexLabel: batch.kubernetes.io/job-completion-index
+    priority: 0
+    queueName: gpu-plain
+  status:
+    admission:
+      clusterQueue: gpu-plain
+      podSetAssignments:
+      - count: 1
+        flavors:
+          nvidia.com/gpu: gpu
+        name: main
+        resourceUsage:
+          nvidia.com/gpu: "1"
+    conditions:
+    - lastTransitionTime: "2026-12-30T01:42:32Z"
+      message: Quota reserved in ClusterQueue gpu-plain
+      observedGeneration: 1
+      reason: QuotaReserved
+      status: "True"
+      type: QuotaReserved
+    - lastTransitionTime: "2026-12-30T01:42:32Z"
+      message: The workload is admitted
+      observedGeneration: 1
+      reason: Admitted
+      status: "True"
+      type: Admitted
+kind: List
+metadata:
+  resourceVersion: ""
+apiVersion: v1
+items:
+- apiVersion: platform.lkhun9311.github.io/v1
+  kind: MLTrainingJob
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"platform.lkhun9311.github.io/v1","kind":"MLTrainingJob","metadata":{"annotations":{},"name":"a2","namespace":"classes"},"spec":{"command":["sleep","3600"],"gpuClass":"a10g","gpuCount":1,"image":"gpuclass-job:busybox","queue":"gpu-classes"}}
+    creationTimestamp: "2026-12-30T01:40:53Z"
+    finalizers:
+    - mltrainingjob.platform.lkhun9311.github.io/finalizer
+    generation: 1
+    name: a2
+    namespace: classes
+    resourceVersion: "1790"
+    uid: 762b2406-581e-4554-9422-7de359ae54ae
+  spec:
+    command:
+    - sleep
+    - "3600"
+    completions: 1
+    gpuClass: a10g
+    gpuCount: 1
+    image: gpuclass-job:busybox
+    parallelism: 1
+    queue: gpu-classes
+  status:
+    admitToRunningSeconds: "31.125"
+    admittedAt: "2026-12-30T01:42:01Z"
+    conditions:
+    - lastTransitionTime: "2026-12-30T01:42:01Z"
+      message: ""
+      observedGeneration: 1
+      reason: PodsRunning
+      status: "True"
+      type: Admitted
+    - lastTransitionTime: "2026-12-30T01:42:32Z"
+      message: the tenant waited 31.125s between Kueue admitting this job and this
+        controller seeing it run; the admission end is Kueue's own stamp and the running
+        end is this controller's observation, so the interval carries one watch lag
+      reason: Observed
+      status: "True"
+      type: AdmitToRunningObserved
+    lastTransitionTime: "2026-12-30T01:42:32Z"
+    observedGeneration: 1
+    phase: Running
+    runningObservedAt: "2026-12-30T01:42:32Z"
+- apiVersion: platform.lkhun9311.github.io/v1
+  kind: MLTrainingJob
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"platform.lkhun9311.github.io/v1","kind":"MLTrainingJob","metadata":{"annotations":{},"name":"l1","namespace":"classes"},"spec":{"command":["sleep","3600"],"gpuClass":"l40s","gpuCount":2,"image":"gpuclass-job:busybox","queue":"gpu-classes"}}
+    creationTimestamp: "2026-12-30T01:41:58Z"
+    finalizers:
+    - mltrainingjob.platform.lkhun9311.github.io/finalizer
+    generation: 1
+    name: l1
+    namespace: classes
+    resourceVersion: "1659"
+    uid: 5585f395-dcaa-4c9c-8650-910cc20f741a
+  spec:
+    command:
+    - sleep
+    - "3600"
+    completions: 1
+    gpuClass: l40s
+    gpuCount: 2
+    image: gpuclass-job:busybox
+    parallelism: 1
+    queue: gpu-classes
+  status:
+    admitToRunningSeconds: "1.913"
+    admittedAt: "2026-12-30T01:41:58Z"
+    conditions:
+    - lastTransitionTime: "2026-12-30T01:41:58Z"
+      message: ""
+      observedGeneration: 1
+      reason: PodsRunning
+      status: "True"
+      type: Admitted
+    - lastTransitionTime: "2026-12-30T01:41:59Z"
+      message: the tenant waited 1.913s between Kueue admitting this job and this
+        controller seeing it run; the admission end is Kueue's own stamp and the running
+        end is this controller's observation, so the interval carries one watch lag
+      reason: Observed
+      status: "True"
+      type: AdmitToRunningObserved
+    lastTransitionTime: "2026-12-30T01:41:59Z"
+    observedGeneration: 1
+    phase: Running
+    runningObservedAt: "2026-12-30T01:41:59Z"
+- apiVersion: platform.lkhun9311.github.io/v1
+  kind: MLTrainingJob
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"platform.lkhun9311.github.io/v1","kind":"MLTrainingJob","metadata":{"annotations":{},"name":"p1","namespace":"plain"},"spec":{"command":["sleep","3600"],"gpuClass":"l40s","gpuCount":1,"image":"gpuclass-job:busybox","queue":"gpu-plain"}}
+    creationTimestamp: "2026-12-30T01:42:32Z"
+    finalizers:
+    - mltrainingjob.platform.lkhun9311.github.io/finalizer
+    generation: 1
+    name: p1
+    namespace: plain
+    resourceVersion: "1824"
+    uid: 1716be4a-2a7f-4955-a476-e0231c5dfd0d
+  spec:
+    command:
+    - sleep
+    - "3600"
+    completions: 1
+    gpuClass: l40s
+    gpuCount: 1
+    image: gpuclass-job:busybox
+    parallelism: 1
+    queue: gpu-plain
+  status:
+    admitToRunningSeconds: "1.317"
+    admittedAt: "2026-12-30T01:42:32Z"
+    conditions:
+    - lastTransitionTime: "2026-12-30T01:42:32Z"
+      message: ""
+      observedGeneration: 1
+      reason: PodsRunning
+      status: "True"
+      type: Admitted
+    - lastTransitionTime: "2026-12-30T01:42:33Z"
+      message: the tenant waited 1.317s between Kueue admitting this job and this
+        controller seeing it run; the admission end is Kueue's own stamp and the running
+        end is this controller's observation, so the interval carries one watch lag
+      reason: Observed
+      status: "True"
+      type: AdmitToRunningObserved
+    lastTransitionTime: "2026-12-30T01:42:33Z"
+    observedGeneration: 1
+    phase: Running
+    runningObservedAt: "2026-12-30T01:42:33Z"
+kind: List
+metadata:
+  resourceVersion: ""

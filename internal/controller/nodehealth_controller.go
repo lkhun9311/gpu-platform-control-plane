@@ -47,10 +47,9 @@ type NodeHealthReconciler struct {
 }
 
 // +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=nodehealths,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=nodehealths/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=nodehealths/finalizers,verbs=update
-// +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch;update;patch
-// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list
+// +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=nodehealths/status,verbs=update
+// +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups="",resources=pods,verbs=list
 // +kubebuilder:rbac:groups="",resources=pods/eviction,verbs=create
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;patch
 // +kubebuilder:rbac:groups=apps,resources=replicasets,verbs=get
@@ -100,6 +99,10 @@ func (r *NodeHealthReconciler) finalize(ctx context.Context, nh *platformv1.Node
 	controllerutil.RemoveFinalizer(nh, nodeHealthFinalizer)
 	if err := r.Update(ctx, nh); err != nil {
 		return ctrl.Result{}, fmt.Errorf("remove finalizer from nodehealth %s: %w", nh.Name, err)
+	}
+	// A latch still waiting for its write goes with the NodeHealth it was decided for.
+	if r.GPUFault != nil {
+		r.GPUFault.forget(nh)
 	}
 	return ctrl.Result{}, nil
 }
@@ -238,8 +241,15 @@ func (r *NodeHealthReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if gpuDecision != nil {
 		requeue, err := r.recordGPUFault(ctx, &nh, *gpuDecision, &node)
 		if err != nil {
+			// The taint may be on the node already, so a new latch that may not have reached the NodeHealth is kept
+			// for the retry.
+			// Keeping one that did reach it changes nothing, because the annotation is read first.
+			if gpuDecision.newLatch {
+				r.GPUFault.remember(&nh, *gpuDecision)
+			}
 			return ctrl.Result{}, err
 		}
+		r.GPUFault.forget(&nh)
 		result.RequeueAfter = requeue
 	}
 

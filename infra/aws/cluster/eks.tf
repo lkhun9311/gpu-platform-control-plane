@@ -70,6 +70,13 @@ module "eks" {
   # NAT gateway and nothing else.
   subnet_ids = module.vpc.private_subnets
 
+  # A key of bootstrap's when one is named, and one made for this cluster otherwise (var.cluster_key_alias).
+  create_kms_key = var.cluster_key_alias == ""
+  cluster_encryption_config = merge(
+    { resources = ["secrets"] },
+    var.cluster_key_alias == "" ? {} : { provider_key_arn = one(data.aws_kms_key.cluster[*].arn) },
+  )
+
   # EKS access entries are the auth path; the CI apply role entry is added in iam.tf.
   authentication_mode                      = "API"
   enable_cluster_creator_admin_permissions = true
@@ -82,7 +89,12 @@ module "eks" {
   # out through the NAT gateway, and access is an IAM decision that CloudTrail records.
   #
   # This is the one policy attachment that buys a control the security groups cannot.
+  # The cluster's role; the node groups' roles take theirs from the defaults below, because the module does not pass this one on.
+  iam_role_permissions_boundary = local.permissions_boundary
+
   eks_managed_node_group_defaults = {
+    iam_role_permissions_boundary = local.permissions_boundary
+
     # Node group names are fixed rather than prefixed, because the operator has to type them.
     #
     # terraform-aws-modules/eks defaults to use_name_prefix, which turns the map key "gpu_single" into a real
@@ -112,6 +124,7 @@ module "eks" {
       # the single NAT gateway, so this group's egress stays in-zone.
       subnet_ids     = [module.vpc.private_subnets[0]]
       instance_types = [var.node_instance_type]
+      capacity_type  = var.cpu_capacity_type
       min_size       = 1
       max_size       = 2
       desired_size   = var.cpu_node_count
@@ -376,9 +389,9 @@ module "eks" {
       subnet_ids     = local.gpu_shared_subnets
       instance_types = [var.gpu_shared_node_instance_type]
 
-      # ON_DEMAND for the same reason as gpu_single: the G-family Spot quota is 0 on this account, so a Spot
-      # group would create cleanly and then fail at the first scale-up of a paid session. The measurement
-      # argument for Spot is unchanged and is written out beside gpu_single.
+      # ON_DEMAND, and vpc.tf says why beside gpu_capacity: nothing refuses a sharing matrix that an
+      # interruption left short of a cell.
+      # The Spot quota is not the reason, and placement.tf reads it.
       capacity_type = local.gpu_capacity["gpu_shared"]
       min_size      = 0
       max_size      = 1
@@ -406,6 +419,11 @@ module "eks" {
   }
 
   tags = var.tags
+}
+
+data "aws_kms_key" "cluster" {
+  count  = var.cluster_key_alias == "" ? 0 : 1
+  key_id = var.cluster_key_alias
 }
 locals {
   # The module's recommended node rules open 443, 4443, 6443, 8443, 9443 and 10250 from the control plane, and nothing
@@ -445,8 +463,10 @@ locals {
   # The two keys follow the add-on's documented configuration; read them back with
   # `aws eks describe-addon-configuration --addon-name vpc-cni --addon-version <pin>` before the first apply.
   # network_policy_strict = false drops the env key rather than naming standard mode, so only the documented value is ever sent.
+  # The policy agent of v1.22.4 leaves a Pod without any egress when its last egress policy is deleted and an ingress policy stays
+  # (aws-network-policy-agent#591), so removing one tenant rule could cut that tenant's Pods off from DNS; v1.23.0 is the first with the fix.
   vpc_cni_addon = merge(
-    { addon_version = "v1.22.4-eksbuild.3" },
+    { addon_version = "v1.23.4-eksbuild.3" },
     var.network_policy_enabled ? {
       configuration_values = jsonencode(merge(
         { enableNetworkPolicy = "true" },

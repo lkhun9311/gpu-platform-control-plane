@@ -3,6 +3,7 @@ package io.github.lkhun9311.gpuaas.controlapi.usage.grpc
 import io.github.lkhun9311.gpuaas.controlapi.grpc.CALLER
 import io.github.lkhun9311.gpuaas.controlapi.grpc.DomainCalls
 import io.github.lkhun9311.gpuaas.controlapi.grpc.toOffsetDateTime
+import io.github.lkhun9311.gpuaas.controlapi.grpc.toStatus
 import io.github.lkhun9311.gpuaas.controlapi.grpc.toTimestamp
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.GetTenantUsageRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.StreamPosition
@@ -10,10 +11,15 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.StreamUsageRecordsRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.TenantUsage
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageRecord
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageServiceGrpcKt
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageSettlement
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.Window
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.settledGap
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.tenantUsage
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.usageRecord
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.usageSettlement
 import io.github.lkhun9311.gpuaas.controlapi.security.Access
+import io.github.lkhun9311.gpuaas.controlapi.usage.InvalidPositionException
+import io.github.lkhun9311.gpuaas.controlapi.usage.Settlement
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePosition
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageRecord as LedgerRow
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageWindow
@@ -43,7 +49,10 @@ class UsageGrpcService(
     override suspend fun getTenantUsage(request: GetTenantUsageRequest): TenantUsage {
         val tenant = request.tenantId
         // The same check REST makes with @PreAuthorize, and before the tenant is looked up, as there.
-        requireRead(CALLER.get(), tenant)
+        val caller = CALLER.get()
+        requireRead(caller, tenant)
+        // The same question REST's TenantAnswers asks, so both front ends give a tenant the same.
+        val whole = access.readsAsThePlatform(caller)
         // Converted before the database is touched, so a malformed time costs no transaction.
         val start = request.window.fromOrNull()
         val end = request.window.toOrNull()
@@ -51,6 +60,8 @@ class UsageGrpcService(
         val u = marked.usage()
         return tenantUsage {
             marked.ingestedThrough()?.let { ingestedThrough = it.toTimestamp() }
+            marked.settledThrough()?.let { settledThrough = it.toTimestamp() }
+            settlements += marked.settlements().map { it.toProto(whole) }
             tenantId = u.tenant()
             from = u.from().toTimestamp()
             to = u.to().toTimestamp()
@@ -83,6 +94,7 @@ class UsageGrpcService(
         val started = System.nanoTime()
         val tenant = request.tenantId
         requireRead(caller, tenant)
+        val whole = access.readsAsThePlatform(caller)
         val start = request.window.fromOrNull()
         val end = request.window.toOrNull()
         var after = if (request.hasAfter()) request.after.toPosition() else null
@@ -100,7 +112,7 @@ class UsageGrpcService(
                         throw streamCapReached()
                     }
                     for (r in page) {
-                        emit(r.toProto())
+                        emit(r.toProto(whole))
                     }
                     if (page.size < pageSize) {
                         break
@@ -127,18 +139,50 @@ private fun StreamPosition.toPosition(): UsagePosition {
     if (!hasEndedAt()) {
         throw StatusException(Status.INVALID_ARGUMENT.withDescription("after.ended_at is required when after is set"))
     }
-    return UsagePosition(endedAt.toOffsetDateTime("after.ended_at"), entryId)
+    val at = endedAt.toOffsetDateTime("after.ended_at")
+    return try {
+        UsagePosition(at, entryId)
+    } catch (e: InvalidPositionException) {
+        // It is made outside DomainCalls, because it needs no database, so nothing else maps its refusal.
+        throw StatusException(toStatus(e))
+    }
 }
 
 private fun Window.fromOrNull() = if (hasFrom()) from.toOffsetDateTime("window.from") else null
 
 private fun Window.toOrNull() = if (hasTo()) to.toOffsetDateTime("window.to") else null
 
-private fun LedgerRow.toProto(): UsageRecord {
+/** @param whole false for a tenant's own caller, whose gap is still named as the subject but without its origin */
+private fun Settlement.toProto(whole: Boolean): UsageSettlement {
+    val s = this
+    return usageSettlement {
+        s.gapKey()?.let {
+            gap = settledGap {
+                if (whole) {
+                    source = s.source()
+                    key = it
+                }
+            }
+        }
+        s.uncountedRequests()?.let { uncountedRequests = it }
+        adjustment = s.adjustment().toPlainString()
+        unit = s.unit()
+        if (whole) {
+            id = s.id()
+            reason = s.reason()
+        }
+        settledAt = s.settledAt().toTimestamp()
+    }
+}
+
+/** @param whole false for a tenant's own caller, which is not told the gateway's name */
+private fun LedgerRow.toProto(whole: Boolean): UsageRecord {
     val r = this
     return usageRecord {
         entryId = r.entryId()
-        source = r.source()
+        if (whole) {
+            source = r.source()
+        }
         requestId = r.requestId()
         model = r.model()
         status = r.status()

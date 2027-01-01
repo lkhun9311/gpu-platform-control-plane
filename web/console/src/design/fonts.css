@@ -1,0 +1,16 @@
+/* Files and not data addresses, because the page's content security policy loads fonts from its own origin only. */
+@font-face {
+  font-family: "Open Sans";
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url("./fonts/open-sans-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Open Sans";
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url("./fonts/open-sans-700.woff2") format("woff2");
+}

@@ -69,6 +69,7 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.engineTransport) || self.engineTransport != 'MTLS' || !has(self.port) || self.port != 18081",message="engineTransport MTLS refuses port 18081: the proxy beside the engine answers probes and metrics there"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.capacityPolicy) || self.engine.capacityPolicy != 'ReplaceOne' || (has(self.autoscaling) ? self.autoscaling.minReplicas >= 2 : self.replicas != 1)",message="engine.capacityPolicy ReplaceOne requires two or more replicas, or autoscaling.minReplicas of two or more: with one it would stop the only engine serving; use capacityPolicy Wait to keep it, or rollout Recreate to accept serving nothing during a rollout"
 // +kubebuilder:validation:XValidation:rule="!has(self.replicasOwner) || self.replicasOwner != 'External' || !has(self.engine) || !has(self.engine.capacityPolicy) || self.engine.capacityPolicy != 'ReplaceOne'",message="replicasOwner External refuses engine.capacityPolicy ReplaceOne: ReplaceOne requires two or more replicas, and an autoscaler may leave one"
+// +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.silentNodeSeconds) || !has(self.backend) || self.backend != 'KServe'",message="engine.silentNodeSeconds refuses backend KServe: KServe owns the predictor's Pods, and this controller does not follow them to their nodes, so it could not say what an engine waits for"
 type InferenceDeploymentSpec struct {
 	// backend selects what renders the serving engine: Native or KServe.
 	// Absent is Native, which renders a Deployment and a Service itself, exactly as before the field existed.
@@ -250,6 +251,10 @@ const EndpointPickerSuffix = "-epp"
 // It says nothing about the model or its settings: the engine has not run, so a release blocked this way is not a failed candidate.
 // It appears once an engine has been blocked, and turns False when nothing is blocked any more.
 const ConditionCapacityBlocked = "CapacityBlocked"
+
+// ConditionEngineOnSilentNode is True while an engine this controller renders is on a node that is not Ready, and says how long it stays there.
+// It appears once an engine has been on one, and turns False when the engine was moved or no engine waits any more.
+const ConditionEngineOnSilentNode = "EngineOnSilentNode"
 
 // ReasonServiceConflict is the Available=False reason for a same-name Service this InferenceDeployment does not own.
 // The gateway routes to the same-name Service, so it drops a deployment that reports this reason.
@@ -443,6 +448,21 @@ type InferenceEngine struct {
 	// +kubebuilder:validation:Enum=Wait;ReplaceOne
 	// +optional
 	CapacityPolicy string `json:"capacityPolicy,omitempty"`
+
+	// silentNodeSeconds is how long an engine stays on a node that stopped answering, counted from when Kubernetes marks the node for eviction.
+	// Kubernetes marks it only after its own grace period, 50 s by default since 1.32, so a shorter silence never reaches this wait.
+	// Absent leaves Kubernetes' own 300 s and changes nothing about the engine that is rendered.
+	// A short wait replaces a lost engine sooner; a long one keeps the loaded weights of an engine whose node comes back.
+	// Setting or changing it is a new rendering, so it rolls the engines by spec.engine.rollout.
+	// The minimum of 30 s leaves a node that is back the time to say so: its kubelet reports every 10 s and Kubernetes looks every 5 s.
+	// The maximum is one hour, by when the node is better replaced than waited for.
+	// It refuses backend KServe, whose Pods this controller does not follow to their nodes, and it does not move the endpoint picker of endpointSelection Delegated.
+	// The EngineOnSilentNode condition says what an engine waits for.
+	// docs/superpowers/specs/2026-12-28-silent-node-design.md says what each choice costs.
+	// +kubebuilder:validation:Minimum=30
+	// +kubebuilder:validation:Maximum=3600
+	// +optional
+	SilentNodeSeconds int32 `json:"silentNodeSeconds,omitempty"`
 }
 
 // Values of spec.engine.capacityPolicy.

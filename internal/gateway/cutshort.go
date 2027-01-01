@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"mime"
 	"net/http"
 	"strings"
@@ -28,6 +29,17 @@ const (
 	cutShortLease = "inflight_lease_lost"
 )
 
+// errLeaseLost is the cause an attempt is cancelled with when its in-flight lease is lost.
+// A response that had started is cut short and counted by cause above.
+// One that had not is answered by the gateway itself, and the cause is how the proxy tells that from an upstream
+// that could not be reached.
+var errLeaseLost = errors.New("the in-flight lease was lost")
+
+// leaseEnded reports whether the request's attempt was ended by its lost lease.
+func leaseEnded(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), errLeaseLost)
+}
+
 // responsesCutShort counts started responses that ended before their upstream finished them, by cause.
 // requests_total cannot carry this: the status line was already sent, so those requests count under the 200 they had.
 var responsesCutShort = promauto.With(metrics.Registry).NewCounterVec(prometheus.CounterOpts{
@@ -51,19 +63,23 @@ func cutShortCause(proxy func(), client context.Context, idleExpired, leaseLost 
 		if p != http.ErrAbortHandler { //nolint:errorlint // ReverseProxy panics with this exact sentinel value
 			panic(p)
 		}
-		switch {
-		case idleExpired.Load():
-			cause = cutShortIdle
-		case leaseLost != nil && leaseLost.Load():
-			cause = cutShortLease
-		case client.Err() != nil:
-			cause = cutShortClient
-		default:
-			cause = cutShortUpstream
-		}
+		cause = cutShortBy(client, idleExpired, leaseLost, cutShortUpstream)
 	}()
 	proxy()
 	return ""
+}
+
+// cutShortBy names what ended a response early, and otherwise is the cause when it was none of the gateway's own endings and the client is still there.
+func cutShortBy(client context.Context, idleExpired, leaseLost *atomic.Bool, otherwise string) string {
+	switch {
+	case idleExpired.Load():
+		return cutShortIdle
+	case leaseLost != nil && leaseLost.Load():
+		return cutShortLease
+	case client.Err() != nil:
+		return cutShortClient
+	}
+	return otherwise
 }
 
 // countCutShort counts a response cut short; it does nothing for one that ran to its end.
@@ -81,6 +97,18 @@ func abortIfCutShort(cause string) {
 	}
 }
 
+// endLastEvent sends the last event the strip writer kept and returns why the response ended early, cut included.
+// The event can be more than the client's side takes, so the caller keeps its write watch on until this returns.
+// The outcome is recorded before that write, which can wait for a client that may leave meanwhile.
+func endLastEvent(ut *usageTrace, so *streamTrace, cut string, because func() string) string {
+	so.stopped(cut)
+	if ut.endStream() != nil && cut == "" {
+		cut = because()
+		so.stopped(cut)
+	}
+	return cut
+}
+
 // cutShortMessages are the reasons a client is told when the gateway ends a stream it can no longer finish.
 // A client that left is not told anything, because nobody is reading.
 var cutShortMessages = map[string]string{
@@ -90,8 +118,7 @@ var cutShortMessages = map[string]string{
 }
 
 // errorEventWriteTimeout bounds the one write of the closing error event.
-// The API server has no write timeout, so a client that stopped reading would otherwise hold the handler in this write
-// and keep the request's accounting and reservations from ever being released.
+// The API server has no write timeout, so the write needs a bound of its own for the handler to return.
 const errorEventWriteTimeout = 2 * time.Second
 
 // hasDirective reports whether a Cache-Control value carries the named directive.
@@ -169,13 +196,17 @@ type eventTailWriter struct {
 	// bytes seen so far, which can span writes.
 	started bool
 	bomLen  int
+	// stall is told of each write and flush to the client, so an ended response can end one that is still waiting.
+	stall *clientWriteCut
 }
 
 // utf8BOM is the byte order mark an event stream may begin with, which clients discard.
 const utf8BOM = "\xef\xbb\xbf"
 
 func (t *eventTailWriter) Write(b []byte) (int, error) {
+	t.stall.enter()
 	n, err := t.ResponseWriter.Write(b)
+	t.stall.leave()
 	if !t.checked {
 		t.checked = true
 		t.sse = isEventStream(t.Header())
@@ -244,12 +275,16 @@ func (t *eventTailWriter) endLine() {
 
 func (t *eventTailWriter) Flush() {
 	if f, ok := t.ResponseWriter.(http.Flusher); ok {
+		t.stall.enter()
 		f.Flush()
+		t.stall.leave()
 	}
 }
 
 // FlushError passes a failed flush back up, as codeWriter does.
 func (t *eventTailWriter) FlushError() error {
+	t.stall.enter()
+	defer t.stall.leave()
 	return http.NewResponseController(t.ResponseWriter).Flush()
 }
 

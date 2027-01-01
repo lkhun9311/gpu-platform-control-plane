@@ -19,6 +19,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -217,7 +219,18 @@ func main() {
 		rateLimit rateLimitFlags
 		// inflight is the tenant in-flight cap, kept on whichever store rateLimit selects; empty caps nobody.
 		inflight inflightFlags
+		// replica bounds what this one process holds, whatever the store; zero, the default, bounds nothing.
+		// Off by default because no run has yet shown which number stops the restart of issue #1154 or what it costs.
+		replica gateway.ReplicaLimits
 	)
+	flag.IntVar(&replica.Requests, "replica-max-requests", 0,
+		"the most completion requests this replica holds at once, counted from the moment a request arrives and before its "+
+			"body is read; above it a request is answered 503 replica_full with Retry-After. 0, the default, sets no bound. "+
+			"The count is this process's own, so each replica has its own bound on either --rate-limit-store.")
+	flag.IntVar(&replica.TenantRequests, "replica-tenant-max-requests", 0,
+		"the most of --replica-max-requests one tenant may hold, so a tenant uploading slowly or streaming for long cannot "+
+			"take every slot; above it the tenant is answered 503 replica_tenant_full. 0, the default, lets one tenant fill "+
+			"the replica. --tenant-max-inflight does not do this: it is taken after the body is read.")
 	flag.StringVar(&inflight.caps, "tenant-max-inflight", "",
 		"the most requests a tenant may have being served at once, as tenant=N pairs separated by commas, with *=N for every "+
 			"tenant not named; empty, the default, caps nobody. Kept on the --rate-limit-store: memory counts in this process, "+
@@ -238,6 +251,10 @@ func main() {
 		"redis store: host:port of the Redis every replica shares. Required with --rate-limit-store=redis.")
 	flag.StringVar(&rateLimit.passwordFile, "rate-limit-redis-password-file", "",
 		"redis store: file holding the Redis password; empty sends none. A named file that is missing or empty stops the gateway.")
+	flag.BoolVar(&rateLimit.tls, "rate-limit-redis-tls", false,
+		"redis store: connect with TLS and verify the server's certificate against its host name. The tenant in-flight cap uses the same connection settings.")
+	flag.StringVar(&rateLimit.caFile, "rate-limit-redis-ca-file", "",
+		"redis store: PEM file of the CAs that may sign the Redis certificate; empty uses the system's. Needs --rate-limit-redis-tls.")
 	flag.StringVar(&rateLimit.redis.KeyPrefix, "rate-limit-redis-key-prefix", gateway.DefaultRedisKeyPrefix,
 		"redis store: prefix of every tenant's key; the tenant name follows it.")
 	flag.DurationVar(&rateLimit.redis.Timeout, "rate-limit-redis-timeout", gateway.DefaultRedisTimeout,
@@ -381,6 +398,15 @@ func main() {
 		"PrefixAffinity: chunks hashed per request at most.")
 	flag.IntVar(&routing.StepBudgetTokens, "routing-step-budget-tokens", routing.StepBudgetTokens,
 		"PrefixAffinity: the engine's per-step token budget the load escape divides a match by.")
+	resends := gateway.DefaultResendConfig()
+	flag.DurationVar(&resends.After, "resend-unanswered-after", resends.After,
+		"send a request once more, to another InferenceDeployment of its model, when its engine gave no byte of an answer: a stream after this "+
+			"long, any request after a lost connection or the 30s header timeout. The first attempt is closed before the second is opened. "+
+			"Set it above the healthy first-token p99, and only where engines run no tools of their own. 0, the default, sends nothing again.")
+	flag.Float64Var(&resends.Share, "resend-share", resends.Share,
+		"the most of a model's requests that may be sent again, as a fraction in whole thousandths from 0.001 to 1, so that an outage cannot double the load.")
+	flag.IntVar(&resends.Burst, "resend-burst", resends.Burst,
+		"how many of a model's requests may be sent again at once on top of --resend-share.")
 	zapOpts.BindFlags(flag.CommandLine)
 	flag.Parse()
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
@@ -475,8 +501,8 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	if err := s.SetRoutingConfig(routing); err != nil {
-		log.Error(err, "configure routing")
+	if err := errors.Join(s.SetRoutingConfig(routing), s.ResendUnanswered(resends)); err != nil {
+		log.Error(err, "configure routing and resends")
 		os.Exit(1)
 	}
 	// The token is loaded before anything listens, so a missing or empty file stops the process rather than leaving an open /metrics behind a flag that claims otherwise.
@@ -510,9 +536,9 @@ func main() {
 			log.Error(err, "close the rate limit store")
 		}
 	}()
-	closeInflight, err := installInflightLimiter(s, rateLimit, inflight)
+	closeInflight, err := installHeldLimits(s, replica, rateLimit, inflight)
 	if err != nil {
-		log.Error(err, "configure the tenant in-flight cap", "store", rateLimit.store)
+		log.Error(err, "configure the replica bound and the tenant in-flight cap", "store", rateLimit.store)
 		os.Exit(1)
 	}
 	// Closed after serve returns for the same reason: a draining request still renews and releases its reservation.
@@ -533,8 +559,9 @@ func main() {
 		os.Exit(1)
 	}
 	// A backend can choose its own admission, so the process-wide mode above no longer says what every request gets.
-	if err := s.RegisterBackendAdmissionMetric(); err != nil {
-		log.Error(err, "register the backend admission gauge")
+	// A release reads its evidence from the step counts, so a gateway that cannot report them does not start either.
+	if err := errors.Join(s.RegisterBackendAdmissionMetric(), s.RegisterReleaseStepMetric()); err != nil {
+		log.Error(err, "register the backend admission gauge and the release step counts")
 		os.Exit(1)
 	}
 	s.ReportBackendState(admissionReportBackendState)
@@ -793,7 +820,35 @@ const (
 type rateLimitFlags struct {
 	store        string
 	passwordFile string
+	tls          bool
+	caFile       string
 	redis        gateway.RedisRateLimitConfig
+}
+
+// tlsConfig is what both Redis stores connect with, or nil for plaintext.
+//
+// A CA file without the TLS flag is refused, because the gateway would otherwise connect in plaintext while its flags
+// read as if it did not.
+func (f rateLimitFlags) tlsConfig() (*tls.Config, error) {
+	if !f.tls {
+		if f.caFile != "" {
+			return nil, errors.New("--rate-limit-redis-ca-file needs --rate-limit-redis-tls")
+		}
+		return nil, nil
+	}
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if f.caFile == "" {
+		return cfg, nil
+	}
+	pem, err := os.ReadFile(f.caFile)
+	if err != nil {
+		return nil, fmt.Errorf("read --rate-limit-redis-ca-file: %w", err)
+	}
+	cfg.RootCAs = x509.NewCertPool()
+	if !cfg.RootCAs.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("--rate-limit-redis-ca-file %s holds no certificate", f.caFile)
+	}
+	return cfg, nil
 }
 
 // noopClose is the close function of a store that holds nothing to release.
@@ -815,6 +870,10 @@ func installRateLimiter(s *gateway.Server, f rateLimitFlags, mode gateway.Admiss
 			return nil, err
 		}
 		cfg := f.redis
+		var err error
+		if cfg.TLS, err = f.tlsConfig(); err != nil {
+			return nil, err
+		}
 		if f.passwordFile != "" {
 			raw, err := os.ReadFile(f.passwordFile)
 			if err != nil {
@@ -858,6 +917,15 @@ func checkInflightKeyPrefix(rateLimitPrefix, inflightPrefix string) error {
 	return nil
 }
 
+// installHeldLimits sets the two limits on requests being held: the replica's own bound, then the tenant in-flight cap.
+// They are set together so that main has one failure to report, which keeps it under the complexity bound.
+func installHeldLimits(s *gateway.Server, replica gateway.ReplicaLimits, rl rateLimitFlags, f inflightFlags) (func() error, error) {
+	if err := s.SetReplicaLimits(replica); err != nil {
+		return nil, fmt.Errorf("--replica-max-requests and --replica-tenant-max-requests: %w", err)
+	}
+	return installInflightLimiter(s, rl, f)
+}
+
 // installInflightLimiter puts the tenant in-flight cap on the store --rate-limit-store names.
 //
 // On the redis store the cap is refused unless the failure policy is closed.
@@ -887,6 +955,9 @@ func installInflightLimiter(s *gateway.Server, rl rateLimitFlags, f inflightFlag
 			KeyPrefix: f.keyPrefix,
 			Timeout:   rl.redis.Timeout,
 			LeaseTTL:  f.leaseTTL,
+		}
+		if cfg.TLS, err = rl.tlsConfig(); err != nil {
+			return nil, err
 		}
 		if rl.passwordFile != "" {
 			raw, err := os.ReadFile(rl.passwordFile)
@@ -991,6 +1062,10 @@ func startUsageLedger(ctx context.Context, s *gateway.Server, f usageFlags) ([]e
 			return nil, fmt.Errorf("--usage-prices-path, --usage-bearer-token-file, --usage-spool-dir, " +
 				"--usage-otlp-endpoint and --usage-otlp-ca-file need --usage-ledger-path")
 		}
+		// Said on every such start, because a gateway cannot see how many replicas it runs beside, and nothing downstream
+		// can tell unmetered requests from no requests.
+		logr.FromContextOrDiscard(ctx).Info("this gateway does not meter usage: no request it serves is recorded or can " +
+			"be billed; set --usage-ledger-path to meter it")
 		return nil, nil
 	}
 	if f.tokenFile != "" {

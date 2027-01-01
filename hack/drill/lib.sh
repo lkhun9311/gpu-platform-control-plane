@@ -46,9 +46,12 @@ sim_ip() {
 # injection of the cluster's life takes a larger offset than the last; a fixed one let a reset's value 0 block the
 # next fault (found rehearsing S2 twice).
 dcgm_inject() {
-  local ip off
+  local ip off last
   ip=$(sim_ip "$1") && [ -n "$ip" ] || fail "no gpu-simulator Pod on $1"
-  off=$(($(cat "$DRILL_STATE/dcgm-offset" 2>&1 | grep -E '^[0-9]+$' || echo 0) + 900))
+  # The fallback is chosen after the read, because one inside the pipeline adds a second number when a stage fails late.
+  last=$(cat "$DRILL_STATE/dcgm-offset" 2>/dev/null) || true
+  [[ "$last" =~ ^[0-9]+$ ]] || last=0
+  off=$((last + 900))
   echo "$off" >"$DRILL_STATE/dcgm-offset"
   docker exec "$1" curl -sf -X POST "http://$ip:9400/inject?gpu=0&field=$2&value=$3&offset=$off" || fail "inject $2=$3 on $1"
   echo

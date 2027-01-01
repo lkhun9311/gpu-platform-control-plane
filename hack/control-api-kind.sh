@@ -125,6 +125,8 @@ k -n kueue-system wait --for=condition=Available deploy/kueue-controller-manager
 
 step "4. build and load images (tag $TAG)"
 # The builds are confined to CPUSET because the host is shared; BuildKit cannot confine a build, the legacy builder can.
+. hack/lib/build-stages.sh || die "read hack/lib/build-stages.sh"
+drop_old_build_stages >>"$LOG" 2>&1
 build() { DOCKER_BUILDKIT=0 run docker build --cpuset-cpus "$CPUSET" --build-arg TARGETARCH=amd64 "$@"; }
 build -t controller:$TAG -f Dockerfile . || die "operator image"
 build -t gateway:$TAG -f Dockerfile.gateway . || die "gateway image"
@@ -245,7 +247,7 @@ k -n "$CNS" create secret generic control-api-config --from-file=application.yam
 sed -e "s/GATEWAY_NS/$NS/g" -e "s/control-api:TAG/control-api:$TAG/" services/control-api/deploy/kind.yaml | k apply -f - >>"$LOG" 2>&1 || die "control API manifests"
 k -n "$CNS" rollout status deploy/postgres --timeout=180s >>"$LOG" 2>&1 || die "postgres rollout"
 k -n "$CNS" rollout status deploy/control-api --timeout=300s >>"$LOG" 2>&1 || die "control API rollout"
-for _ in $(seq 1 60); do curl -sf "$API/actuator/health/readiness" >/dev/null && break; sleep 2; done
+for _ in $(seq 1 60); do curl -sf "$API/readyz" >/dev/null && break; sleep 2; done
 
 step "9. tenants and a key for the load, issued through the control API"
 api POST /api/v1/tenants '{"id":"load","displayName":"Load"}' >>"$LOG" || die "tenant load"
@@ -285,7 +287,7 @@ sleep 15
 PG_AT=$(date -u +%H:%M:%S.%N)
 k -n "$CNS" scale deploy/postgres --replicas=0 >>"$LOG" 2>&1 || die "scale postgres down"
 sleep 5
-api_down=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$API/actuator/health" || true)
+api_down=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$API/livez" || true)
 pods_down=$(kl_count k -n "$CNS" get pods --no-headers) || die "could not list the pods in $CNS to confirm the kill"
 log "control API killed at $KILL_AT, Postgres at $PG_AT; health answered '$api_down', pods in $CNS: $pods_down"
 [ "$pods_down" = 0 ] || die "the control namespace still has pods; the kill did not take"
@@ -308,7 +310,7 @@ k -n "$CNS" scale deploy/postgres --replicas=1 >>"$LOG" 2>&1
 k -n "$CNS" rollout status deploy/postgres --timeout=180s >>"$LOG" 2>&1 || die "postgres back"
 k -n "$CNS" scale deploy/control-api --replicas=1 >>"$LOG" 2>&1
 k -n "$CNS" rollout status deploy/control-api --timeout=300s >>"$LOG" 2>&1 || die "control API back"
-for _ in $(seq 1 60); do curl -sf "$API/actuator/health/readiness" >/dev/null && break; sleep 2; done
+for _ in $(seq 1 60); do curl -sf "$API/readyz" >/dev/null && break; sleep 2; done
 # The ledger is written by one goroutine after each response ends; this waits for the last of them.
 sleep 5
 TO=$(date -u -d "@$(( $(date +%s) + 60 ))" +%Y-%m-%dT%H:%M:%SZ)
@@ -326,7 +328,7 @@ k -n "$CNS" rollout status deploy/control-api --timeout=300s >>"$LOG" 2>&1 || di
 # rollout status returns once the new Pod is ready, while the old one may still be in the NodePort's path, so the old
 # Pod must be gone before the next call.
 for p in $OLD_PODS; do k -n "$CNS" wait --for=delete "$p" --timeout=120s >>"$LOG" 2>&1; done
-for _ in $(seq 1 60); do curl -sf "$API/actuator/health/readiness" >/dev/null && break; sleep 2; done
+for _ in $(seq 1 60); do curl -sf "$API/readyz" >/dev/null && break; sleep 2; done
 api GET "/api/v1/tenants/load/usage?from=$FROM&to=$TO" > "$REC/load-usage-2.json" || die "load usage after restart"
 
 step "14. replay the whole gateway ledger: every row is a duplicate"
@@ -372,5 +374,6 @@ jq -e '.killFailedRequests == 0 and .killLoad.rows == .killLoad.scheduled and .k
   and .propagation.failedRounds == 0' "$REC/result.json" >/dev/null \
   || die "a criterion is false: $(jq -c '{killFailedRequests, reconciledAfterRestart, reconciledAfterReplay, restartTotalsEqual, replayDoubleCounted, replayTotalsEqual}' "$REC/result.json")"
 
-teardown
 log "record: $REC"
+# Last, because a line logged after it would hide its status, and a cluster left behind can block the next run.
+teardown || { log "FAILED at: teardown, cluster $CLUSTER could not be deleted; see $LOG"; exit 1; }

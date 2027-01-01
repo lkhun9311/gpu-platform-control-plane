@@ -1,0 +1,7 @@
+source=df0aea003218a2f2cc352172f69045d674c72c9ebc7285fe130d5eb584cd6aa4
+commit=ea3209cb4f9b3775853163d9cac0399ba6deac9e
+seed=925f497248cc50671ada314a7ca4932bc53f33b9906243eea41dc1e4b5e5e4f4
+seed_main=7772e79d08cdecbc5cb5477b95ceb53589ba2685
+study_seconds=1336
+failures=0
+result=PASS

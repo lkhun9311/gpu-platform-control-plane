@@ -111,7 +111,7 @@ nodes:
   - role: worker
 EOF
 CREATED=1
-ko_create "$CLUSTER" "$KO_MARK" --config "$OUT/kind.yaml" --wait 180s >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --image "$KO_EKS_NODE_IMAGE" --config "$OUT/kind.yaml" --wait 180s >>"$LOG" 2>&1 || die "kind create"
 TRAIN_NODES=("$CLUSTER-worker2" "$CLUSTER-worker3")
 for n in "${TRAIN_NODES[@]}"; do
   k taint node "$n" nvidia.com/gpu=present:NoSchedule >>"$LOG" 2>&1 || die "taint $n"

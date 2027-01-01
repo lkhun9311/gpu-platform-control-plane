@@ -10,7 +10,7 @@ import java.util.Optional;
  * @param spec the release fields as the spec holds them, with no name
  * @param recorded the release the last release call wrote, or null; stale when the spec was edited since
  * @param previous the rollback target the last release call kept, or null
- * @param hasEngine whether spec.engine is set, which is where spec.engine.vllm.modelRevision lives
+ * @param engine which engine spec.engine names, in whose block modelRevision lives
  * @param manifestSha256 spec.model.manifestSHA256, which pins the files of the address in the spec, or empty
  * @param trackedBy the Argo CD marker found on the object, or null when Argo CD does not track it
  * @param releaseOwner who the object's owner label hands its releases to, or null when it carries none
@@ -18,7 +18,7 @@ import java.util.Optional;
  *     overrides
  * @param modelName spec.model.name, the name the gateway routes by
  * @param recordedModelName the model name the last release call wrote beside its release, or null
- * @param runtime spec.engine without its model revision, spec.admission, the serving port unless it is 8080, and the
+ * @param runtime spec.engine without vLLM's model revision, spec.admission, the serving port unless it is 8080, and the
  *     GPU count unless it is 0, in one canonical form; empty when none is set
  * @param recordedRuntime the runtime the last release call wrote beside its release; empty when it wrote none
  * @param recordedGeneration the generation the last release call's own write gave the object, or 0 when it recorded none
@@ -37,7 +37,7 @@ public record DeploymentState(
         ModelRelease spec,
         ModelRelease recorded,
         ModelRelease previous,
-        boolean hasEngine,
+        Engine engine,
         String manifestSha256,
         String trackedBy,
         String releaseOwner,
@@ -53,6 +53,13 @@ public record DeploymentState(
         List<ReleaseOperation> operations,
         boolean deleting,
         RolloutStatus status) {
+
+    /** OTHER is a spec.engine this service does not know, whose revision it neither reads nor writes. */
+    public enum Engine { NONE, VLLM, TRITON, OTHER }
+
+    public boolean hasEngine() {
+        return engine != Engine.NONE;
+    }
 
     /**
      * The release the spec serves now.

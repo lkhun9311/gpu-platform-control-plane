@@ -17,20 +17,30 @@ spring:
     locations: classpath:db/migration
   jackson:
     default-property-inclusion: always
+    deserialization:
+      # A count of 3.9 would otherwise be read as 3, and a settlement for 3 requests cannot be taken back.
+      accept-float-as-int: false
 
 server:
   port: 8080
   shutdown: graceful
 
 management:
+  # A port of its own, as the gateway has for its metrics, so the Service callers use never leads to them.
+  # SecurityConfig lets a scrape through without a credential on this port, and refuses the metrics to everyone when it is
+  # set to the REST port.
+  server:
+    port: ${CONTROL_API_MANAGEMENT_PORT:8081}
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,prometheus
   endpoint:
     health:
       probes:
         enabled: true
+        # /livez and /readyz on the REST port, because a management port that answers says nothing about that one.
+        add-additional-paths: true
   # Tracing is off unless MANAGEMENT_TRACING_ENABLED=true, and nothing is exported unless MANAGEMENT_OTLP_TRACING_ENDPOINT is set.
   # Off is the default because the Go gateway and operator make the same choice: a cluster with no collector pays nothing.
   tracing:

@@ -1,0 +1,44 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>CyclomaticComplexMethod:RateUsageJobConfig.kt$RateUsageJobConfig$@Bean fun reconcileInvoice(store: InvoiceStore, usage: ControlApiUsage, fx: FxRates, meter: GpuMeterSource): Step</ID>
+    <ID>IteratorNotThrowingNoSuchElementException:ControlApiUsage.kt$RowStream : IteratorAutoCloseable</ID>
+    <ID>LongMethod:RateUsageJobConfig.kt$RateUsageJobConfig$@Bean fun reconcileInvoice(store: InvoiceStore, usage: ControlApiUsage, fx: FxRates, meter: GpuMeterSource): Step</ID>
+    <ID>LongParameterList:BillingJdbc.kt$InvoiceStore$( key: InvoiceKey, totals: UsageTotals, exact: BigDecimal, payable: BigDecimal, fxRateId: Long, krw: BigDecimal, settlements: List&lt;Settlement&gt; = emptyList(), gpu: GpuRated? = null, )</ID>
+    <ID>MagicNumber:BillingJdbc.kt$InvoiceStore$10</ID>
+    <ID>MagicNumber:BillingJdbc.kt$InvoiceStore$3</ID>
+    <ID>MagicNumber:BillingJdbc.kt$InvoiceStore$4</ID>
+    <ID>MagicNumber:BillingJdbc.kt$InvoiceStore$5</ID>
+    <ID>MagicNumber:BillingJdbc.kt$InvoiceStore$6</ID>
+    <ID>MagicNumber:BillingJdbc.kt$InvoiceStore$7</ID>
+    <ID>MagicNumber:BillingJdbc.kt$InvoiceStore$8</ID>
+    <ID>MagicNumber:BillingJdbc.kt$InvoiceStore$9</ID>
+    <ID>MagicNumber:BillingJdbc.kt$JdbcFxRates$3</ID>
+    <ID>MagicNumber:BillingJdbc.kt$JdbcFxRates$4</ID>
+    <ID>MagicNumber:BillingJdbc.kt$JdbcFxRates$5</ID>
+    <ID>MagicNumber:BillingJdbc.kt$JdbcFxRates$6</ID>
+    <ID>MagicNumber:BillingJdbc.kt$JdbcTokenPriceSource$3</ID>
+    <ID>MagicNumber:BillingProperties.kt$BillingProperties.ControlApi$10</ID>
+    <ID>MagicNumber:BillingProperties.kt$BillingProperties.ControlApi$5</ID>
+    <ID>MagicNumber:BillingProperties.kt$BillingProperties.Fx$7</ID>
+    <ID>MagicNumber:BillingProperties.kt$BillingProperties.Run$40</ID>
+    <ID>MagicNumber:BillingProperties.kt$BillingProperties.Run$7</ID>
+    <ID>MagicNumber:InvoiceKey.kt$InvoiceKey$1000</ID>
+    <ID>MagicNumber:SessionEvidence.kt$SessionEvidence$3</ID>
+    <ID>MagicNumber:SessionEvidence.kt$SessionEvidence$4</ID>
+    <ID>MagicNumber:SessionEvidence.kt$SessionEvidence$5</ID>
+    <ID>MagicNumber:SessionEvidence.kt$SessionEvidence$6</ID>
+    <ID>ReturnCount:RateLauncher.kt$RateLauncher$fun recoverStale(params: RateParams): Long?</ID>
+    <ID>SpreadOperator:BillingApplication.kt$(*args)</ID>
+    <ID>SwallowedException:InvoiceController.kt$InvoiceController$e: IllegalArgumentException</ID>
+    <ID>SwallowedException:RateCommand.kt$RateCommand$e: JobInstanceAlreadyCompleteException</ID>
+    <ID>SwallowedException:RateUsageJobConfig.kt$RateParams.Companion$e: RuntimeException</ID>
+    <ID>ThrowsCount:InvoiceController.kt$InvoiceController$private fun parse(tenant: String, window: String): InvoiceKey</ID>
+    <ID>ThrowsCount:RateUsageJobConfig.kt$RateParams.Companion$fun of(p: JobParameters): RateParams</ID>
+    <ID>TooGenericExceptionCaught:RateCommand.kt$RateCommand$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:RateUsageJobConfig.kt$RateParams.Companion$e: RuntimeException</ID>
+    <ID>TooManyFunctions:BillingJdbc.kt$InvoiceStore</ID>
+    <ID>UnusedParameter:RateUsageJobTest.kt$RateUsageJobTest$endedAt: Instant</ID>
+  </CurrentIssues>
+</SmellBaseline>

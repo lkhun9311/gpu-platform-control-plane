@@ -124,7 +124,7 @@ make docker-build-gpu-simulator GPU_SIMULATOR_IMG=gpu-simulator:$TAG >>"$LOG" 2>
 make docker-build-benchharness BENCHHARNESS_IMG=benchharness:$TAG >>"$LOG" 2>&1 || die "stub image"
 
 log "cluster"
-ko_create "$CLUSTER" "$KO_MARK" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --image "$KO_EKS_NODE_IMAGE" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
 # On a shared machine CPUSET keeps the kind nodes off CPUs another session holds; unset, the nodes are left as kind made them.
 if [[ -n "${CPUSET:-}" ]]; then
   for node in $(kind get nodes --name "$CLUSTER"); do
@@ -150,7 +150,17 @@ k -n "$SYS" set env ds/gpu-simulator FAKE_GPU_COUNT=1 >>"$LOG" 2>&1 || die "simu
 k -n "$SYS" rollout status ds/gpu-simulator --timeout=180s >>"$LOG" 2>&1 || die "simulator rollout"
 
 log "gateway"
-kustomize build config/gateway-kind | k apply -f - >>"$LOG" 2>&1 || die "gateway"
+# The study registered a gateway without arguments, and run.sh refuses any other.
+# config/gateway bounds a replica's requests since then, so the rehearsal takes the arguments out as a session has to.
+kustomize build config/gateway-kind |
+  python3 -c '
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+for d in docs:
+    if d["kind"] == "Deployment":
+        for c in d["spec"]["template"]["spec"]["containers"]:
+            c.pop("args", None)
+yaml.safe_dump_all(docs, sys.stdout)' | k apply -f - >>"$LOG" 2>&1 || die "gateway"
 k -n "$SYS" set image deploy -l app.kubernetes.io/component=gateway "*=gateway:$TAG" >>"$LOG" 2>&1 || die "gateway image"
 k -n "$SYS" create secret generic gateway-api-keys --from-literal=placeholder=nobody >>"$LOG" 2>&1 || die "key secret"
 GW_DEP="$(k -n "$SYS" get deploy -l app.kubernetes.io/component=gateway -o jsonpath='{.items[0].metadata.name}')"

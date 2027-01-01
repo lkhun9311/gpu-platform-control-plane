@@ -6,11 +6,12 @@ export type Session =
   // The dev server on the operator's own machine: no sign-in, and the operator's own credentials behind the proxy.
   | { state: "local" }
   // Fixtures only, chosen at build time.
-  | { state: "sample" }
+  // With a tenant it shows what that tenant's own people see, and without one what an administrator sees.
+  | { state: "sample"; tenant?: string }
   | { state: "disabled" }
   | { state: "signedOut" }
   | { state: "noAccess"; subject: string; csrfToken: string }
-  | { state: "signedIn"; admin: boolean; tenant?: string; csrfToken: string };
+  | { state: "signedIn"; admin: boolean; tenant?: string; chat: boolean; csrfToken: string };
 
 // "sample" is missing because a server must not be able to say it; see main.tsx.
 const FROM_SERVER = ["local", "disabled", "signedOut", "noAccess", "signedIn"];

@@ -173,6 +173,8 @@ done_step
 step build
 (cd services/control-api && ./gradlew bootJar --max-workers=4 --console=plain) >>"$LOG" 2>&1 || die "bootJar"
 # BuildKit cannot confine a build to CPUSET; the legacy builder can, and the host is shared.
+. hack/lib/build-stages.sh || die "read hack/lib/build-stages.sh"
+drop_old_build_stages >>"$LOG" 2>&1
 build() { DOCKER_BUILDKIT=0 run docker build --cpuset-cpus "$CPUSET" --build-arg TARGETARCH=amd64 "$@"; }
 build -t "$(image controller)" -f Dockerfile . || die "operator image"
 build -t "$(image gateway)" -f Dockerfile.gateway . || die "gateway image"
@@ -214,12 +216,15 @@ k -n kueue-system wait --for=condition=Available deploy/kueue-controller-manager
 # Kueue's Deployment reports Available before its webhook answers, and that webhook mutates every Deployment applied
 # after it, so the first apply below is retried until the webhook takes calls.
 for i in $(seq 1 30); do
-  kubectl kustomize config/crd | k apply --server-side --dry-run=server -f - >/dev/null 2>&1 \
+  kubectl kustomize config/crd | k apply --server-side --force-conflicts --dry-run=server -f - >/dev/null 2>&1 \
     && k create deployment webhook-probe --image=busybox --dry-run=server -o name >>"$LOG" 2>&1 && break
   [ "$i" = 30 ] && die "the Kueue webhook never answered"
   sleep 5
 done
-kubectl kustomize config/crd | k apply --server-side -f - >>"$LOG" 2>&1 || die "CRDs"
+# This commit's definitions must win over another branch's that Argo CD or an earlier run left under its own field
+# manager, because the operator built from it is written for them.
+# The probe above is forced too, or such a conflict would be read as a webhook that never answered.
+kubectl kustomize config/crd | k apply --server-side --force-conflicts -f - >>"$LOG" 2>&1 || die "CRDs"
 k create namespace "$NS" --dry-run=client -o yaml | k apply -f - >>"$LOG" 2>&1
 # --force-conflicts because a previous run on the same cluster left the image fields owned by kubectl set image.
 kubectl kustomize config/operator | k apply --server-side --force-conflicts -f - >>"$LOG" 2>&1 || die "operator"
@@ -340,8 +345,8 @@ else
   forward "$CNS" svc/control-api 8080 || die "control API port-forward"
   API=$FWD_URL
 fi
-for _ in $(seq 1 60); do curl -sf "$API/actuator/health/readiness" >/dev/null && break; sleep 2; done
-curl -sf "$API/actuator/health/readiness" >/dev/null || die "control API not ready"
+for _ in $(seq 1 60); do curl -sf "$API/readyz" >/dev/null && break; sleep 2; done
+curl -sf "$API/readyz" >/dev/null || die "control API not ready"
 done_step
 
 step tenant-and-key

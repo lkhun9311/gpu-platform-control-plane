@@ -27,6 +27,7 @@ import (
 
 	// Prefer Google's vetted token-bucket limiter over a hand-rolled one (design spec Components section).
 	"golang.org/x/time/rate"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
@@ -38,14 +39,24 @@ import (
 // This signals "policy not provisioned" rather than a read failure, so the caller translates it to 403.
 var ErrNoPolicy = errors.New("no GPUQuotaPolicy for tenant")
 
+// PolicyTenantIndex is the cache index of GPUQuotaPolicy by spec.tenant.
+const PolicyTenantIndex = "spec.tenant"
+
+// PolicyTenantIndexer is the index's extractor, shared with tests so their client selects as the cache does.
+func PolicyTenantIndexer(o client.Object) []string {
+	return []string{o.(*platformv1.GPUQuotaPolicy).Spec.Tenant}
+}
+
 // policyForTenant returns the single GPUQuotaPolicy governing tenant, or ErrNoPolicy if none exists.
 //
 // Design rationale (design spec Identity model section): GPUQuotaPolicy is cluster-scoped and nothing stops two policies from sharing a spec.tenant.
 //
 // Limiter state must not become non-deterministic in that case, so exactly one is chosen by a deterministic rule: the oldest creationTimestamp wins, and ties break on ascending name.
 func (s *Server) policyForTenant(ctx context.Context, tenant string) (*platformv1.GPUQuotaPolicy, error) {
+	// Only the tenant's own policies are read, through the index NewCache registers.
+	// Reading all of them copied every policy on the platform for each request.
 	var list platformv1.GPUQuotaPolicyList
-	if err := s.Client.List(ctx, &list); err != nil {
+	if err := s.Client.List(ctx, &list, client.MatchingFields{PolicyTenantIndex: tenant}); err != nil {
 		// A read failure (e.g. an API server error) propagates as-is.
 		return nil, err
 	}
@@ -54,6 +65,8 @@ func (s *Server) policyForTenant(ctx context.Context, tenant string) (*platformv
 	var oldest *platformv1.GPUQuotaPolicy
 	for i := range list.Items {
 		p := &list.Items[i]
+		// The index already selected by tenant.
+		// The check stays so that an index that ever drifts from this field cannot hand a tenant another's policy.
 		if p.Spec.Tenant != tenant {
 			continue
 		}
@@ -101,11 +114,50 @@ type RateLimiter interface {
 // two (experiments/gateway-replica-limit); the redis store is what runs more than one.
 //
 // Concurrent requests read and write the map, so a Mutex guards it.
+//
+// A tenant that stays away until its bucket is full again is forgotten, so the map holds the tenants of late and
+// not every tenant the process has ever served; forgetIdle says why that changes no decision.
 type bucketRegistry struct {
 	// mu guards buckets against concurrent access, since Go's built-in map is not safe for concurrent writes.
 	mu sync.Mutex
 	// buckets maps a tenant name to that tenant's bucket.
 	buckets map[string]*trackedBucket
+	// swept is when forgetIdle last went through buckets.
+	swept time.Time
+	// now is the clock; nil is the wall clock.
+	now func() time.Time
+}
+
+// idleSweepEvery is how often per-tenant state is looked through for entries to forget.
+// Going through it on every request would cost each request a pass over every tenant.
+const idleSweepEvery = time.Minute
+
+// clock reads now, or the wall clock when a test set none.
+func (b *bucketRegistry) clock() time.Time {
+	if b.now != nil {
+		return b.now()
+	}
+	return time.Now()
+}
+
+// forgetIdle drops every bucket that has refilled completely; the caller holds mu.
+//
+// A full bucket and a new one are the same bucket, because a new limiter starts full.
+// So a tenant that comes back finds exactly the tokens it would have had, and staying away earns nothing.
+// A bucket that is not yet full is kept however long its tenant has been away.
+//
+// One case differs: a policy whose burst was raised while its tenant was forgotten starts full at the new burst,
+// where the kept bucket would have had to refill the difference.
+func (b *bucketRegistry) forgetIdle(now time.Time) {
+	if now.Sub(b.swept) < idleSweepEvery {
+		return
+	}
+	b.swept = now
+	for tenant, tb := range b.buckets {
+		if tb.limiter.TokensAt(now) >= float64(tb.limiter.Burst()) {
+			delete(b.buckets, tenant)
+		}
+	}
 }
 
 // trackedBucket pairs a limiter with the policy values (rpm, burst) it was built from.
@@ -174,6 +226,9 @@ func (b *bucketRegistry) Reserve(tenant string, rl *platformv1.GPUQuotaRateLimit
 	burst := int(rl.Burst)
 
 	b.mu.Lock()
+	// Read under the lock, so the times the limiters see never run backwards between two requests.
+	now := b.clock()
+	b.forgetIdle(now)
 	tb, ok := b.buckets[tenant]
 	if !ok {
 		// First time seeing this tenant, so build and register a limiter, which starts out full.
@@ -187,25 +242,26 @@ func (b *bucketRegistry) Reserve(tenant string, rl *platformv1.GPUQuotaRateLimit
 		// The policy values changed, so update the limiter in place rather than discarding it.
 		//
 		// Rebuilding would refill the bucket and hand a free burst to any tenant whose policy was edited.
-		tb.limiter.SetLimit(limit)
-		tb.limiter.SetBurst(burst)
+		tb.limiter.SetLimitAt(now, limit)
+		tb.limiter.SetBurstAt(now, burst)
 		tb.rpm = rl.RequestsPerMinute
 		tb.burst = rl.Burst
 	}
-	// Lift out just the limiter pointer so the map lock stays short.
-	limiter := tb.limiter
-	b.mu.Unlock()
-
-	// rate.Limiter is concurrency-safe on its own, so this runs outside the lock.
+	// The token is taken under the registry's lock.
+	// Outside it, forgetIdle could drop a full bucket between a request finding it and spending from it, and the
+	// tenant's next request would start a new full one: a token spent and never counted.
 	//
 	// Allow decides, and the wait is read afterwards without taking anything.
 	// Reserving to learn the wait and cancelling on refusal was tried and put the bucket in debt: a reservation
 	// cancelled after a later one was taken restores nothing, so overlapping refusals spent tokens no request used.
-	if limiter.Allow() {
+	allowed := tb.limiter.AllowN(now, 1)
+	limiter := tb.limiter
+	b.mu.Unlock()
+	if allowed {
 		return true, 0
 	}
 	// The read can race a concurrent refill or spend, so the hint is approximate; it never moves the bucket.
-	missing := 1 - limiter.TokensAt(time.Now())
+	missing := 1 - limiter.TokensAt(now)
 	if missing <= 0 || limiter.Limit() <= 0 {
 		return false, 0
 	}

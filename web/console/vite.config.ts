@@ -90,8 +90,12 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
+    // The page's content security policy takes no data address, so no small file may be written into the bundle as one.
+    build: { assetsInlineLimit: 0 },
     test: {
       environment: "jsdom",
+      // The design system's modules import style sheets, which only Vite's own loader understands.
+      server: { deps: { inline: [/@cloudscape-design/] } },
       globals: true,
       setupFiles: ["./src/test-setup.ts"],
     },

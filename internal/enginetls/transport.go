@@ -46,21 +46,27 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
+// Unpooled is a Transport with the same certificate and checks that opens a connection for each request and keeps none.
+func (t *Transport) Unpooled() *Transport {
+	base := t.base.Clone()
+	base.DisableKeepAlives = true
+	return NewTransport(t.loader, base)
+}
+
 // PinnedTo is a Transport with the same certificate and checks that connects to addr whatever host the URL names.
 //
 // The host stays the name the engine's certificate has to carry, so one replica of a Service can be asked by its address.
 // It keeps no connection, because a pool is found by the host and would hand one replica's connection to a request for another.
 func (t *Transport) PinnedTo(addr netip.AddrPort) *Transport {
-	base := t.base.Clone()
-	base.DisableKeepAlives = true
-	dial := base.DialContext
+	pinned := t.Unpooled()
+	dial := pinned.base.DialContext
 	if dial == nil {
 		dial = (&net.Dialer{}).DialContext
 	}
-	base.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+	pinned.base.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return dial(ctx, network, addr.String())
 	}
-	return NewTransport(t.loader, base)
+	return pinned
 }
 
 // with is the connection pool of one certificate.

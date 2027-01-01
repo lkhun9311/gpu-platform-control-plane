@@ -57,7 +57,7 @@ Where only the unknown answers would decide a limit, the cell is no result.
 | in `nostart`, the write | the end of the cell | only the earlier one, because the release never becomes Ready |
 | the removal of the stray replica | the end of the cell | only the released one, whatever connection it comes over |
 
-`t0` is when the controller first says Ready at the release's generation.
+`t0` is when the controller is first known to say Ready at the release's generation, from the control API's stream or from a look at the cluster, whichever is earlier.
 An answer that is not allowed is a wrong answer, and it is dated by when its request was sent.
 
 ## One fault, four judges
@@ -198,7 +198,7 @@ Missing evidence raises "no result" wherever it is read, and never becomes a zer
 
 - The controller never called the release Ready, so no arm had anything to accept.
 - The stale replica was not the same Pod, Ready and behind the Service, at every reading of the window, or in an acted cell until it was taken out.
-- In an acted cell, no client got a wrong answer between Ready and the removal, or the check named the replica and the release step left no word.
+- In an acted cell, the stray replica answered no client in the 5 s before it was taken out, or the check named the replica and the release step left no word.
 - The two GPU nodes are not the two that were qualified, asked by UID before and after every cell.
 - Under 20 golden prompts were answered.
 - The released replica restarted, was replaced by another, or there was not exactly one.
@@ -296,7 +296,7 @@ The expected case takes $0.6211 an hour for a node, the quote recorded on 2026-1
 | Engine starts | 14, of which two are for the answer set |
 | GPU minutes expected, for each of the two nodes | 90 |
 | GPU minutes at every bound | 307 |
-| Smallest `TTL_MINUTES` | 487 |
+| Smallest `TTL_MINUTES` | 488 |
 | NAT traffic | 51 GB, $3.01 |
 | Cost expected, with three hours of cluster | $5.97 |
 | Cost with every bound reached at the ceiling | $13.19 |
@@ -328,5 +328,42 @@ The gateway of the paid run comes from the deploy branch, so this change is prom
 The paid run, after the owner's approval of that run:
 
 ```sh
-AWS_PROFILE=<the lab profile> SESSION_CONFIRM=yes STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge TTL_MINUTES=487 hack/eks-gitops-session.sh
+AWS_PROFILE=<the lab profile> SESSION_CONFIRM=yes STUDY=wronganswers WRONG_CONFIRM=2xg5.xlarge TTL_MINUTES=488 hack/eks-gitops-session.sh
 ```
+
+## The first attempt, 2026-12-28
+
+It stopped before a GPU was bought and measured nothing.
+The tenant's bundle, with the namespace's tenant label and the control API's right to read an engine Pod, was not on the cluster.
+No Argo CD application holds that bundle, and only the rehearsal's own setup had applied it.
+The study now applies it itself on both clusters, so the rehearsal takes the same step as the paid run.
+That step adds a minute to the preparation's bound.
+The cells, the predictions and the scorer are unchanged.
+
+## The second attempt, 2026-12-28
+
+It bought two g5.xlarge Spot nodes, ran four cells of 24 and stopped at the first no result, as registered.
+
+| Cell | Verdict as registered |
+|---|---|
+| `r1-stale` | holds |
+| `r1-cut` | holds |
+| `r1-rollback` | holds |
+| `r1-stale-acted` | no result: no client got a wrong answer after `t0` |
+
+One repetition of three cells is no result for the study, and none of the seven predictions is decided by it.
+
+The fourth cell is a defect of the measurement.
+The scorer took `t0` from the looks at the cluster alone, and the first look that saw Ready came 0.8 s after the control API had passed it on.
+The release step acts on that stream, and had taken the stray replica out 0.3 s before the look.
+In the rehearsal the look came first, so the defect did not show there.
+
+Two rules changed after that cell was seen, and before any further one:
+
+- `t0` is the earlier of the stream and the look.
+- An acted cell with no wrong answer before the removal is judged, and no longer no result, if the stray replica answered a client in the 5 s before it was taken out.
+  A removal that comes before the next request reaches the stray is the best outcome of the step under test, and the old rule called it missing evidence.
+
+The verdict of the fourth cell stays no result.
+The predictions and their limits are unchanged.
+The next attempt starts again from the first repetition, and no cell of this one is added to it.

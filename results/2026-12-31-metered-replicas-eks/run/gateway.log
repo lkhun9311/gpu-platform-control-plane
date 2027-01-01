@@ -1,0 +1,4 @@
+[pod/gateway-0/gateway] 2026-12-31T11:23:51Z	INFO	gateway	serving	{"addr": ":8080"}
+[pod/gateway-0/gateway] 2026-12-31T11:23:52Z	INFO	gateway	cache synced; gateway ready
+[pod/gateway-1/gateway] 2026-12-31T11:23:28Z	INFO	gateway	serving	{"addr": ":8080"}
+[pod/gateway-1/gateway] 2026-12-31T11:23:29Z	INFO	gateway	cache synced; gateway ready

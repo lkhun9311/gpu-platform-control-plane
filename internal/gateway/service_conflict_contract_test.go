@@ -49,6 +49,7 @@ var _ = Describe("a refused Service, from the controller to the router", func() 
 			WithIndex(&platformv1.InferenceDeployment{}, ModelNameIndex, func(o client.Object) []string {
 				return []string{o.(*platformv1.InferenceDeployment).Spec.Model.Name}
 			}).
+			WithIndex(&platformv1.GPUQuotaPolicy{}, PolicyTenantIndex, PolicyTenantIndexer).
 			WithStatusSubresource(&platformv1.InferenceDeployment{}).
 			WithObjects(objs...).
 			Build()

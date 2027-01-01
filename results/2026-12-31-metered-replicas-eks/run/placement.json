@@ -1,0 +1,51 @@
+{
+  "nodes": [
+    {
+      "name": "node-1",
+      "zone": "ap-northeast-2a",
+      "type": "t3.large"
+    },
+    {
+      "name": "node-2",
+      "zone": "ap-northeast-2a",
+      "type": "t3.large"
+    }
+  ],
+  "volumes": [
+    {
+      "volume": "pvc-0863185b-2f59-497a-b6fb-f22dfc0c5346",
+      "claim": "usage-gateway-0",
+      "zones": [
+        "ap-northeast-2a"
+      ]
+    },
+    {
+      "volume": "pvc-2e73d65a-613d-4aba-87e3-9f4f7b58662e",
+      "claim": "postgres",
+      "zones": [
+        "ap-northeast-2a"
+      ]
+    },
+    {
+      "volume": "pvc-61a9b175-6f72-49f5-8f62-e1c72b0a4df1",
+      "claim": "usage-gateway-2",
+      "zones": [
+        "ap-northeast-2a"
+      ]
+    },
+    {
+      "volume": "pvc-86cd7e57-e825-4ad1-a751-bc6188d150e6",
+      "claim": "billing-postgres",
+      "zones": [
+        "ap-northeast-2a"
+      ]
+    },
+    {
+      "volume": "pvc-d5c74fd8-e545-4a51-acda-a90b9898b6d8",
+      "claim": "usage-gateway-1",
+      "zones": [
+        "ap-northeast-2a"
+      ]
+    }
+  ]
+}

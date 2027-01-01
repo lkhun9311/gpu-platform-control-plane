@@ -1,0 +1,294 @@
+{
+ "cells": {
+  "after": {
+   "completed": 536,
+   "gaps": [],
+   "invoice": "RECONCILED",
+   "lines": 536,
+   "not_billed_once": 0,
+   "recorded_though_the_client_got_no_whole_answer": 0,
+   "requests": 536,
+   "rows": 536,
+   "rows_per_replica": {
+    "gateway-0": 286,
+    "gateway-1": 250
+   },
+   "unaccounted": {
+    "answered with an error and no row": 0,
+    "cut when the process died, before the gateway could record them": 0,
+    "no answer at all, so nothing shows that a gateway served them": 0,
+    "recorded on a volume that nobody can read": 0
+   },
+   "verdict": "PASS",
+   "why": []
+  },
+  "kill": {
+   "completed": 598,
+   "gaps": [
+    [
+     "gateway-1",
+     "2026-12-29T20:43:48.212086Z",
+     "2026-12-29T20:43:49.66015Z"
+    ]
+   ],
+   "invoice": "SETTLED",
+   "lines": 598,
+   "not_billed_once": 0,
+   "recorded_though_the_client_got_no_whole_answer": 0,
+   "requests": 605,
+   "rows": 598,
+   "rows_per_replica": {
+    "gateway-0": 244,
+    "gateway-1": 148,
+    "gateway-2": 206
+   },
+   "unaccounted": {
+    "answered with an error and no row": 0,
+    "cut when the process died, before the gateway could record them": 2,
+    "no answer at all, so nothing shows that a gateway served them": 5,
+    "recorded on a volume that nobody can read": 0
+   },
+   "verdict": "PASS",
+   "why": []
+  },
+  "move-1": {
+   "came_back": true,
+   "completed": 608,
+   "gaps": [],
+   "invoice": "RECONCILED",
+   "lines": 608,
+   "not_billed_once": 0,
+   "recorded_though_the_client_got_no_whole_answer": 0,
+   "requests": 608,
+   "rows": 608,
+   "rows_per_replica": {
+    "gateway-0": 226,
+    "gateway-1": 144,
+    "gateway-2": 238
+   },
+   "times": {
+    "created_s": 2.0,
+    "reader_delay_s": 0.1,
+    "ready_s": 15.0,
+    "scheduled_s": 2.0,
+    "started_s": 3.0
+   },
+   "unaccounted": {
+    "answered with an error and no row": 0,
+    "cut when the process died, before the gateway could record them": 0,
+    "no answer at all, so nothing shows that a gateway served them": 0,
+    "recorded on a volume that nobody can read": 0
+   },
+   "verdict": "PASS",
+   "why": []
+  },
+  "move-2": {
+   "came_back": true,
+   "completed": 592,
+   "gaps": [],
+   "invoice": "RECONCILED",
+   "lines": 592,
+   "not_billed_once": 0,
+   "recorded_though_the_client_got_no_whole_answer": 0,
+   "requests": 592,
+   "rows": 592,
+   "rows_per_replica": {
+    "gateway-0": 245,
+    "gateway-1": 131,
+    "gateway-2": 216
+   },
+   "times": {
+    "created_s": 2.0,
+    "reader_delay_s": 0.9,
+    "ready_s": 13.0,
+    "scheduled_s": 2.0,
+    "started_s": 2.0
+   },
+   "unaccounted": {
+    "answered with an error and no row": 0,
+    "cut when the process died, before the gateway could record them": 0,
+    "no answer at all, so nothing shows that a gateway served them": 0,
+    "recorded on a volume that nobody can read": 0
+   },
+   "verdict": "PASS",
+   "why": []
+  },
+  "move-3": {
+   "came_back": true,
+   "completed": 586,
+   "gaps": [],
+   "invoice": "RECONCILED",
+   "lines": 586,
+   "not_billed_once": 0,
+   "recorded_though_the_client_got_no_whole_answer": 0,
+   "requests": 586,
+   "rows": 586,
+   "rows_per_replica": {
+    "gateway-0": 236,
+    "gateway-1": 128,
+    "gateway-2": 222
+   },
+   "times": {
+    "created_s": 2.0,
+    "reader_delay_s": 0.4,
+    "ready_s": 14.0,
+    "scheduled_s": 2.0,
+    "started_s": 2.0
+   },
+   "unaccounted": {
+    "answered with an error and no row": 0,
+    "cut when the process died, before the gateway could record them": 0,
+    "no answer at all, so nothing shows that a gateway served them": 0,
+    "recorded on a volume that nobody can read": 0
+   },
+   "verdict": "PASS",
+   "why": []
+  },
+  "replace": {
+   "completed": 584,
+   "gaps": [],
+   "invoice": "RECONCILED",
+   "lines": 584,
+   "not_billed_once": 0,
+   "recorded_though_the_client_got_no_whole_answer": 0,
+   "requests": 584,
+   "rows": 584,
+   "rows_per_replica": {
+    "gateway-0": 236,
+    "gateway-1": 128,
+    "gateway-2": 220
+   },
+   "unaccounted": {
+    "answered with an error and no row": 0,
+    "cut when the process died, before the gateway could record them": 0,
+    "no answer at all, so nothing shows that a gateway served them": 0,
+    "recorded on a volume that nobody can read": 0
+   },
+   "verdict": "PASS",
+   "why": []
+  },
+  "roll": {
+   "completed": 1392,
+   "gaps": [],
+   "invoice": "RECONCILED",
+   "lines": 1392,
+   "not_billed_once": 0,
+   "recorded_though_the_client_got_no_whole_answer": 0,
+   "requests": 1392,
+   "rows": 1392,
+   "rows_per_replica": {
+    "gateway-0": 447,
+    "gateway-1": 472,
+    "gateway-2": 473
+   },
+   "unaccounted": {
+    "answered with an error and no row": 0,
+    "cut when the process died, before the gateway could record them": 0,
+    "no answer at all, so nothing shows that a gateway served them": 0,
+    "recorded on a volume that nobody can read": 0
+   },
+   "verdict": "PASS",
+   "why": []
+  },
+  "scale-down": {
+   "completed": 952,
+   "gaps": [
+    [
+     "gateway-2",
+     "2026-12-29T20:52:32.669367Z",
+     "2026-12-29T20:52:53Z"
+    ]
+   ],
+   "invoice": "SETTLED",
+   "lines": 887,
+   "not_billed_once": 0,
+   "recorded_though_the_client_got_no_whole_answer": 0,
+   "requests": 952,
+   "rows": 887,
+   "rows_per_replica": {
+    "gateway-0": 376,
+    "gateway-1": 367,
+    "gateway-2": 144
+   },
+   "unaccounted": {
+    "answered with an error and no row": 0,
+    "cut when the process died, before the gateway could record them": 0,
+    "no answer at all, so nothing shows that a gateway served them": 0,
+    "recorded on a volume that nobody can read": 65
+   },
+   "verdict": "PASS",
+   "why": []
+  },
+  "steady": {
+   "completed": 536,
+   "gaps": [],
+   "invoice": "RECONCILED",
+   "lines": 536,
+   "not_billed_once": 0,
+   "recorded_though_the_client_got_no_whole_answer": 0,
+   "requests": 536,
+   "rows": 536,
+   "rows_per_replica": {
+    "gateway-0": 166,
+    "gateway-1": 177,
+    "gateway-2": 193
+   },
+   "unaccounted": {
+    "answered with an error and no row": 0,
+    "cut when the process died, before the gateway could record them": 0,
+    "no answer at all, so nothing shows that a gateway served them": 0,
+    "recorded on a volume that nobody can read": 0
+   },
+   "verdict": "PASS",
+   "why": []
+  },
+  "volume-lost": {
+   "completed": 856,
+   "gaps": [
+    [
+     "gateway-2",
+     "2026-12-29T20:47:22.403031Z",
+     "2026-12-29T20:47:56.34677Z"
+    ]
+   ],
+   "invoice": "OPEN",
+   "lines": 800,
+   "not_billed_once": 0,
+   "recorded_though_the_client_got_no_whole_answer": 0,
+   "requests": 856,
+   "rows": 800,
+   "rows_per_replica": {
+    "gateway-0": 328,
+    "gateway-1": 317,
+    "gateway-2": 155
+   },
+   "unaccounted": {
+    "answered with an error and no row": 0,
+    "cut when the process died, before the gateway could record them": 0,
+    "no answer at all, so nothing shows that a gateway served them": 0,
+    "recorded on a volume that nobody can read": 56
+   },
+   "verdict": "PASS",
+   "why": []
+  }
+ },
+ "predictions": [
+  {
+   "is": "holds",
+   "says": "a replaced replica gets its ledger volume back on another node"
+  },
+  {
+   "is": "holds",
+   "says": "it is ready within 120 s of the deletion each time"
+  },
+  {
+   "is": "holds",
+   "says": "every completed request whose row was not lost on purpose is on exactly one invoice"
+  },
+  {
+   "is": "holds",
+   "says": "the seven cells of the kind run end as they did on kind"
+  }
+ ],
+ "verdict": "PASS"
+}

@@ -235,6 +235,41 @@ func TestAPinnedTransportAsksTheOneReplicaByTheServicesName(t *testing.T) {
 	}
 }
 
+// A Service with several engines picks one when a connection opens, so a kept connection would keep one engine.
+// Mutations that turn this red: keep the connection, and build the twin with a certificate or a check of its own.
+func TestAnUnpooledTransportOpensAConnectionForEachRequestAndChecksTheSame(t *testing.T) {
+	ca := enginetlstest.NewCA(t)
+	addr, _ := startProxy(t, ca.Dir(enginetlstest.Engine("chat", "serve-a")), text("a"))
+	pooled := clientOf(t, ca.Dir(enginetlstest.Gateway()), addr)
+	unpooled := &http.Client{Transport: pooled.Transport.(*enginetls.Transport).Unpooled(), Timeout: pooled.Timeout}
+	reusedBy := func(c *http.Client) (last bool) {
+		for range 2 {
+			ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) { last = i.Reused }})
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, chatURL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := c.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+		}
+		return last
+	}
+	if !reusedBy(pooled) {
+		t.Fatal("the pooled transport kept no connection, so this test would show nothing")
+	}
+	// The pool above holds an idle connection to the same host by now.
+	if reusedBy(unpooled) {
+		t.Error("a request took a kept connection")
+	}
+	if _, _, err := get(t, unpooled, "https://other.serve-a.svc:8080"); enginetls.ErrorCode(err) != enginetls.CodeHandshakeFailed {
+		t.Errorf("the engine passes for another deployment: %v", err)
+	}
+}
+
 // A renewal on both sides while a response is streaming: the stream ends whole, and a request sent meanwhile uses the new certificates.
 func TestAStreamOutlivesARenewalAndTheNextRequestUsesTheNewCertificate(t *testing.T) {
 	ca := enginetlstest.NewCA(t)

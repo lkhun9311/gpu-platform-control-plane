@@ -91,7 +91,7 @@ describe("createSampleApi", () => {
       api.listDeployments(),
       api.getUsage(new Date(0), new Date(1)),
       api.getLatency("1h"),
-      api.listAuditEvents(10),
+      api.listAuditEvents(undefined),
     ]);
     for (const r of results) expect(r.source.kind).toBe("mock");
   });
@@ -133,8 +133,8 @@ describe("createSourcesApi", () => {
 
   it("serves audit events from the mock adapter, labelled as mock", async () => {
     const api = createSourcesApi({ ...DEFAULT_BASES, fetch: vi.fn() });
-    const res = await api.listAuditEvents(2);
+    const res = await api.listAuditEvents(undefined);
     expect(res.source.kind).toBe("mock");
-    expect(res.data).toHaveLength(2);
+    expect(res.data.next).toBeNull();
   });
 });

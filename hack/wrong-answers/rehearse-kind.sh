@@ -76,7 +76,6 @@ until_taken "gateway rollout" k -n "$SYS" rollout status deploy/gateway --timeou
 until_taken "release policy" k apply -f config/policy/release-owned-fields.yaml
 until_taken "serve-a" k apply -f config/serving/namespace.yaml
 until_taken "serve-a's quota" k apply -f config/serving/gpuquotapolicy.yaml
-until_taken "serve-a's boundary" k apply -k config/tenants/serve-a
 # The stub asks for no GPU, so the two places that the GPU quota gives on EKS are counted in Pods here.
 # Without it the old ReplicaSet would make another replica, which it cannot on EKS.
 until_taken "two places" k -n serve-a create quota two-cards --hard=pods=2

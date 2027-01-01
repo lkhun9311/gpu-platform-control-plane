@@ -1,0 +1,88 @@
+{
+  "started": "2026-12-31T10:10:05Z",
+  "git_head": "d39ecd93757d6cbe7db05420e8f3ab1c18169235",
+  "dirty_paths": 0,
+  "platform": "eks",
+  "cluster": "gpu-platform",
+  "probe_image": "busybox:1.37.0",
+  "probe_digest": "sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e",
+  "kubectl": "Client Version: v1.36.3",
+  "cni": "aws-vpc-cni",
+  "node_facts": {
+    "node-2": {
+      "zone": "ap-northeast-2a",
+      "instance_type": "t3.large",
+      "nodegroup": "cpu",
+      "kubelet": "v1.35.12-eks-5a71a98",
+      "os_image": "Amazon Linux 2023.12.20261219"
+    },
+    "node-1": {
+      "zone": "ap-northeast-2a",
+      "instance_type": "t3.large",
+      "nodegroup": "cpu",
+      "kubelet": "v1.35.12-eks-5a71a98",
+      "os_image": "Amazon Linux 2023.12.20261219"
+    }
+  },
+  "workers": [
+    "node-2",
+    "node-1"
+  ],
+  "cni_facts": {
+    "vpc_cni_image": "<lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/amazon-k8s-cni:v1.23.4-eksbuild.3",
+    "vpc_cni_addon_version": "v1.23.4-eksbuild.3",
+    "addon_status": "ACTIVE",
+    "addon_configuration": {
+      "enableNetworkPolicy": "true",
+      "env": {
+        "NETWORK_POLICY_ENFORCING_MODE": "strict"
+      }
+    },
+    "addon_cluster_name": "gpu-platform",
+    "cluster_name": "gpu-platform",
+    "cluster_endpoint": "https://<eks-endpoint>",
+    "context_server": "https://<eks-endpoint>",
+    "enforcing_mode": "strict",
+    "network_policy_agent_image": "<lab-account>.dkr.ecr.ap-northeast-2.amazonaws.com/amazon/aws-network-policy-agent:v1.6.1-eksbuild.1",
+    "network_policy_agent_args": [
+      "--enable-ipv6=false",
+      "--enable-network-policy=true",
+      "--enable-cloudwatch-logs=false",
+      "--enable-policy-event-logs=false",
+      "--log-file=/var/log/aws-routed-eni/network-policy-agent.log",
+      "--metrics-bind-addr=:8162",
+      "--health-probe-bind-addr=:8163",
+      "--conntrack-cache-cleanup-period=300",
+      "--conntrack-cache-table-size=524288",
+      "--log-level=debug"
+    ],
+    "aws_node_rollout": {
+      "desired": 2,
+      "updated": 2,
+      "ready": 2,
+      "generation_observed": true
+    }
+  },
+  "placement": {
+    "rank-0": "node-2",
+    "rank-1": "node-1",
+    "engine-a": "node-2",
+    "engine-b": "node-1",
+    "gateway": "node-1",
+    "prometheus": "node-2"
+  },
+  "kubernetes_service_ip": "10.x.x.39",
+  "pod_ips": {
+    "rank-0": "10.x.x.44",
+    "rank-1": "10.x.x.45",
+    "engine-a": "10.x.x.14",
+    "engine-b": "10.x.x.28",
+    "gateway": "10.x.x.43"
+  },
+  "enrolled_namespaces": [
+    "kube-system",
+    "gpu-platform-control-plane-system",
+    "monitoring",
+    "tb-strict-open"
+  ]
+}

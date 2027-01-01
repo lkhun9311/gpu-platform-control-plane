@@ -1,0 +1,25 @@
+{
+ "request": {
+  "requestId": "e2e-20261231T095943Z-kill",
+  "model": "stub-slow",
+  "httpStatus": 200,
+  "done": false,
+  "contentEvents": 208,
+  "usage": null,
+  "finishReason": null,
+  "errorEvents": [
+   "{\"code\": \"upstream_aborted\", \"message\": \"the model server stopped before the response was complete\"}"
+  ],
+  "transportError": null,
+  "sendUnixNanos": 1798711619754026625,
+  "endUnixNanos": 1798711625038616447
+ },
+ "kill": {
+  "command": "kubectl --context gpu-platform -n e2e-ns delete pod -l app.kubernetes.io/instance=e2e-slow --wait=false --grace-period=0 --force",
+  "afterEvents": 20,
+  "firedAtEvent": 20,
+  "firedUnixNanos": 1798711620186421396,
+  "exit": 0,
+  "output": "pod \"e2e-slow-775d85d56c-hxkkg\" force deleted from e2e-ns namespace\nWarning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.\n"
+ }
+}

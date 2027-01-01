@@ -1,0 +1,309 @@
+docker build -t localhost:5078/gpu-platform-e2e/gateway:eksint-9afa2b57ed38-20261231T091524Z -f Dockerfile.gateway .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.gateway
+#1 transferring dockerfile: 1.76kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#2 DONE 0.1s
+
+#3 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+#3 DONE 1.6s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.1s
+
+#5 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+#5 resolve docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb 0.1s done
+#5 DONE 0.1s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.1s done
+#6 DONE 0.1s
+
+#7 [internal] load build context
+#7 transferring context: 5.31MB 0.0s done
+#7 DONE 0.1s
+
+#8 [builder 3/7] COPY go.mod go.mod
+#8 CACHED
+
+#9 [builder 5/7] RUN go mod download
+#9 CACHED
+
+#10 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o gateway ./cmd/gateway
+#10 CACHED
+
+#11 [builder 2/7] WORKDIR /workspace
+#11 CACHED
+
+#12 [builder 4/7] COPY go.sum go.sum
+#12 CACHED
+
+#13 [builder 6/7] COPY . .
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/gateway .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:6e013e6e59b59d53b14d263038bda5a31f2d4f8f669cf2f36fef35455b48f918 done
+#15 exporting config sha256:5182daee10e38b403f10b7671e1503513195f9150fa7d8fb1c4eecedd752c412 done
+#15 exporting attestation manifest sha256:6cdceeee3bf415d2add704c3e55c0b7aaae0e6ce99852566888492c53b012fb8
+#15 exporting attestation manifest sha256:6cdceeee3bf415d2add704c3e55c0b7aaae0e6ce99852566888492c53b012fb8 0.1s done
+#15 exporting manifest list sha256:7ed75c33cc93aa8cab9b83007fd5d91e16a0465cd6a0c0aab05da2946b13cded 0.1s done
+#15 naming to localhost:5078/gpu-platform-e2e/gateway:eksint-9afa2b57ed38-20261231T091524Z
+#15 naming to localhost:5078/gpu-platform-e2e/gateway:eksint-9afa2b57ed38-20261231T091524Z done
+#15 unpacking to localhost:5078/gpu-platform-e2e/gateway:eksint-9afa2b57ed38-20261231T091524Z 0.0s done
+#15 DONE 0.3s
+docker build -t localhost:5078/gpu-platform-e2e/benchharness:eksint-9afa2b57ed38-20261231T091524Z -f Dockerfile.benchharness .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.benchharness
+#1 transferring dockerfile: 1.99kB done
+#1 DONE 0.1s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+#2 DONE 0.1s
+
+#3 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#3 DONE 0.1s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.1s done
+#6 DONE 0.1s
+
+#7 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+#7 resolve docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb 0.1s done
+#7 DONE 0.1s
+
+#5 [internal] load build context
+#5 transferring context: 21.28kB done
+#5 DONE 0.0s
+
+#8 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o benchharness ./cmd/benchharness
+#8 CACHED
+
+#9 [builder 3/7] COPY go.mod go.mod
+#9 CACHED
+
+#10 [builder 5/7] RUN go mod download
+#10 CACHED
+
+#11 [builder 2/7] WORKDIR /workspace
+#11 CACHED
+
+#12 [builder 4/7] COPY go.sum go.sum
+#12 CACHED
+
+#13 [builder 6/7] COPY . .
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/benchharness .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:dfa3155e33ea55a536705df651646174143292c72da8616d07a94fe2c936311f done
+#15 exporting config sha256:94470cc4a66ae5e4befd06b22a6774b1a319a6738f36d539d8583658b3910742 0.0s done
+#15 exporting attestation manifest sha256:601d67d3914bc235d770cd33a63f9336f3fb6edfc4a894fe44da0802729d4f37
+#15 exporting attestation manifest sha256:601d67d3914bc235d770cd33a63f9336f3fb6edfc4a894fe44da0802729d4f37 0.1s done
+#15 exporting manifest list sha256:a739a96ff62d099ac1088dec585ae619e6e1d44b55e83532cd9e22a4f3abfde4
+#15 exporting manifest list sha256:a739a96ff62d099ac1088dec585ae619e6e1d44b55e83532cd9e22a4f3abfde4 0.0s done
+#15 naming to localhost:5078/gpu-platform-e2e/benchharness:eksint-9afa2b57ed38-20261231T091524Z done
+#15 unpacking to localhost:5078/gpu-platform-e2e/benchharness:eksint-9afa2b57ed38-20261231T091524Z 0.0s done
+#15 DONE 0.3s
+Starting a Gradle Daemon (subsequent builds will be faster)
+> Task :checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :protobufDummy UP-TO-DATE
+> Task :extractIncludeProto
+> Task :extractProto
+> Task :generateProto
+> Task :processProtoResources
+> Task :processResources
+> Task :copyOtelAgent
+
+> Task :compileKotlin
+w: file:///tmp/tmp.7Yv6Cgt95S/source/services/control-api/src/main/kotlin/io/github/lkhun9311/gpuaas/controlapi/grpc/DomainCalls.kt:67:27 Unchecked cast of 'T? (of fun <T> run)' to 'T (of fun <T> run)'.
+
+> Task :compileJava
+> Task :classes
+> Task :resolveMainClassName
+> Task :bootJar
+
+[Incubating] Problems report is available at: file:///tmp/tmp.7Yv6Cgt95S/source/services/control-api/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.8.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 22s
+10 actionable tasks: 10 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.8.0/userguide/configuration_cache_enabling.html
+> Task :checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :protobufDummy UP-TO-DATE
+> Task :extractIncludeProto
+> Task :extractProto
+> Task :generateProto
+> Task :processProtoResources
+> Task :processResources
+> Task :copyOtelAgent
+> Task :compileKotlin
+> Task :compileJava
+> Task :classes
+> Task :resolveMainClassName
+> Task :bootJar
+
+[Incubating] Problems report is available at: file:///tmp/tmp.7Yv6Cgt95S/source/services/billing/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.8.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 10s
+10 actionable tasks: 10 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.8.0/userguide/configuration_cache_enabling.html
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  127.3MB
+Step 1/7 : FROM eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b
+ ---> 29a28010cbba
+Step 2/7 : RUN useradd --system --uid 65532 control-api
+ ---> Using cache
+ ---> 055afb8db448
+Step 3/7 : COPY build/libs/control-api-0.1.0.jar /app/control-api.jar
+ ---> a3c23f6f00e9
+Step 4/7 : COPY build/otel/opentelemetry-javaagent.jar /app/otel/opentelemetry-javaagent.jar
+ ---> 4653156b36a6
+Step 5/7 : USER 65532
+ ---> Running in c95b35454e50
+ ---> Removed intermediate container c95b35454e50
+ ---> 461c9da6a7c2
+Step 6/7 : EXPOSE 8080 9090
+ ---> Running in c1283081c300
+ ---> Removed intermediate container c1283081c300
+ ---> 23603b68cacb
+Step 7/7 : ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/control-api.jar"]
+ ---> Running in 40d37206849e
+ ---> Removed intermediate container 40d37206849e
+ ---> 0906c106855f
+Successfully built 0906c106855f
+Successfully tagged localhost:5078/gpu-platform-e2e/control-api:eksint-9afa2b57ed38-20261231T091524Z
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  93.06MB
+Step 1/7 : FROM eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b
+ ---> 29a28010cbba
+Step 2/7 : RUN useradd --system --uid 65532 billing
+ ---> Using cache
+ ---> 3b659e1389c4
+Step 3/7 : COPY build/libs/billing-0.1.0.jar /app/billing.jar
+ ---> 8996c79c0397
+Step 4/7 : COPY build/otel/opentelemetry-javaagent.jar /app/otel/opentelemetry-javaagent.jar
+ ---> 79d42d83f454
+Step 5/7 : USER 65532
+ ---> Running in 6fadd130f360
+ ---> Removed intermediate container 6fadd130f360
+ ---> 64e92e686b8b
+Step 6/7 : EXPOSE 8080
+ ---> Running in cd4b7b7859fd
+ ---> Removed intermediate container cd4b7b7859fd
+ ---> f9fbbb6fdcc8
+Step 7/7 : ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-XX:-UsePerfData", "-Djava.io.tmpdir=/tmp", "-jar", "/app/billing.jar"]
+ ---> Running in 15344fafa9d5
+ ---> Removed intermediate container 15344fafa9d5
+ ---> b63b378922b0
+Successfully built b63b378922b0
+Successfully tagged localhost:5078/gpu-platform-e2e/control-api:billing-eksint-9afa2b57ed38-20261231T091524Z
+The push refers to repository [localhost:5078/gpu-platform-e2e/gateway]
+fc4330146a1c: Waiting
+33d93238c822: Waiting
+dd64bf2dd177: Waiting
+c172f21841df: Waiting
+c3c9c2f21e6c: Waiting
+b839dfae01f6: Waiting
+52630fc75a18: Pushed
+47022ed985f7: Pushed
+2780920e5dbf: Pushed
+777e9d0975e4: Pushed
+d6b1b89eccac: Pushed
+7c12895b777b: Pushed
+96548e1dc1cf: Pushed
+3214acf345c0: Pushed
+c172f21841df: Pushed
+ec1b04bf2eb2: Pushed
+c3c9c2f21e6c: Pushed
+b839dfae01f6: Pushed
+fc4330146a1c: Pushed
+dd64bf2dd177: Pushed
+33d93238c822: Pushed
+eksint-9afa2b57ed38-20261231T091524Z: digest: sha256:7ed75c33cc93aa8cab9b83007fd5d91e16a0465cd6a0c0aab05da2946b13cded size: 856
+The push refers to repository [localhost:5078/gpu-platform-e2e/benchharness]
+b839dfae01f6: Waiting
+52630fc75a18: Waiting
+c172f21841df: Waiting
+d6b1b89eccac: Waiting
+777e9d0975e4: Waiting
+2780920e5dbf: Waiting
+47022ed985f7: Waiting
+ec1b04bf2eb2: Waiting
+2780920e5dbf: Pushed
+dd64bf2dd177: Pushed
+47022ed985f7: Pushed
+5c718ee1e8c6: Pushed
+fc4330146a1c: Pushed
+ec1b04bf2eb2: Pushed
+b839dfae01f6: Pushed
+52630fc75a18: Pushed
+c172f21841df: Pushed
+d6b1b89eccac: Pushed
+3214acf345c0: Pushed
+c3c9c2f21e6c: Pushed
+777e9d0975e4: Pushed
+7c12895b777b: Pushed
+eba02f74ca48: Pushed
+eksint-9afa2b57ed38-20261231T091524Z: digest: sha256:a739a96ff62d099ac1088dec585ae619e6e1d44b55e83532cd9e22a4f3abfde4 size: 856
+The push refers to repository [localhost:5078/gpu-platform-e2e/control-api]
+061e132f6062: Waiting
+fde2baaf938a: Waiting
+7665f818ddd2: Waiting
+605a31555f70: Pushed
+8b57624ddccb: Pushed
+e47a06f485bb: Pushed
+083b7bc72fe9: Pushed
+061e132f6062: Pushed
+fde2baaf938a: Pushed
+c2d34507a29a: Pushed
+07873f573b71: Pushed
+7665f818ddd2: Pushed
+eksint-9afa2b57ed38-20261231T091524Z: digest: sha256:0906c106855f44df0c5afc013cf3a715acbcb691f99ffc93faafe5199df5dd03 size: 2278
+The push refers to repository [localhost:5078/gpu-platform-e2e/control-api]
+07873f573b71: Layer already exists
+c2d34507a29a: Layer already exists
+061e132f6062: Layer already exists
+e47a06f485bb: Layer already exists
+7665f818ddd2: Layer already exists
+8b57624ddccb: Layer already exists
+25f66107f2c4: Pushed
+6b9436b8993c: Pushed
+88432f392b4b: Pushed
+billing-eksint-9afa2b57ed38-20261231T091524Z: digest: sha256:b63b378922b072314ce0e8717d199b302be183e5a6c9872b9c21f7859077a6d6 size: 2279
+images.sh: wrote <home>/workspace/temp/runs-evidence/meter-eks-path-1/studies/images.env for 9afa2b57ed3884781eca25f15888b3f6ff820fb6

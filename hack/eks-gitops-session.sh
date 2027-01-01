@@ -73,8 +73,12 @@
 #                     and FAILOVER_STUDY_CONFIRM=yes (hack/serving-failover/README.md).
 #                     STUDY=sched buys two g4dn.xlarge on Spot in the `gpu` group and runs the GPU half of the scheduling policy
 #                     study; it needs SCHED_CONFIRM, and hack/lib/sched-session.sh documents its settings and its other shape.
+#                     STUDY=late buys two g5.xlarge on Spot in the `gpu` group and measures for which bursts a second engine
+#                     comes too late; it needs LATE_CONFIRM, and hack/lib/late-session.sh documents its settings.
 #                     STUDY=wronganswers buys two g5.xlarge on Spot in the `gpu` group and counts the answers a rollout sends
 #                     from the wrong model; it needs WRONG_CONFIRM, and hack/lib/wrong-session.sh documents its settings.
+#                     STUDY=kindstudies repeats on two t3.large, On-Demand or Spot and without a GPU, the studies that have run only on kind,
+#                     first the metering of three gateway replicas; it needs STUDIES_CONFIRM, and hack/lib/studies-session.sh documents its settings.
 #   INTEGRATION_ONLY  with INTEGRATION=yes and STUDY=holdcap, skip the registered cells and run only the integration
 #                     phases on the study's serve-ready engine while keeping its STUDY_ID and Spot ceiling (default no)
 #   INTEGRATION_AFTER with INTEGRATION=yes, keep the integration stack and run this command against it before teardown
@@ -161,7 +165,7 @@ export PATH="$HOME/.local/bin:$PWD/bin:$PATH"
 # shellcheck source=hack/lib/phase-supervisor.sh
 . hack/lib/phase-supervisor.sh || exit 1
 # The two-card studies end through train_down so their scale-down is a supervised paid phase.
-if [[ -n "${TRAIN:-}" || "${STUDY:-}" == prefixroute || "${STUDY:-}" == gpucase || "${STUDY:-}" == failover || "${STUDY:-}" == sched || "${STUDY:-}" == wronganswers ]]; then
+if [[ -n "${TRAIN:-}" || "${STUDY:-}" == prefixroute || "${STUDY:-}" == gpucase || "${STUDY:-}" == failover || "${STUDY:-}" == sched || "${STUDY:-}" == late || "${STUDY:-}" == wronganswers ]]; then
   phase_supervisor_enter bash "$self" "$@" || {
     echo "FATAL: TRAIN=${TRAIN:-} STUDY=${STUDY:-} cannot bound its paid phases, so nothing is bought" >&2
     exit 1
@@ -474,11 +478,13 @@ case "$STUDY" in
     # Open WebUI runs on the routing engines, which the pool and Triton phases delete to free both cards.
     # Restoring them would be a fresh first start of up to 1,500 s on paid cards that no budget counts, so the order is
     # refused here, before any purchase, instead.
+    # A routing phase in between starts them again on its own budget, so it clears the refusal.
     cleared=""
     for phase in "${GPUCASE_PHASE_LIST[@]}"; do
       [[ "$phase" == owui && -n "$cleared" ]] &&
         die "STUDY=gpucase: GPUCASE_PHASES runs owui after $cleared, which deletes the routing engines owui runs on"
       [[ "$phase" == pool || "$phase" == triton ]] && cleared="${cleared:-$phase}"
+      [[ "$phase" == routing || "$phase" == routing2x2 ]] && cleared=""
     done
     ;;
   # The release gate on the one card: its GitOps engine is removed before the purchase, so the card's budget is the
@@ -580,9 +586,9 @@ case "$STUDY" in
     ;;
   # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
   e2e) ;;
-  # Their settings and gates are in hack/lib/sched-session.sh and hack/lib/wrong-session.sh and run below, once the variables they fill exist.
-  sched | wronganswers) ;;
-  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, release, failover, observe, e2e, sched, wronganswers)" ;;
+  # Their settings and gates are in hack/lib/sched-session.sh, hack/lib/late-session.sh, hack/lib/wrong-session.sh and hack/lib/studies-session.sh and run below, once the variables they fill exist.
+  sched | late | wronganswers | kindstudies) ;;
+  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, release, failover, observe, e2e, sched, late, wronganswers, kindstudies)" ;;
 esac
 # A card count the session would ignore must not read as a two-card run.
 [[ "$STUDY" == release || "$STUDY" == failover || -z "$RELEASE_CARDS" ]] || die "RELEASE_CARDS is read only with STUDY=release, not STUDY=${STUDY:-none}"
@@ -1289,7 +1295,7 @@ if [[ "$STUDY" == e2e ]]; then
   done
 fi
 
-if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == gpucase || "$STUDY" == sched || "$STUDY" == wronganswers || "$STUDY" == e2e ]]; then
+if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == gpucase || "$STUDY" == sched || "$STUDY" == late || "$STUDY" == wronganswers || "$STUDY" == kindstudies || "$STUDY" == e2e ]]; then
   # The nightly destroy removes the whole cluster and neither deadline covers it. Its cron has been seen to drift
   # by hours, so a time window is not enough: a destroy run queued or in progress refuses too, and the residual
   # risk -- a late cron firing inside the session -- is the operator's to rule out by disabling the workflow.
@@ -1340,11 +1346,25 @@ if [[ "$STUDY" == sched ]]; then
   sched_gates
 fi
 
+# --- STUDY=late: what must hold before anything is built (hack/lib/late-session.sh) --------------------
+if [[ "$STUDY" == late ]]; then
+  # shellcheck source=hack/lib/late-session.sh
+  . hack/lib/late-session.sh || die "could not source hack/lib/late-session.sh"
+  late_gates
+fi
+
 # --- STUDY=wronganswers: what must hold before anything is built (hack/lib/wrong-session.sh) -----------
 if [[ "$STUDY" == wronganswers ]]; then
   # shellcheck source=hack/lib/wrong-session.sh
   . hack/lib/wrong-session.sh || die "could not source hack/lib/wrong-session.sh"
   wrong_gates
+fi
+
+# --- STUDY=kindstudies: what must hold before anything is built (hack/lib/studies-session.sh) ----------
+if [[ "$STUDY" == kindstudies ]]; then
+  # shellcheck source=hack/lib/studies-session.sh
+  . hack/lib/studies-session.sh || die "could not source hack/lib/studies-session.sh"
+  studies_gates
 fi
 
 # --- The account, read before anything is created -----------------------------------------------------
@@ -1419,6 +1439,8 @@ failover_prepare() {
     bad "failover: docker could not log in to the controller registry"
     return 1
   }
+  # shellcheck source=hack/lib/build-stages.sh
+  . hack/lib/build-stages.sh && drop_old_build_stages >>"$root/image.log" 2>&1
   DOCKER_BUILDKIT=0 docker build --cpuset-cpus "${CPUSET:-16-31}" --build-arg TARGETARCH=amd64 \
     -t "$image" -f "$source/Dockerfile" "$source" >>"$root/image.log" 2>&1 || {
     bad "failover: controller image build failed"
@@ -1447,6 +1469,13 @@ if [[ "$STUDY" == failover && -n "$CREDENTIAL_PIN" ]]; then
   why="$(restart_credential_expiry_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)) \
     <<<"{\"Expiration\": \"${AWS_CREDENTIAL_EXPIRATION:-}\"}")" ||
     die "the pinned credential would not outlast the session after failover preparation: $why"
+fi
+
+# --- STUDY=kindstudies: its images, before the lease and watchdog are armed ----------------------------
+if [[ "$STUDY" == kindstudies ]]; then
+  why="$(studies_prepare)" || die "STUDY=kindstudies: $why; no cluster is built"
+  log "STUDY=kindstudies: $why"
+  why="$(studies_still_rehearsed)" || die "STUDY=kindstudies: $why; no cluster is built"
 fi
 
 # --- The session lease, armed before the kill switch and before anything is created --------------------
@@ -1556,6 +1585,23 @@ terraform -chdir="$CLUSTER_DIR" init -input=false -reconfigure \
   -backend-config="bucket=$STATE_BUCKET" -backend-config="kms_key_id=$STATE_KMS" \
   >>"$EXDIR/terraform.log" 2>&1 || die "cluster init"
 
+# tag_session_mounts: the project tag on the restart volume's interfaces, for the reaper and CI (tag_mount_interfaces).
+#
+# Not a bad(): that would count as a failed baseline and stop the session from buying what it was paid to measure.
+# The warning is repeated at the end, and the session's own teardown does not need the tag.
+MOUNT_TAG_WARNING=""
+tag_session_mounts() {
+  local fs why
+  [[ "$TF_TRAIN_VARS" == *"-var=efs_enabled=true"* ]] || return 0
+  fs="$(timeout -k 5 120 terraform -chdir="$CLUSTER_DIR" output -raw efs_file_system_id 2>>"$EXDIR/terraform.log")" || fs=""
+  if why="$(tag_mount_interfaces "$REGION" "$fs")"; then
+    log "the mount target's interface carries the project tag: $why"
+    return 0
+  fi
+  MOUNT_TAG_WARNING="WARNING: the EFS mount target's interface has no project tag ($why). If this session cannot tear itself down, the reaper may be refused and the file system then stays and bills: tag it by hand (aws ec2 create-tags --resources <eni> --tags Key=project,Value=gpu-platform-control-plane)"
+  log "$MOUNT_TAG_WARNING" >&2
+}
+
 started=$(date +%s)
 log "terraform apply (cluster) -- this is where the billing starts"
 # CLUSTER is passed to Terraform, not only to kubectl.
@@ -1566,7 +1612,12 @@ log "terraform apply (cluster) -- this is where the billing starts"
 # default rather than the one this session made.
 terraform -chdir="$CLUSTER_DIR" apply -auto-approve -input=false \
   -var="region=$REGION" -var="cluster_name=$CLUSTER" -var="api_public_access_cidrs=[\"$EGRESS_CIDR\"]" $TF_TRAIN_VARS \
-  >>"$EXDIR/terraform.log" 2>&1 || die "cluster apply failed; the kill switch still holds at PID $KILL_PID"
+  >>"$EXDIR/terraform.log" 2>&1 || {
+  # An apply that failed late can already have made the mount target.
+  tag_session_mounts
+  die "cluster apply failed; the kill switch still holds at PID $KILL_PID"
+}
+tag_session_mounts
 log "cluster up in $(( $(date +%s) - started ))s"
 
 endpoint="$(terraform -chdir="$CLUSTER_DIR" output -raw cluster_endpoint)"
@@ -2724,6 +2775,29 @@ if [[ "$STUDY" == sched ]]; then
   train_down
 fi
 
+# --- STUDY=late: when a second engine comes too late for a burst, on two GPU nodes (hack/lib/late-session.sh) ---
+if [[ "$STUDY" == late ]]; then
+  # train_down iterates the training collectors, which this mode never starts.
+  DDP_COLLECTORS=()
+  AR_COLLECTORS=()
+  trap 'train_down' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  if ((failures > 0)); then
+    bad "the GitOps baseline failed ($failures check(s)), so no GPU is bought and nothing is measured"
+  elif ! deploy_cluster_wait "$DEPLOY_SYNC_WAIT"; then
+    # It says itself what the cluster runs, which must be the build with the study's two fixes.
+    :
+  elif ! serve_step serve-sync || ! serve_step serve-rehearse; then
+    # The baseline never syncs gpu-platform-serving, whose namespace and quota this study works on.
+    bad "the serving bundle failed what this cluster can show without a GPU, so no GPU is bought"
+  else
+    late_run || true
+  fi
+  train_down
+fi
+
 # --- STUDY=wronganswers: what clients receive from a rollout that serves the wrong model (hack/lib/wrong-session.sh) ---
 if [[ "$STUDY" == wronganswers ]]; then
   # train_down iterates the training collectors, which this mode never starts.
@@ -2948,7 +3022,9 @@ fi
 # conflicts on, and seed-key made the key Secret.
 # So the root Application goes first with its children (all but crds and kueue carry the cascade finalizer), then the
 # GitOps Kueue and the operator namespace.
-# The platform CRDs stay; the harness applies the same ones server-side.
+# The platform CRDs stay under Argo CD's field manager, and they are the deploy branch's, which can be older than the
+# commit a harness runs.
+# So each harness applies its own with --force-conflicts; a study on 2026-12-29 ended as no result at that apply without it.
 E2E_DIR="$EXDIR/e2e"
 E2E_SC=e2e-gp3
 E2E_VOLUMES="$E2E_DIR/volumes.txt"
@@ -3019,7 +3095,7 @@ e2e_clear_gitops() {
   kc get namespaces -o name >"$E2E_DIR/namespaces-after-clear.txt" 2>&1 || true
 }
 
-# clear_kueue_and_operator LOG: Kueue, its CRDs and webhooks, and the operator's namespace and webhooks, whoever
+# clear_kueue_and_operator LOG: Kueue, its CRDs, webhooks and roles, and the operator's namespace and webhooks, whoever
 # installed them; e2e_clear_gitops clears Argo CD's copy with it, and the boundary suite the harness's copy.
 clear_kueue_and_operator() {
   local log="$1" o list
@@ -3060,6 +3136,19 @@ clear_kueue_and_operator() {
     log "clear: Kueue CRDs were still present 300 s after their deletion"
     return 1
   }
+  # Kueue's roles and bindings are in no namespace that goes above, and the GitOps Application has no finalizer to
+  # delete them, so they would stay under Argo CD's field manager.
+  # The next install applies its own server-side and would end in a conflict as soon as its Kueue differs from the
+  # main branch's, so they go with the rest of Kueue.
+  # The label is the one every object of Kueue's own manifests carries, and kube-system holds its one RoleBinding.
+  list="$(kc get clusterroles,clusterrolebindings -l app.kubernetes.io/name=kueue -o name 2>>"$log")" || return 1
+  for o in $list; do
+    kc delete "$o" --ignore-not-found >>"$log" 2>&1 || return 1
+  done
+  list="$(kc -n kube-system get rolebindings -l app.kubernetes.io/name=kueue -o name 2>>"$log")" || return 1
+  for o in $list; do
+    kc -n kube-system delete "$o" --ignore-not-found >>"$log" 2>&1 || return 1
+  done
   # Whatever the operator-webhook Application left behind would still call a Service that is gone.
   list="$(kc get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>>"$log")" ||
     return 1
@@ -3518,6 +3607,22 @@ if [[ "$STUDY" == e2e ]]; then
   fi
 fi
 
+# --- STUDY=kindstudies: the studies that have run only on kind (hack/lib/studies-session.sh) --------------------
+if [[ "$STUDY" == kindstudies ]]; then
+  # The driver deletes the claims' volumes only while the cluster stands, so an error or a signal releases them first.
+  trap 'studies_release' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  if ((failures > 0)); then
+    bad "the GitOps baseline failed ($failures check(s)), so no study runs"
+  else
+    studies_run || true
+  fi
+  studies_release || true
+  trap - EXIT INT TERM HUP
+fi
+
 # STUDY=observe: the collector fault cell on the card the GPU block left up, then the card's release.
 if [[ "${OBSERVE_FAULT_DUE:-0}" == 1 ]]; then
   observe_fault_cell || true
@@ -3616,6 +3721,11 @@ fi || {
   exit 1
 }
 
+# Before the census below, which names a volume that is left and deletes none.
+if [[ "$STUDY" == kindstudies ]]; then
+  studies_sweep || true
+fi
+
 # Destroy reporting success is not the same fact as nothing being left -- and the tag API answers a
 # different question from "what is still billing".
 #
@@ -3700,5 +3810,6 @@ else
   log "kill switch LEFT ARMED (pid $KILL_PID, fires at TTL): the teardown could not be verified"
 fi
 log "evidence in $EXDIR"
+[[ -z "$MOUNT_TAG_WARNING" ]] || log "$MOUNT_TAG_WARNING" >&2
 ((failures == 0)) || { log "$failures check(s) failed"; exit 1; }
 exit 0

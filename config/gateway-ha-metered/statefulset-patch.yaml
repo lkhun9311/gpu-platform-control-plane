@@ -1,0 +1,66 @@
+# A patch that adds to config/gateway-ha rather than a second copy of it, so its limits, drain and spread cannot drift.
+- op: replace
+  path: /kind
+  value: StatefulSet
+# A StatefulSet has no surge, because a surged Pod would need the volume of the one it replaces.
+# Two of three replicas serve while one is replaced, where the Deployment keeps three.
+- op: remove
+  path: /spec/strategy
+- op: add
+  path: /spec/updateStrategy
+  value:
+    type: RollingUpdate
+- op: add
+  path: /spec/serviceName
+  value: gateway-replicas
+# The replicas do not depend on each other, so one that cannot start does not hold back the rest.
+# A rolling update still replaces one Pod at a time.
+- op: add
+  path: /spec/podManagementPolicy
+  value: Parallel
+# A removed replica's volume may hold rows nobody has read, so only a person deletes it.
+- op: add
+  path: /spec/persistentVolumeClaimRetentionPolicy
+  value:
+    whenDeleted: Retain
+    whenScaled: Retain
+- op: add
+  path: /spec/volumeClaimTemplates
+  value:
+  - metadata:
+      name: usage
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      resources:
+        requests:
+          # A setting, not a measurement: it holds the 256 MiB the spool may take and the retention's rows.
+          storage: 10Gi
+# The image runs as a user that cannot write to a fresh volume without this.
+- op: add
+  path: /spec/template/spec/securityContext/fsGroup
+  value: 65532
+- op: add
+  path: /spec/template/spec/volumes
+  value:
+  - name: usage-token
+    secret:
+      secretName: gateway-usage-token
+- op: add
+  path: /spec/template/spec/containers/0/volumeMounts
+  value:
+  - name: usage
+    mountPath: /var/lib/gateway-usage
+  - name: usage-token
+    mountPath: /etc/gateway-usage-token
+    readOnly: true
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --usage-ledger-path=/var/lib/gateway-usage/usage.db
+# On the same volume as the ledger, so what was queued when a process died is written by the next one.
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --usage-spool-dir=/var/lib/gateway-usage/spool
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --usage-bearer-token-file=/etc/gateway-usage-token/token

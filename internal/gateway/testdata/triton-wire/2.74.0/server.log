@@ -1,0 +1,214 @@
+[transformers] PyTorch was not found. Models won't be available and only tokenizers, configuration and file/data utilities can be used.
+W1229 11:18:13.369266 1 pinned_memory_manager.cc:273] "Unable to allocate pinned system memory, pinned memory pool will not be available: CUDA driver version is insufficient for CUDA runtime version"
+E1229 11:18:13.369431 1 server.cc:248] "CudaDriverHelper has not been initialized."
+I1229 11:18:13.369405 1 cuda_memory_manager.cc:117] "CUDA memory pool disabled"
+I1229 11:18:13.372474 1 model_lifecycle.cc:478] "loading: qwen:1"
+I1229 11:18:15.476480 1 python_be.cc:2550] "TRITONBACKEND_ModelInstanceInitialize: qwen_0_0 (CPU device 0)"
+I1229 11:18:15.571324 1 model_lifecycle.cc:854] "successfully loaded 'qwen'"
+I1229 11:18:15.571387 1 server.cc:640] 
++------------------+------+
+| Repository Agent | Path |
++------------------+------+
++------------------+------+
+
+I1229 11:18:15.571420 1 server.cc:667] 
++---------+-------------------------------------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Backend | Path                                                  | Config                                                                                                                                                        |
++---------+-------------------------------------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| python  | /opt/tritonserver/backends/python/libtriton_python.so | {"cmdline":{"auto-complete-config":"true","backend-directory":"/opt/tritonserver/backends","min-compute-capability":"6.000000","default-max-batch-size":"4"}} |
++---------+-------------------------------------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
+
+I1229 11:18:15.571444 1 server.cc:710] 
++-------+---------+--------+
+| Model | Version | Status |
++-------+---------+--------+
+| qwen  | 1       | READY  |
++-------+---------+--------+
+
+W1229 11:18:15.575683 1 metrics.cc:873] "Cannot get CUDA device count, GPU metrics will not be available"
+I1229 11:18:15.575790 1 metrics.cc:782] "Collecting CPU metrics"
+I1229 11:18:15.575840 1 tritonserver.cc:2665] 
++----------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Option                           | Value                                                                                                                                                                                                           |
++----------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| server_id                        | triton                                                                                                                                                                                                          |
+| server_version                   | 2.74.0                                                                                                                                                                                                          |
+| server_extensions                | classification sequence model_repository model_repository(unload_dependents) schedule_policy model_configuration system_shared_memory cuda_shared_memory binary_tensor_data parameters statistics trace logging |
+| model_repository_path[0]         | /models                                                                                                                                                                                                         |
+| model_control_mode               | MODE_NONE                                                                                                                                                                                                       |
+| strict_model_config              | 0                                                                                                                                                                                                               |
+| model_config_name                |                                                                                                                                                                                                                 |
+| rate_limit                       | OFF                                                                                                                                                                                                             |
+| pinned_memory_pool_byte_size     | 268435456                                                                                                                                                                                                       |
+| min_supported_compute_capability | 6.0                                                                                                                                                                                                             |
+| strict_readiness                 | 1                                                                                                                                                                                                               |
+| exit_timeout                     | 30                                                                                                                                                                                                              |
+| cache_enabled                    | 0                                                                                                                                                                                                               |
++----------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://<address> (Press CTRL+C to quit)
+Found model: name='qwen', backend='python'
+[WARNING] Adding CORS for the following origins: ['http://localhost']
+[INFO] HTTP request size limit set to 67108864 bytes
+INFO:     <address> - "GET /health/ready HTTP/1.1" 200 OK
+INFO:     <address> - "GET /v1/models HTTP/1.1" 200 OK
+INFO:     <address> - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     <address> - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     <address> - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     <address> - "POST /v1/chat/completions HTTP/1.1" 200 OK
+INFO:     <address> - "POST /v1/chat/completions HTTP/1.1" 422 Unprocessable Entity
+INFO:     <address> - "POST /v1/chat/completions HTTP/1.1" 422 Unprocessable Entity
+INFO:     <address> - "POST /v1/chat/completions HTTP/1.1" 400 Bad Request
+INFO:     <address> - "POST /v1/chat/completions HTTP/1.1" 400 Bad Request
+Traceback (most recent call last):
+  File "/opt/tritonserver/python/openai/openai_frontend/frontend/fastapi/routers/chat.py", line 53, in create_chat_completion
+    response = await raw_request.app.engine.chat(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/tritonserver/python/openai/openai_frontend/engine/triton_engine.py", line 275, in chat
+    responses = [response async for response in responses]
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/tritonserver/_api/_response.py", line 240, in __anext__
+    raise response.error
+  File "/usr/local/lib/python3.12/dist-packages/tritonserver/_api/_response.py", line 122, in _from_tritonserver_inference_response
+    response.throw_if_response_error()
+tritonserver.InternalError: ('stand-in engine failed before its first piece', InferenceResponse(model={'name': 'qwen', 'version': 1, 'state': None}, request_id='', parameters={}, outputs={}, error=InternalError(...), classification_label=None, final=True))
+
+INFO:     <address> - "POST /v1/chat/completions HTTP/1.1" 500 Internal Server Error
+INFO:     <address> - "POST /v1/chat/completions HTTP/1.1" 200 OK
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.12/dist-packages/uvicorn/protocols/http/h11_impl.py", line 425, in run_asgi
+    result = await app(  # type: ignore[func-returns-value]
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/fastapi/applications.py", line 1159, in __call__
+    await super().__call__(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/middleware/errors.py", line 186, in __call__
+    raise exc
+  File "/usr/local/lib/python3.12/dist-packages/starlette/middleware/errors.py", line 164, in __call__
+    await self.app(scope, receive, _send)
+  File "/opt/tritonserver/python/openai/openai_frontend/frontend/fastapi/middleware/request_size.py", line 135, in __call__
+    await self.app(scope, replay_receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/middleware/cors.py", line 91, in __call__
+    await self.simple_response(scope, receive, send, request_headers=headers)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/middleware/cors.py", line 149, in simple_response
+    await self.app(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/usr/local/lib/python3.12/dist-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/usr/local/lib/python3.12/dist-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/routing.py", line 697, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/routing.py", line 718, in app
+    await route.handle(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/routing.py", line 303, in handle
+    await self.app(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/fastapi/routing.py", line 134, in app
+    await wrap_app_handling_exceptions(app, request)(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/usr/local/lib/python3.12/dist-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/usr/local/lib/python3.12/dist-packages/fastapi/routing.py", line 121, in app
+    await response(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/responses.py", line 280, in __call__
+    async with create_collapsing_task_group() as task_group:
+  File "/usr/lib/python3.12/contextlib.py", line 231, in __aexit__
+    await self.gen.athrow(value)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/_utils.py", line 112, in create_collapsing_task_group
+    raise exc from exc.__cause__ or context
+  File "/usr/local/lib/python3.12/dist-packages/anyio/_core/_tasks.py", line 327, in _run_coro
+    retval = await self._coro
+             ^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/starlette/responses.py", line 283, in wrap
+    await func()
+  File "/usr/local/lib/python3.12/dist-packages/starlette/responses.py", line 255, in stream_response
+    async for chunk in self.body_iterator:
+  File "/opt/tritonserver/python/openai/openai_frontend/engine/triton_engine.py", line 695, in _stream_with_inference_cancellation
+    async for chunk in stream:
+  File "/opt/tritonserver/python/openai/openai_frontend/engine/triton_engine.py", line 741, in _streaming_chat_iterator
+    async for response in responses:
+  File "/usr/local/lib/python3.12/dist-packages/tritonserver/_api/_response.py", line 240, in __anext__
+    raise response.error
+  File "/usr/local/lib/python3.12/dist-packages/tritonserver/_api/_response.py", line 122, in _from_tritonserver_inference_response
+    response.throw_if_response_error()
+tritonserver.InternalError: ('stand-in engine failed before its first piece', InferenceResponse(model={'name': 'qwen', 'version': 1, 'state': None}, request_id='', parameters={}, outputs={}, error=InternalError(...), classification_label=None, final=True))
+INFO:     <address> - "POST /v1/chat/completions HTTP/1.1" 200 OK
+ERROR:    Exception in ASGI application
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.12/dist-packages/uvicorn/protocols/http/h11_impl.py", line 425, in run_asgi
+    result = await app(  # type: ignore[func-returns-value]
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/fastapi/applications.py", line 1159, in __call__
+    await super().__call__(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/middleware/errors.py", line 186, in __call__
+    raise exc
+  File "/usr/local/lib/python3.12/dist-packages/starlette/middleware/errors.py", line 164, in __call__
+    await self.app(scope, receive, _send)
+  File "/opt/tritonserver/python/openai/openai_frontend/frontend/fastapi/middleware/request_size.py", line 135, in __call__
+    await self.app(scope, replay_receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/middleware/cors.py", line 91, in __call__
+    await self.simple_response(scope, receive, send, request_headers=headers)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/middleware/cors.py", line 149, in simple_response
+    await self.app(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/usr/local/lib/python3.12/dist-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/usr/local/lib/python3.12/dist-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/routing.py", line 697, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/routing.py", line 718, in app
+    await route.handle(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/routing.py", line 303, in handle
+    await self.app(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/fastapi/routing.py", line 134, in app
+    await wrap_app_handling_exceptions(app, request)(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "/usr/local/lib/python3.12/dist-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/usr/local/lib/python3.12/dist-packages/fastapi/routing.py", line 121, in app
+    await response(scope, receive, send)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/responses.py", line 280, in __call__
+    async with create_collapsing_task_group() as task_group:
+  File "/usr/lib/python3.12/contextlib.py", line 231, in __aexit__
+    await self.gen.athrow(value)
+  File "/usr/local/lib/python3.12/dist-packages/starlette/_utils.py", line 112, in create_collapsing_task_group
+    raise exc from exc.__cause__ or context
+  File "/usr/local/lib/python3.12/dist-packages/anyio/_core/_tasks.py", line 327, in _run_coro
+    retval = await self._coro
+             ^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/starlette/responses.py", line 283, in wrap
+    await func()
+  File "/usr/local/lib/python3.12/dist-packages/starlette/responses.py", line 255, in stream_response
+    async for chunk in self.body_iterator:
+  File "/opt/tritonserver/python/openai/openai_frontend/engine/triton_engine.py", line 695, in _stream_with_inference_cancellation
+    async for chunk in stream:
+  File "/opt/tritonserver/python/openai/openai_frontend/engine/triton_engine.py", line 741, in _streaming_chat_iterator
+    async for response in responses:
+  File "/usr/local/lib/python3.12/dist-packages/tritonserver/_api/_response.py", line 240, in __anext__
+    raise response.error
+  File "/usr/local/lib/python3.12/dist-packages/tritonserver/_api/_response.py", line 122, in _from_tritonserver_inference_response
+    response.throw_if_response_error()
+tritonserver.InternalError: ('stand-in engine failed after three pieces', InferenceResponse(model={'name': 'qwen', 'version': 1, 'state': None}, request_id='', parameters={}, outputs={}, error=InternalError(...), classification_label=None, final=True))
+INFO:     <address> - "POST /v1/chat/completions HTTP/1.1" 200 OK

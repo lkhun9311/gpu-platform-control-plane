@@ -277,10 +277,13 @@ the owner check it exercised is unchanged.
 In every namespace, what a marked object serves and the record its rollback reads are changed by the release API
 only.
 
-**The fields** are the ones the API writes: `spec.model.storageUri`, `spec.image`, `spec.engine.vllm.modelRevision`, and
+**The fields** are the ones the API writes: `spec.model.storageUri`, `spec.image`, `spec.engine.vllm.modelRevision` (or `spec.engine.triton.modelRevision`), and
 the annotations `release`, `previous-release` and `release-operations`.
 `spec.model.manifestSHA256` is held with them although the API does not write it: it pins the files the address stands
 for.
+The annotations `traffic-weight` and `release-steps` are held with them too.
+They are the weight and the record of a release in steps (`docs/superpowers/specs/2026-12-29-weighted-release-steps-design.md`), and the same identity writes them through `platformctl release-steps`.
+No object is created with them or handed over while it carries them, whoever asks.
 A release that changes the address of a pinned model is refused before anything is written, because the old digest would
 fail the new model after the old engine was gone.
 Everything else on the object stays its owner's: labels, replicas, the engine's other settings.

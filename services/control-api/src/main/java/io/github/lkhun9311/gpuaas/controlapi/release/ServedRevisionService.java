@@ -139,14 +139,15 @@ public class ServedRevisionService implements ServedRevisionUseCase {
 
     /** What the serving container was started with, by the grammar the controller rendered this deployment's engine in. */
     private static Started started(DeploymentState state, EnginePods.Container serving) {
-        if (!state.hasEngine()) {
-            return EngineCommandLine.started(Grammar.GENERIC, serving.command(), serving.arguments());
-        }
-        // The CRD requires a revision of a vLLM engine, so one without it is another engine, which has no grammar here.
-        if (state.spec().modelRevision().isEmpty()) {
+        // The CRD requires a revision of either engine, so one without it is another engine, which has no grammar here.
+        if (state.hasEngine() && state.spec().modelRevision().isEmpty()) {
             return new Started("", "", "", "its engine is not one whose command line this service reads");
         }
-        return EngineCommandLine.started(Grammar.VLLM, serving.command(), serving.arguments());
+        return switch (state.engine()) {
+            case TRITON -> TritonRepository.started(serving);
+            case VLLM -> EngineCommandLine.started(Grammar.VLLM, serving.command(), serving.arguments());
+            default -> EngineCommandLine.started(Grammar.GENERIC, serving.command(), serving.arguments());
+        };
     }
 
     private record Finding(Verdict verdict, String reason) {
@@ -161,6 +162,7 @@ public class ServedRevisionService implements ServedRevisionUseCase {
 
     private Finding finding(DeploymentState state, ServedModels.Replica r, EnginePod pod, Started started) {
         ModelRelease want = state.spec();
+        boolean triton = state.engine() == DeploymentState.Engine.TRITON;
         // The one address the controller hands the engine: it takes the scheme of an hf:// address off for a rendered engine
         // and for no other.
         String wantAddress = state.hasEngine() ? withoutHubScheme(want.storageUri()) : want.storageUri();
@@ -199,7 +201,7 @@ public class ServedRevisionService implements ServedRevisionUseCase {
             }
         }
         if (!started.unplaced().isEmpty()) {
-            return Finding.unproven("its command line cannot be read: " + started.unplaced());
+            return Finding.unproven((triton ? "" : "its command line cannot be read: ") + started.unplaced());
         }
         if (!started.address().equals(wantAddress)) {
             return Finding.mismatch("its engine was started with model " + started.address() + ", not " + wantAddress);
@@ -214,7 +216,7 @@ public class ServedRevisionService implements ServedRevisionUseCase {
             return Finding.unproven(unanswered(r));
         }
         if (!wantRevision.isEmpty() && started.revision().isEmpty()) {
-            return Finding.unproven("its command line names no revision");
+            return Finding.unproven("its " + (triton ? "model.json" : "command line") + " names no revision");
         }
         if (!state.digestPinned() && r.artifact().startsWith("/") && !r.artifact().equals(wantAddress)) {
             return Finding.unproven("the engine loaded the directory " + r.artifact() + ", and no manifest says what is in it");

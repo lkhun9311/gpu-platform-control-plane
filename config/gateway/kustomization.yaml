@@ -26,7 +26,7 @@ resources:
 # kustomization's in one commit, so the operator and the gateway can never be pinned from different builds.
 # To read it: git fetch origin deploy && git show FETCH_HEAD:config/gateway/kustomization.yaml
 images:
-- digest: sha256:d308af4fb3d986918828b3d7d876eb936976f9ffd693dd68dded9324da881f96
+- digest: sha256:6c788cd002a8feb804b17644826a262422b5ba21b120ad109ef3b6d39658b650
   name: gateway
   newName: 007635145730.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-gateway
 apiVersion: kustomize.config.k8s.io/v1beta1

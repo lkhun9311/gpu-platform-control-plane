@@ -1,0 +1,169 @@
+{
+  "metadata": {
+    "labels": {
+      "app.kubernetes.io/instance": "chat",
+      "app.kubernetes.io/managed-by": "gpu-platform-control-plane",
+      "app.kubernetes.io/name": "inferencedeployment",
+      "platform.lkhun9311.github.io/tenant": "serving-a"
+    },
+    "annotations": {
+      "platform.lkhun9311.github.io/admission": "Off",
+      "platform.lkhun9311.github.io/rendered-engine": "{\"image\":\"nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b\",\"args\":[\"/opt/tritonserver/python/openai/openai_frontend/main.py\",\"--model-repository\",\"/models\",\"--tokenizer\",\"org/model\",\"--openai-port\",\"8080\",\"--default-max-tokens\",\"1024\"]}",
+      "platform.lkhun9311.github.io/triton-config.pbtxt": "backend: \"vllm\"\ninstance_group [{ count: 1, kind: KIND_MODEL }]\n",
+      "platform.lkhun9311.github.io/triton-model.json": "{\"model\":\"org/model\",\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"dtype\":\"half\",\"max_model_len\":16384,\"max_num_seqs\":64,\"gpu_memory_utilization\":0.8,\"enable_prefix_caching\":false,\"max_num_batched_tokens\":512,\"async_scheduling\":false,\"generation_config\":\"vllm\"}"
+    }
+  },
+  "spec": {
+    "volumes": [
+      {
+        "name": "triton-repo",
+        "downwardAPI": {
+          "items": [
+            {
+              "path": "model.json",
+              "fieldRef": {
+                "apiVersion": "v1",
+                "fieldPath": "metadata.annotations['platform.lkhun9311.github.io/triton-model.json']"
+              }
+            },
+            {
+              "path": "config.pbtxt",
+              "fieldRef": {
+                "apiVersion": "v1",
+                "fieldPath": "metadata.annotations['platform.lkhun9311.github.io/triton-config.pbtxt']"
+              }
+            }
+          ],
+          "defaultMode": 420
+        }
+      },
+      {
+        "name": "dshm",
+        "emptyDir": {
+          "medium": "Memory",
+          "sizeLimit": "2Gi"
+        }
+      },
+      {
+        "name": "hf-cache",
+        "emptyDir": {}
+      }
+    ],
+    "containers": [
+      {
+        "name": "server",
+        "image": "nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b",
+        "command": [
+          "python3"
+        ],
+        "args": [
+          "/opt/tritonserver/python/openai/openai_frontend/main.py",
+          "--model-repository",
+          "/models",
+          "--tokenizer",
+          "org/model",
+          "--openai-port",
+          "8080",
+          "--default-max-tokens",
+          "1024"
+        ],
+        "ports": [
+          {
+            "name": "http",
+            "containerPort": 8080
+          }
+        ],
+        "env": [
+          {
+            "name": "HF_HOME",
+            "value": "/root/.cache/huggingface"
+          }
+        ],
+        "resources": {
+          "limits": {
+            "memory": "14Gi",
+            "nvidia.com/gpu": "1"
+          },
+          "requests": {
+            "memory": "8Gi",
+            "nvidia.com/gpu": "1"
+          }
+        },
+        "volumeMounts": [
+          {
+            "name": "triton-repo",
+            "mountPath": "/models/chat/1/model.json",
+            "subPath": "model.json"
+          },
+          {
+            "name": "triton-repo",
+            "mountPath": "/models/chat/config.pbtxt",
+            "subPath": "config.pbtxt"
+          },
+          {
+            "name": "dshm",
+            "mountPath": "/dev/shm"
+          },
+          {
+            "name": "hf-cache",
+            "mountPath": "/root/.cache/huggingface"
+          }
+        ],
+        "readinessProbe": {
+          "httpGet": {
+            "path": "/health/ready",
+            "port": "http"
+          },
+          "periodSeconds": 5
+        },
+        "startupProbe": {
+          "httpGet": {
+            "path": "/health/ready",
+            "port": "http"
+          },
+          "periodSeconds": 10,
+          "failureThreshold": 90
+        }
+      }
+    ],
+    "affinity": {
+      "nodeAffinity": {
+        "requiredDuringSchedulingIgnoredDuringExecution": {
+          "nodeSelectorTerms": [
+            {
+              "matchExpressions": [
+                {
+                  "key": "node.kubernetes.io/instance-type",
+                  "operator": "In",
+                  "values": [
+                    "g5.xlarge",
+                    "g5.2xlarge",
+                    "g5.4xlarge",
+                    "g5.8xlarge",
+                    "g5.16xlarge"
+                  ]
+                },
+                {
+                  "key": "platform.lkhun9311.github.io/gpu",
+                  "operator": "In",
+                  "values": [
+                    "true"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "tolerations": [
+      {
+        "key": "nvidia.com/gpu",
+        "operator": "Equal",
+        "value": "present",
+        "effect": "NoSchedule"
+      }
+    ],
+    "enableServiceLinks": false
+  }
+}

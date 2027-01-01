@@ -432,7 +432,7 @@ type RestartRecord struct {
 	StartRetMs float64 `json:"startReturnedMs"`
 	StartErr   string  `json:"startError,omitempty"`
 	Probes     []Probe `json:"probes"`
-	// WindowMs is the end of the first successful probe; nil when none succeeded inside the bound.
+	// WindowMs is the end of the first successful probe; nil when none succeeded inside the bound, or no probe before it met an outage.
 	WindowMs *float64 `json:"windowMs,omitempty"`
 	Outcome  string   `json:"outcome"`
 }
@@ -455,6 +455,9 @@ var Shell = func(ctx context.Context, line string) error {
 // The clock starts just before the kill command, so the window includes the kill itself, the restart and the load.
 // Each probe dials a new connection, because a pooled one would point at the killed process and its failure would say
 // nothing about the new one.
+//
+// The window is recorded only when a probe before the first success got no answer.
+// Without one nothing shows that the engine went away, and a kill command can exit 0 without stopping it.
 func Restart(ctx context.Context, c Contract, target, killCmd, startCmd string, index int) RestartRecord {
 	w := c.Workload
 	rs := c.Restart
@@ -483,6 +486,7 @@ func Restart(ctx context.Context, c Contract, target, killCmd, startCmd string, 
 	row := bench.TraceRow{PromptLenChars: w.InputChars, ExactInputTokens: w.InputTokens, MaxOutputTokens: rs.ProbeOutputTokens}
 	bound := t0.Add(time.Duration(rs.BoundS) * time.Second)
 	interval := time.Duration(rs.ProbeIntervalMs) * time.Millisecond
+	outage := false
 	for i := 0; ; i++ {
 		sent := time.Now()
 		if !sent.Before(bound) {
@@ -500,11 +504,17 @@ func Restart(ctx context.Context, c Contract, target, killCmd, startCmd string, 
 		rec.Probes = append(rec.Probes, p)
 		// A success after the bound is recorded but does not count, so the bound is the same for every restart.
 		if p.OK && p.EndMs > 0 && res.EndAt.Before(bound) {
+			if !outage {
+				rec.Outcome = "no outage before the first successful probe"
+				return rec
+			}
 			v := p.EndMs
 			rec.WindowMs = &v
 			rec.Outcome = "serving"
 			return rec
 		}
+		// An HTTP status is an answer, so an engine that refuses is still there.
+		outage = outage || res.HTTPStatus == 0
 		if wait := time.Until(sent.Add(interval)); wait > 0 {
 			select {
 			case <-time.After(wait):

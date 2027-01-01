@@ -105,20 +105,23 @@ func TestFakeDCGMExporterCanBeTakenAway(t *testing.T) {
 func TestFakeDCGMRefusals(t *testing.T) {
 	d := newFakeDCGM("n1", 1, time.Now)
 	for target, want := range map[string]int{
-		"/inject?gpu=0&field=230&value=79":  http.StatusMethodNotAllowed, // GET
-		"/introspect?gpu=0":                 http.StatusBadRequest,
-		"/introspect?gpu=3&field=230":       http.StatusNotFound,
-		"/introspect?gpu=0&field=999":       http.StatusNotFound,
-		"/nothing":                          http.StatusNotFound,
-		"/introspect?gpu=zero&field=230":    http.StatusBadRequest,
-		"/introspect?gpu=0&field=230&x=1":   http.StatusOK,
-		"/metrics":                          http.StatusOK,
-		"/health":                           http.StatusOK,
-		"/introspect?field=230":             http.StatusBadRequest,
-		"/introspect?gpu=0&field=310":       http.StatusOK,
-		"/introspect?gpu=0&field=311":       http.StatusOK,
-		"/introspect?gpu=-1&field=230":      http.StatusNotFound,
-		"/introspect?gpu=0&field=230&gpu=1": http.StatusOK,
+		"/inject?gpu=0&field=230&value=79": http.StatusMethodNotAllowed, // GET
+		"/introspect?gpu=0":                http.StatusBadRequest,
+		// GPU 0 once it is cut to 32 bits.
+		"/introspect?gpu=4294967296&field=230": http.StatusBadRequest,
+		"/introspect?gpu=0&field=4294967526":   http.StatusBadRequest,
+		"/introspect?gpu=3&field=230":          http.StatusNotFound,
+		"/introspect?gpu=0&field=999":          http.StatusNotFound,
+		"/nothing":                             http.StatusNotFound,
+		"/introspect?gpu=zero&field=230":       http.StatusBadRequest,
+		"/introspect?gpu=0&field=230&x=1":      http.StatusOK,
+		"/metrics":                             http.StatusOK,
+		"/health":                              http.StatusOK,
+		"/introspect?field=230":                http.StatusBadRequest,
+		"/introspect?gpu=0&field=310":          http.StatusOK,
+		"/introspect?gpu=0&field=311":          http.StatusOK,
+		"/introspect?gpu=-1&field=230":         http.StatusNotFound,
+		"/introspect?gpu=0&field=230&gpu=1":    http.StatusOK,
 	} {
 		if code, _ := call(t, d, http.MethodGet, target); code != want {
 			t.Errorf("GET %s: %d, want %d", target, code, want)

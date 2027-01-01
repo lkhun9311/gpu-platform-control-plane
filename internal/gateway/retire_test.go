@@ -107,7 +107,11 @@ func TestTheServerSendsOverTheTransportItsEndpointsRetire(t *testing.T) {
 	}
 	sent, ok := s.sharedTransport().(engineRoundTripper).plain.(*retiringTransport)
 	if !ok {
-		t.Fatalf("the server sends over %T", s.transport)
+		t.Fatalf("the server sends over %T", s.sharedTransport().(engineRoundTripper).plain)
+	}
+	// The way without reuse is derived from the same transport, so it has to be there when this one replaced the default.
+	if !s.unpooledTransport().(engineRoundTripper).plain.(*http.Transport).DisableKeepAlives {
+		t.Fatal("a backend with several engines would be sent over kept connections")
 	}
 	first, other := now(sent, "m.t.svc"), now(sent, "other.t.svc")
 	informer, err := informers.FakeInformerFor(t.Context(), &discoveryv1.EndpointSlice{})

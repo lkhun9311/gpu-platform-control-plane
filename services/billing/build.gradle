@@ -26,6 +26,13 @@ ext {
     grpcVersion = '1.86.0'
 }
 
+// Patch releases above the ones Spring Boot 3.5.16 manages, each on the same minor line as Boot's own.
+// Boot 3.5.16 is the last release of its line, so these properties are how a library fix reaches the jar.
+// The dependency scan (hack/vuln-scan.py jar) is what asks for a line here; drop one when Boot's own version passes it.
+ext['tomcat.version'] = '10.1.62'
+ext['jackson-bom.version'] = '2.21.7'
+ext['postgresql.version'] = '42.7.12'
+
 kotlin {
     jvmToolchain(21)
     compilerOptions {
@@ -90,15 +97,13 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+// Three tests read files from outside this project: the session script, the CronJob manifest and the page the operator's Go tests pin.
+// Gradle would keep an old pass when one of them changes, so it is told to run the tests each time.
 tasks.named('test') {
+    doNotTrackState('tests read files outside the project')
     useJUnitPlatform()
     // ProtoContractTest reads the control API's .proto through the generated descriptors, which the source set already
     // tracks; the golden it compares against is under src/test/resources and tracked as well.
-    // SessionRecordingTest runs record_instance_time from the session script, which lives outside this project.
-    // Without declaring it, a changed script leaves the test task up to date and its old pass stands.
-    inputs.file('../../hack/eks-gitops-session.sh')
-    // StaleAfterDeadlineTest reads the CronJob manifest for the same reason: a changed deadline must rerun it.
-    inputs.file('../control-api/deploy/billing-kind.yaml')
     testLogging {
         events 'failed'
         exceptionFormat 'full'
@@ -123,4 +128,33 @@ def copyOtelAgent = tasks.register('copyOtelAgent', Copy) {
 }
 tasks.named('bootJar') {
     dependsOn copyOtelAgent
+}
+
+// detekt runs from its own classpath as a plain Java program, not as a Gradle plugin.
+// The plugin would have to match the Kotlin plugin's compiler version; the command line jar brings its own.
+// The baseline lists the findings recorded when the gate was added, so only a new finding fails.
+// The self-contained jar is taken alone, because dependency management would otherwise move its Kotlin compiler to this build's version.
+configurations {
+    detekt {
+        transitive = false
+    }
+}
+dependencies {
+    detekt 'io.gitlab.arturbosch.detekt:detekt-cli:1.23.8:all'
+}
+def detektArgs = ['--input', 'src/main/kotlin,src/test/kotlin', '--build-upon-default-config', '--config', 'detekt.yml',
+                  '--baseline', 'detekt-baseline.xml']
+tasks.register('detekt', JavaExec) {
+    group = 'verification'
+    description = 'Fails on a Kotlin finding that detekt-baseline.xml does not list.'
+    classpath = configurations.detekt
+    mainClass = 'io.gitlab.arturbosch.detekt.cli.Main'
+    args detektArgs
+}
+tasks.register('detektBaseline', JavaExec) {
+    group = 'verification'
+    description = 'Rewrites detekt-baseline.xml from the findings of the current sources.'
+    classpath = configurations.detekt
+    mainClass = 'io.gitlab.arturbosch.detekt.cli.Main'
+    args detektArgs + ['--create-baseline']
 }
