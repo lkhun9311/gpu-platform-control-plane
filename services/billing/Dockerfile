@@ -1,6 +1,6 @@
 # The jar is built outside the image with ./gradlew bootJar, so the image build needs no network and no Gradle cache.
 # Pinned by digest like the Go images, so a rebuild of the same commit runs on the same base.
-FROM eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b
+FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
 RUN useradd --system --uid 65532 billing
 COPY build/libs/billing-0.1.0.jar /app/billing.jar
 # The OpenTelemetry agent build.gradle pins; it runs only when JAVA_TOOL_OPTIONS=-javaagent:/app/otel/opentelemetry-javaagent.jar.
