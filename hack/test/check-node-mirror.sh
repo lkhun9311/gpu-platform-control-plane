@@ -24,15 +24,24 @@ case "$*" in
     [[ "$*" =~ ${STUB_HELD:-^$} ]] || { echo None; exit 0; }
     echo '{"layers": [{"digest": "sha256:aa", "size": 3000000000}, {"digest": "sha256:bb", "size": 340000000}]}' ;;
   "cloudtrail lookup-events"*) [[ -s "${STUB_EVENTS:-}" ]] || { echo denied >&2; exit 255; }; cat "$STUB_EVENTS" ;;
-  "cloudwatch get-metric-statistics"*) # One reading for each five minutes from STUB_FROM minutes ago until now, without the one STUB_HOLE minutes ago.
+  "cloudwatch get-metric-statistics"*) # One reading for each five minutes from STUB_FROM to STUB_UNTIL minutes ago, without the one STUB_HOLE minutes ago.
+    [[ -z "${STUB_DENY:-}" || "$*" != *"${STUB_DENY:-}"* ]] || { echo denied >&2; exit 255; }
     [[ -z "${STUB_NO_POINTS:-}" ]] || { echo '{"Datapoints": []}'; exit 0; }
     python3 -c '
 import json, os, time
 env = lambda n, d: int(os.environ.get(n, d))
 now = int(time.time()) // 300 * 300
-back = [m for m in range(0, env("STUB_FROM", 20) + 1, 5) if m != env("STUB_HOLE", -1)]
+back = [m for m in range(env("STUB_UNTIL", 0), env("STUB_FROM", 20) + 1, 5) if m != env("STUB_HOLE", -1)]
 utc = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(t))
 print(json.dumps({"Datapoints": [{"Timestamp": utc(now - 60 * m), "Sum": 1e9 / len(back)} for m in back]}))' ;;
+  # The gateway was made STUB_MADE minutes before the newest reading and is deleted one minute after that reading ends.
+  "ec2 describe-nat-gateways"*CreateTime*)
+    [[ -z "${STUB_NO_LIFE:-}" ]] || { echo '[null, null]'; exit 0; }
+    python3 -c '
+import json, os, time
+now = int(time.time()) // 300 * 300
+utc = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(t))
+print(json.dumps([utc(now - 60 * int(os.environ.get("STUB_MADE", 22))), utc(now + 360)]))' ;;
   "ec2 describe-nat-gateways"*) printf 'nat-0abc\tsubnet-0abc\n' ;;
   "ec2 describe-subnets"*) echo ap-northeast-2a ;;
   *) echo "stub aws refuses: $*" >&2; exit 1 ;;
@@ -102,7 +111,7 @@ export MIRROR_SETTLE_S=0
 mkdir -p "$rec"
 digest="$(mirror_pins hack/sched-policy/gpu/run.sh | cut -d' ' -f2)"
 STUDY=sched STUB_HELD="pytorch|nvidia/k8s" mirror_preflight ap-northeast-2 "$rec" >/dev/null
-mirror_nat ap-northeast-2 vpc-0abc "$rec/nat.txt" && [[ "$(cat "$rec/nat.txt")" == "nat-0abc ap-northeast-2a "1* ]] && ok "the NAT gateway and its zone are kept" || bad "nat.txt: $(cat "$rec/nat.txt")"
+mirror_nat ap-northeast-2 vpc-0abc "$rec/nat.txt" && [[ "$(cat "$rec/nat.txt")" == "nat-0abc ap-northeast-2a" ]] && ok "the NAT gateway and its zone are kept" || bad "nat.txt: $(cat "$rec/nat.txt")"
 python3 - "$digest" "$work" <<'EOF'
 import json, sys
 digest, work = sys.argv[1:]
@@ -127,13 +136,22 @@ out="$(STUB_EVENTS="$work/events.json" mirror_record ap-northeast-2 1767225600 "
 out="$(STUB_NO_POINTS=1 mirror_record ap-northeast-2 1767225600 "$rec")"
 [[ "$out" == *"NO RESULT: ECR's events could not be read"*"NAT gateway: NO RESULT"* ]] && ok "unreadable sources are NO RESULT and not zero" || bad "unreadable: $out"
 
-# The gateway was in use from 15 minutes ago until the nodes were read just now.
-printf 'nat-0abc ap-northeast-2a %s\n' "$(($(date +%s) - 900))" >"$rec/nat.txt"
 out="$(mirror_record ap-northeast-2 1767225600 "$rec")"
-[[ "$out" == *"NAT gateway: 2.00 GB"* ]] && ok "readings for the whole use are a total" || bad "whole use: $out"
-for gap in STUB_HOLE=10 STUB_FROM=5; do
+[[ "$out" == *"NAT gateway: 2.00 GB"*"no reading for its first 2 min and its last 1 min"* ]] && ok "readings for the whole life of the gateway are a total" || bad "whole life: $out"
+for gap in STUB_HOLE=10 STUB_FROM=15 STUB_UNTIL=5; do
   out="$(export "${gap?}"; mirror_record ap-northeast-2 1767225600 "$rec")"
-  [[ "$out" == *"NAT gateway: NO RESULT, no reading for "*" min of its use; the rest is 2.00 GB"* ]] && ok "readings with a gap ($gap) are not a total" || bad "$gap: $out"
+  [[ "$out" == *"NAT gateway: NO RESULT, no reading for "*"; the rest is 2.00 GB"* ]] && ok "readings with a gap ($gap) are not a total" || bad "$gap: $out"
+done
+out="$(STUB_NO_LIFE=1 mirror_record ap-northeast-2 1767225600 "$rec")"
+[[ "$out" == *"NAT gateway: NO RESULT, when it was made and deleted is not known"*"they hold 2.00 GB"* ]] && ok "a gateway of unknown age has no total" || bad "unknown age: $out"
+
+# The session runs under set -e, where a query that fails must not take the other sources with it.
+strict() { env "$@" bash -c 'set -euo pipefail; . hack/lib/node-mirror.sh; while read -r line; do echo "$line"; done < <(mirror_record ap-northeast-2 1767225600 "$1" 2>&1)' _ "$rec"; }
+out="$(strict STUB_EVENTS=)"
+[[ "$out" == *"NO RESULT: ECR's events could not be read"*"NAT gateway: 2.00 GB"* ]] && ok "without ECR's events the traffic is still reported" || bad "events denied: $out"
+for m in BytesInFromDestination BytesInFromSource; do
+  out="$(strict STUB_EVENTS="$work/events.json" STUB_DENY="$m")"
+  [[ "$out" == *"mirror 2 of 2 layers"*"NAT gateway: NO RESULT, $m could not be read"* ]] && ok "without $m the images are still reported" || bad "$m denied: $out"
 done
 
 # The stub's events appear only while the record waits, as CloudTrail's do.
