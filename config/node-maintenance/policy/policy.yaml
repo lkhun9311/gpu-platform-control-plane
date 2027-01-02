@@ -35,7 +35,8 @@ spec:
       message: "the taint of a maintenance has the effect NoSchedule and the maintenance's id as its value"
       reason: Forbidden
     # Taking over another maintenance's taint would leave that one's node open when this one ends.
-    - expression: "variables.own.size() == 0 || variables.ownBefore.size() == 0 || variables.own == variables.ownBefore"
+    # The effect may change back, because a person can have weakened it.
+    - expression: "variables.own.all(t, variables.ownBefore.all(b, b.?value.orValue('') == t.?value.orValue('')))"
       message: "the taint of one maintenance may not be turned into that of another"
       reason: Forbidden
     - expression: >-

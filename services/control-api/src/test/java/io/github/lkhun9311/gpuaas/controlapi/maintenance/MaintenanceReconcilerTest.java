@@ -291,6 +291,42 @@ class MaintenanceReconcilerTest extends PostgresTest {
     }
 
     @Test
+    void r10AWeakenedTaintIsMadeWholeAndItsTimeDoesNotCount() {
+        Maintenance m = inMaintenance("gpu-1");
+        cluster.weaken("gpu-1");
+        passes(1);
+        assertThat(cluster.find("gpu-1").orElseThrow().blockedFor(m.id())).isTrue();
+        service.complete(ROOT, m.id());
+        passes(1);
+        settleTimePasses(m);
+        cluster.weaken("gpu-1");
+        passes(2);
+        assertThat(now(m).phase()).isEqualTo(Phase.VERIFYING);
+        assertThat(cluster.find("gpu-1").orElseThrow().blockedFor(m.id())).isTrue();
+        settleTimePasses(m);
+        passes(1);
+        assertThat(now(m).phase()).isEqualTo(Phase.RETURNING);
+        cluster.weaken("gpu-1");
+        List<Phase> lifted = new ArrayList<>();
+        cluster.hook = call -> {
+            if (call.equals("before unblock")) {
+                lifted.add(now(m).phase());
+            }
+        };
+        passes(1);
+        assertThat(now(m).phase()).isEqualTo(Phase.RETURNED);
+        assertThat(lifted).as("the taint goes before the row is closed").containsExactly(Phase.RETURNING);
+    }
+
+    @Test
+    void aNodeOfTheSameNameIsNotShownAsOut() {
+        Maintenance m = inMaintenance("gpu-1");
+        assertThat(service.nodes().getFirst().maintenance().id()).isEqualTo(m.id());
+        cluster.add("gpu-1", 4);
+        assertThat(service.nodes().getFirst().maintenance()).isNull();
+    }
+
+    @Test
     void r11TimeWithoutAReplicaDoesNotCount() {
         Maintenance m = inMaintenance("gpu-1");
         service.complete(ROOT, m.id());

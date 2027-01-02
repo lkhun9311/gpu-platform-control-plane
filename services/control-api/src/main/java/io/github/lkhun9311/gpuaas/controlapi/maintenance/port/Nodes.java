@@ -19,7 +19,7 @@ public interface Nodes {
     Optional<Node> find(String name);
 
     /**
-     * Sets the taint of this maintenance, or changes nothing when it is there.
+     * Sets the taint of this maintenance, or changes nothing when it is there and keeps work away.
      *
      * @param seen the node as it was read; a node that changed since is left alone
      * @return false when the node changed since it was read, so the caller has to read it again
@@ -38,6 +38,7 @@ public interface Nodes {
      * @param gpuCapacity the GPUs the node says it has
      * @param gpuAllocatable the GPUs it offers now
      * @param maintenance the value of the maintenance taint, or null without one
+     * @param held whether that taint keeps work away, which it does with the effect NoSchedule
      * @param faultTaints the keys of the operator's fault taints on it
      */
     record Node(
@@ -49,9 +50,15 @@ public interface Nodes {
             long gpuCapacity,
             long gpuAllocatable,
             String maintenance,
+            boolean held,
             List<String> faultTaints) {
 
         public boolean blockedFor(UUID id) {
+            return held && marks(id);
+        }
+
+        /** Whether the taint is of this maintenance, whatever its effect. */
+        public boolean marks(UUID id) {
             return id.toString().equals(maintenance);
         }
     }

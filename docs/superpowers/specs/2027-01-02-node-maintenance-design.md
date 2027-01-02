@@ -109,7 +109,7 @@ Each one is written as a trigger and a response, and the number is used by the t
 | R7 | The service SHALL leave DaemonSet Pods, mirror Pods and finished Pods on the node. |
 | R8 | IF a Pod has no controller, THEN the service SHALL leave it and name it as what blocks the drain. |
 | R9 | IF a disruption budget refuses an eviction, THEN the service SHALL name the Pod, go on with the others and try again on a later pass. |
-| R10 | WHILE a maintenance is open, the service SHALL put its taint back when somebody removed it. |
+| R10 | WHILE a maintenance is open, the service SHALL put its taint back when somebody removed it or changed its effect. |
 | R11 | WHEN the checks have held for the settle time, the service SHALL remove its taint, and IF a check fails, THEN it SHALL start the time again and name the check. |
 | R12 | IF the node is gone or has another `uid`, THEN the service SHALL close the maintenance as `ABANDONED` and change nothing on the node. |
 | R13 | WHEN the service stops at any point and starts again, the maintenance SHALL reach the same end. |
@@ -149,9 +149,9 @@ A node that already lost its GPUs reports none, so for that one the number has t
 
 | Where | What | Result |
 |---|---|---|
-| Database and a cluster in memory | R1 to R5, R7 to R15, R17, R19 | `MaintenanceReconcilerTest`, 26 tests |
+| Database and a cluster in memory | R1 to R5, R7 to R15, R17, R19 | `MaintenanceReconcilerTest`, 28 tests |
 | The same, 150 random sequences | the service dies or a second replica runs a whole pass at any write | each maintenance ends once and no taint is left |
-| A stand-in for the apiserver | R5, R6, R7 and how its answers are read | `KubernetesNodesTest`, 8 tests |
+| A stand-in for the apiserver | R5, R6, R7 and how its answers are read | `KubernetesNodesTest`, 9 tests |
 | REST | R16 and wrong requests | `NodeMaintenanceApiTest`, 3 tests |
 | A real apiserver | R18, and that a patch of a changed or replaced node is refused | `internal/controller/node_maintenance_policy_test.go`, 4 specs |
 | kind with three workers | the whole flow with a kill in the drain, a stopped kubelet and two replicas | 36 of 36 checks, `hack/node-maintenance-kind/runs/20270101T235939Z` |

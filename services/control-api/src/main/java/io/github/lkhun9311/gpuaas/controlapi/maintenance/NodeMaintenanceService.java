@@ -43,7 +43,9 @@ public class NodeMaintenanceService {
     public List<NodeView> nodes() {
         requireOn();
         Map<String, Maintenance> open = store.open().stream().collect(Collectors.toMap(Maintenance::nodeName, Function.identity()));
-        return nodes.list().stream().map(n -> new NodeView(n, open.get(n.name()))).toList();
+        // Another node can have the name by now, and the maintenance is not about that one.
+        return nodes.list().stream()
+                .map(n -> new NodeView(n, open.get(n.name()) instanceof Maintenance m && m.nodeUid().equals(n.uid()) ? m : null)).toList();
     }
 
     public List<Maintenance> newest() {

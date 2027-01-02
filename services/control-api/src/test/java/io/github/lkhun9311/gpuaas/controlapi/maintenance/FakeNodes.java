@@ -21,7 +21,7 @@ class FakeNodes implements Nodes {
     }
 
     private record State(
-            String uid, long version, boolean ready, long capacity, long allocatable, String taint, List<String> faults) {}
+            String uid, long version, boolean ready, long capacity, long allocatable, String taint, boolean weak, List<String> faults) {}
 
     final Map<String, State> nodes = new TreeMap<>();
     final Map<String, List<Pod>> pods = new HashMap<>();
@@ -31,19 +31,25 @@ class FakeNodes implements Nodes {
     Hook hook = call -> {};
 
     void add(String name, long gpus) {
-        nodes.put(name, new State(UUID.randomUUID().toString(), 1, true, gpus, gpus, null, List.of()));
+        nodes.put(name, new State(UUID.randomUUID().toString(), 1, true, gpus, gpus, null, false, List.of()));
         pods.put(name, new ArrayList<>());
     }
 
     void health(String name, boolean ready, long allocatable, String... faults) {
         State s = nodes.get(name);
-        nodes.put(name, new State(s.uid, s.version + 1, ready, s.capacity, allocatable, s.taint, List.of(faults)));
+        nodes.put(name, new State(s.uid, s.version + 1, ready, s.capacity, allocatable, s.taint, s.weak, List.of(faults)));
     }
 
     void taint(String name, String value) {
         State s = nodes.get(name);
-        nodes.put(name, new State(s.uid, s.version + 1, s.ready, s.capacity, s.allocatable, value, s.faults));
+        nodes.put(name, new State(s.uid, s.version + 1, s.ready, s.capacity, s.allocatable, value, false, s.faults));
         writes++;
+    }
+
+    /** Somebody makes the taint one that only asks the scheduler to prefer another node. */
+    void weaken(String name) {
+        State s = nodes.get(name);
+        nodes.put(name, new State(s.uid, s.version + 1, s.ready, s.capacity, s.allocatable, s.taint, true, s.faults));
     }
 
     String taint(String name) {
@@ -64,7 +70,7 @@ class FakeNodes implements Nodes {
     @Override
     public Optional<Node> find(String name) {
         return Optional.ofNullable(nodes.get(name)).map(s -> new Node(name, s.uid, "" + s.version, s.ready, false, s.capacity,
-                s.allocatable, s.taint, s.faults));
+                s.allocatable, s.taint, s.taint != null && !s.weak, s.faults));
     }
 
     private boolean write(Node seen, String call, String value) {
@@ -85,7 +91,7 @@ class FakeNodes implements Nodes {
 
     @Override
     public boolean unblock(Node seen, UUID maintenance) {
-        return !seen.blockedFor(maintenance) || write(seen, "unblock", null);
+        return !seen.marks(maintenance) || write(seen, "unblock", null);
     }
 
     @Override

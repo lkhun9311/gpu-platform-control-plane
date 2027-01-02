@@ -85,11 +85,11 @@ public class MaintenanceReconciler {
             case VERIFYING -> {
                 // A node without the taint was open for work, so the time it was watched does not count.
                 String failed = node.blockedFor(m.id()) ? failed(m, node)
-                        : node.maintenance() == null ? "the node had lost the maintenance's taint" : foreign(node);
+                        : foreign(m, node) ? of(node) : "the node had lost the maintenance's taint";
                 if (store.checked(m, failed.isEmpty(), failed, props.settle())) {
                     move(m, Phase.RETURNING, "");
                 }
-                if (node.maintenance() == null) {
+                if (!foreign(m, node)) {
                     cluster.block(node, m.id());
                 }
             }
@@ -117,19 +117,23 @@ public class MaintenanceReconciler {
         if (node.blockedFor(m.id())) {
             return true;
         }
-        if (node.maintenance() != null) {
-            store.blocked(m, foreign(node));
+        if (foreign(m, node)) {
+            store.blocked(m, of(node));
             return false;
         }
         return cluster.block(node, m.id());
     }
 
-    private static String foreign(Node node) {
+    private static boolean foreign(Maintenance m, Node node) {
+        return node.maintenance() != null && !node.marks(m.id());
+    }
+
+    private static String of(Node node) {
         return "the node carries the maintenance taint of " + node.maintenance();
     }
 
     private boolean lifted(Maintenance m, Node node) {
-        return !node.blockedFor(m.id()) || cluster.unblock(node, m.id());
+        return !node.marks(m.id()) || cluster.unblock(node, m.id());
     }
 
     /** Evicts what has to go, and answers whether nothing was left to evict. */

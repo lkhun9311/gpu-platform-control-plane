@@ -52,7 +52,7 @@ class KubernetesNodesTest {
     private fun serve(vararg taints: Taint, version: String = "7") =
         server.expect().get().withPath(path).andReturn(200, node(*taints, version = version)).always()
 
-    private fun seen() = Nodes.Node("gpu-1", "u1", "7", true, false, 4, 4, null, emptyList())
+    private fun seen() = Nodes.Node("gpu-1", "u1", "7", true, false, 4, 4, null, false, emptyList())
 
     private fun lastSent(): Pair<String, JsonNode> = server.lastRequest.let { it.method to json.readTree(it.body.readUtf8().ifEmpty { "null" }) }
 
@@ -60,7 +60,23 @@ class KubernetesNodesTest {
     fun aNodeIsReadAsItIs() {
         server.expect().get().withPath("/api/v1/nodes").andReturn(200, NodeListBuilder().withItems(node(fault, other, ours())).build()).once()
         val n = KubernetesNodes(client).list().single()
-        assertThat(n).isEqualTo(Nodes.Node("gpu-1", "u1", "7", true, false, 4, 3, id.toString(), listOf(fault.key)))
+        assertThat(n).isEqualTo(Nodes.Node("gpu-1", "u1", "7", true, false, 4, 3, id.toString(), true, listOf(fault.key)))
+    }
+
+    @Test
+    fun aTaintThatSomebodyWeakenedDoesNotHoldAndIsWrittenAnew() {
+        val weak = Taint("PreferNoSchedule", Nodes.TAINT, null, id.toString())
+        serve(weak, other)
+        server.expect().patch().withPath(path).andReturn(200, node()).always()
+        val nodes = KubernetesNodes(client)
+        val n = nodes.find("gpu-1").get()
+        assertThat(n.marks(id)).isTrue()
+        assertThat(n.blockedFor(id)).isFalse()
+        assertThat(nodes.block(seen(), id)).isTrue()
+        assertThat(lastSent().second["spec"]["taints"].map { it["effect"].asText() to it["key"].asText() })
+            .containsExactly("NoExecute" to other.key, "NoSchedule" to Nodes.TAINT)
+        assertThat(nodes.unblock(seen(), id)).isTrue()
+        assertThat(lastSent().second["spec"]["taints"].map { it["key"].asText() }).containsExactly(other.key)
     }
 
     @Test

@@ -107,6 +107,16 @@ var _ = Describe("the node maintenance policy", Ordered, func() {
 		other := mine
 		other.Value = another
 		Expect(patch(taints(other))).To(MatchError(ContainSubstring("that of another")))
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(node), node)).To(Succeed())
+		for i := range node.Spec.Taints {
+			if node.Spec.Taints[i].Key == own {
+				node.Spec.Taints[i].Effect = corev1.TaintEffectPreferNoSchedule
+			}
+		}
+		Expect(k8sClient.Update(ctx, node)).To(Succeed())
+		node.Spec.Taints = slices.DeleteFunc(node.Spec.Taints, func(t corev1.Taint) bool { return t.Key == own })
+		Expect(patch(taints(other))).To(MatchError(ContainSubstring("that of another")))
+		Expect(patch(taints(mine))).To(Succeed(), "a weakened taint is made whole again")
 		Expect(patch(map[string]any{"spec": map[string]any{"unschedulable": true}})).
 			To(MatchError(ContainSubstring("nothing of a node but its taints")))
 		for _, metadata := range []map[string]any{{"labels": map[string]any{"gpu": "h100"}}, {"annotations": map[string]any{"a": "b"}},

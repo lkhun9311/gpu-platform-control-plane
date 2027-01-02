@@ -53,10 +53,13 @@ class KubernetesNodes(client: KubernetesClient) : Nodes {
         Optional.ofNullable(answered { api.nodes().withName(name).get() }?.let(::node))
 
     override fun block(seen: Node, maintenance: UUID): Boolean = retaint(seen) { taints ->
-        when (taints.firstOrNull { it.key == Nodes.TAINT }?.value) {
-            null -> taints + Taint(NO_SCHEDULE, Nodes.TAINT, null, maintenance.toString())
-            maintenance.toString() -> taints
-            else -> null
+        val own = taints.filter { it.key == Nodes.TAINT }
+        val whole = Taint(NO_SCHEDULE, Nodes.TAINT, null, maintenance.toString())
+        when {
+            own.any { it.value != whole.value } -> null
+            own.size == 1 && own[0].effect == NO_SCHEDULE -> taints
+            // Somebody can have weakened its effect, and then it is written anew.
+            else -> taints - own.toSet() + whole
         }
     }
 
@@ -149,6 +152,8 @@ class KubernetesNodes(client: KubernetesClient) : Nodes {
 
     private fun node(n: io.fabric8.kubernetes.api.model.Node): Node {
         val taints = n.spec?.taints.orEmpty()
+        val own = taints.filter { it.key == Nodes.TAINT }
+        val holding = own.firstOrNull { it.effect == NO_SCHEDULE }
         return Node(
             n.metadata.name,
             n.metadata.uid,
@@ -157,7 +162,8 @@ class KubernetesNodes(client: KubernetesClient) : Nodes {
             n.spec?.unschedulable == true,
             gpus(n.status?.capacity),
             gpus(n.status?.allocatable),
-            taints.firstOrNull { it.key == Nodes.TAINT }?.let { it.value.orEmpty() },
+            (holding ?: own.firstOrNull())?.let { it.value.orEmpty() },
+            holding != null,
             taints.map { it.key }.filter { it in FAULT_TAINTS }.distinct(),
         )
     }
