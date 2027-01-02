@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Makes the node's containerd ask this account's ECR for a Docker Hub or NGC image before it asks the public registry.
 #
 # It runs as root from the node's user data, which ends before nodeadm starts containerd and the kubelet.
