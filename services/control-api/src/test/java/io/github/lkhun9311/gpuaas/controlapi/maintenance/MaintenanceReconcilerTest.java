@@ -411,7 +411,7 @@ class MaintenanceReconcilerTest extends PostgresTest {
     void r10ADrainDuringWhichTheTaintWasLostIsNotOver() {
         for (Runnable lost : List.<Runnable>of(() -> cluster.taint("gpu-1", null), () -> cluster.weaken("gpu-1"))) {
             Maintenance m = request("gpu-1");
-            passes(2);
+            passes(1);
             assertThat(now(m).phase()).isEqualTo(Phase.DRAINING);
             cluster.hook = call -> {
                 if (call.equals("before pods")) {
