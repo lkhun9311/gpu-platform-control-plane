@@ -277,7 +277,7 @@ A tenant's total latency is still in the request lines, as `duration_ms` on the 
 The counters (`requests_total`, `rate_limited_total`, `rate_admitted_total`, `upstream_errors_total`, `stream_outcomes_total`) and `admission_wait_seconds` keep their `tenant` label.
 
 `rate_admitted_total` also has one series without a tenant that stays 0, so a reader can tell a gateway with no requests from one without this counter.
-The console gives no request rate while a replica without that series was scraped in the last two minutes, which is the time of an upgrade from such a gateway.
+The console gives no request rate while a replica without that series was scraped in the last two minutes and 40 seconds, which is the time of an upgrade from such a gateway.
 
 `request_duration_seconds` and `time_to_first_byte_seconds` start at the handler's entry, before authentication, the policy lookup, the rate-limit decision, the body read and routing, and the first byte is stamped after the first flush to the client returned without error, or just before the handler returns for a response never flushed (issue #709); before that both started at admission.
 The first byte is gateway-side: a flush that returned means the bytes left for the client's socket, not that the client read them, and for a response never flushed it is an estimate taken at the handler's return.

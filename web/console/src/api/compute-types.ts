@@ -393,6 +393,8 @@ export interface UsagePanel {
     maxOutputTokens: number | null;
     maxOpenRequests: number | null;
     message: string | null;
+    // The limits that the control API does not know of, whose null is not "no limit".
+    notReported: ("maxOutputTokens" | "maxOpenRequests")[];
   }>;
   // The requests the rate limit let through, averaged over the window.
   // countedApart says that gateway replicas each allowed the whole limit within it.

@@ -44,6 +44,28 @@ type panelLimits struct {
 	MaxOutputTokens   *int64  `json:"maxOutputTokens"`
 	MaxOpenRequests   *int64  `json:"maxOpenRequests"`
 	Message           *string `json:"message"`
+	// NotReported names the limits that the answer does not hold at all, as one of a control API from before them does not.
+	// Their nil is not the nil of a policy without the limit.
+	NotReported []string `json:"notReported"`
+}
+
+// limitsOf reads a tenant's quota.
+func limitsOf(answer json.RawMessage) (*panelLimits, error) {
+	var held map[string]json.RawMessage
+	if err := json.Unmarshal(answer, &held); err != nil {
+		return nil, err
+	}
+	var limits panelLimits
+	if err := json.Unmarshal(answer, &limits); err != nil {
+		return nil, err
+	}
+	limits.NotReported = []string{}
+	for _, name := range []string{"maxOutputTokens", "maxOpenRequests"} {
+		if _, ok := held[name]; !ok {
+			limits.NotReported = append(limits.NotReported, name)
+		}
+	}
+	return &limits, nil
 }
 
 type panelRate struct {
@@ -139,11 +161,11 @@ func (s *Server) usagePanel(ctx context.Context, sess session, _ caller, r *http
 	var wait sync.WaitGroup
 	wait.Go(func() {
 		out.Limits, refusals[0] = partOf("quota", func() (*panelLimits, error) {
-			var limits panelLimits
-			if err := own("/quota", nil, &limits); err != nil {
+			var answer json.RawMessage
+			if err := own("/quota", nil, &answer); err != nil {
 				return nil, err
 			}
-			return &limits, nil
+			return limitsOf(answer)
 		})
 	})
 	wait.Go(func() {

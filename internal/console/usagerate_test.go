@@ -53,7 +53,7 @@ func changed(scrapes []scrape, change func(i int, one *scrape)) []scrape {
 //
 // Mutations that turn it red: leave out a start as a point; take a lower start difference, or any, for a restart; let the count alone say what a restart is;
 // take an old count whole; divide by the window although the count rose over longer; call a count with nothing to compare with 0;
-// take a gateway that does not count for one that let nothing through.
+// take a gateway that does not count for one that let nothing through, in the window or just before it.
 func TestARateFollowsTheCountFromOneKnownPointToTheNext(t *testing.T) {
 	restart := func(at int, started float64) func(int, *scrape) {
 		return func(i int, one *scrape) {
@@ -105,8 +105,10 @@ func TestARateFollowsTheCountFromOneKnownPointToTheNext(t *testing.T) {
 		"a last scrape as the window began":           {[][]scrape{every(0, 5, nan, nan, nan, nan)}, nan},
 		"no replica":                                  {nil, nan},
 		// An upgrade is under way, and nobody knows what the old replica let through.
-		"a replica from before the counter":       {[][]scrape{every(0, 10, 25, 40, 55, 70), changed(every(0, 0, 0, 0, nan, nan), older)}, nan},
-		"a replica from before the counter, gone": {[][]scrape{every(0, 10, 25, 40, 55, 70), changed(every(0, 0, 0, nan, nan, nan, nan, nan, nan), older)}, 30},
+		"a replica from before the counter":                 {[][]scrape{every(0, 10, 25, 40, 55, 70), changed(every(0, 0, 0, 0, nan, nan), older)}, nan},
+		"the same with its last scrape as the window began": {[][]scrape{every(0, 10, 25, 40, 55, 70), changed(every(0, 0, nan, nan, nan, nan), older)}, nan},
+		"the same a little before the window":               {[][]scrape{every(0, 10, 25, 40, 55, 70), changed(every(0, 0, nan, nan, nan, nan, nan), older)}, nan},
+		"a replica from before the counter, gone":           {[][]scrape{every(0, 10, 25, 40, 55, 70), changed(every(0, 0, 0, nan, nan, nan, nan, nan, nan), older)}, 30},
 	} {
 		got := nan
 		if p := rateOf(c.replicas, 480).PerMinute; p != nil {

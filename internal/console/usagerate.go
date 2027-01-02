@@ -209,6 +209,9 @@ func rateOf(replicas [][]scrape, from float64) panelRate {
 		})
 		inside := scrapes[first:]
 		if len(inside) == 0 {
+			// It can have answered requests for a while after its last scrape, and one that does not count them leaves no trace of it.
+			last := scrapes[len(scrapes)-1]
+			known = known && (last.counts || last.at <= from-silence)
 			continue
 		}
 		requests, seconds, sure := grown(scrapes, func(one scrape) float64 { return one.admitted }, from)

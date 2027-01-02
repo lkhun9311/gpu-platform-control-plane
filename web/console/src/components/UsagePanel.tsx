@@ -129,12 +129,15 @@ function limitRows(p: Panel): Row[] {
     words: LIMIT_WORDS,
     hint: value === null ? undefined : hint,
   });
+  // A control API from before these limits leaves them out, and calling that no limit would be wrong where the policy has one.
+  const known = (limit: (typeof limits.notReported)[number], row: Row): Row =>
+    limits.notReported.includes(limit) ? { ...row, value: "Limit not reported", hint: "The control API is from before this limit, so a policy can have one that is not shown here." } : row;
   return [
     gpuRow(limits),
     rateRow(p),
     // A limit on tokens a minute gets its row here, once the quota has one.
-    openRow(limits.maxOpenRequests),
-    cap("Output tokens", limits.maxOutputTokens, "for each request", "It holds for each request alone, so nothing of it is used up."),
+    known("maxOpenRequests", openRow(limits.maxOpenRequests)),
+    known("maxOutputTokens", cap("Output tokens", limits.maxOutputTokens, "for each request", "It holds for each request alone, so nothing of it is used up.")),
   ];
 }
 

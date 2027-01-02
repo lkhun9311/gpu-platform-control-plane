@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,7 @@ func TestTheUsagePanelHoldsEachSourcesFigures(t *testing.T) {
 	var want map[string]any
 	fine := `"source":{"state":"` + incident.Answered + `"}`
 	if err := json.Unmarshal([]byte(`{"tenant":"team-a","from":"2026-12-01T00:00:00Z","to":"2027-01-01T00:00:00Z",
-		"limits":{`+fine+`,"value":{"state":"ACTIVE","gpuLimit":8,"gpusUsed":5,"requestsPerMinute":60,"burst":10,"maxOutputTokens":null,"maxOpenRequests":4,"message":null}},
+		"limits":{`+fine+`,"value":{"state":"ACTIVE","gpuLimit":8,"gpusUsed":5,"requestsPerMinute":60,"burst":10,"maxOutputTokens":null,"maxOpenRequests":4,"message":null,"notReported":[]}},
 		"requestRate":{`+fine+`,"value":{"perMinute":42.5,"windowSeconds":120,"countedApart":false}},
 		"budget":{`+fine+`,"value":{"monthlyUsd":"500.50"}},
 		"charged":{`+fine+`,"value":{"chargedUsd":"401.20","invoices":24,"notCounted":1,"through":"2026-12-25T00:00:00Z"}},
@@ -75,6 +76,23 @@ func TestTheUsagePanelHoldsEachSourcesFigures(t *testing.T) {
 	query, _ := url.QueryUnescape(asked)
 	if one := rateScrapes("gw", "team-a"); !strings.Contains(query, one) {
 		t.Errorf("the rate's query is not %s: %s", one, query)
+	}
+}
+
+// Mutation that turns it red: take a limit that the answer does not hold for one that the policy does not set.
+func TestALimitThatTheControlAPIDoesNotKnowIsNotReported(t *testing.T) {
+	r, s := recordRig(t)
+	r.signIn(tenantUser)
+	for answer, want := range map[string][]string{
+		`{"state":"ACTIVE","gpuLimit":8}`:                                               {"maxOutputTokens", "maxOpenRequests"},
+		`{"state":"ACTIVE","gpuLimit":8,"maxOpenRequests":null}`:                        {"maxOutputTokens"},
+		`{"state":"ACTIVE","gpuLimit":8,"maxOutputTokens":null,"maxOpenRequests":null}`: {},
+	} {
+		s.answers[tenantsPath+"/team-a/quota"] = says(answer)
+		got := get[usagePanel](r, panelPath).Limits.Value
+		if got == nil || *got.GPULimit != 8 || !slices.Equal(got.NotReported, want) || got.NotReported == nil {
+			t.Errorf("%s: the limits are %+v, want %v not reported", answer, got, want)
+		}
 	}
 }
 

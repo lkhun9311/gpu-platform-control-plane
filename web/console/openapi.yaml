@@ -1005,7 +1005,7 @@ components:
             value:
               type: object
               nullable: true
-              required: [state, gpuLimit, gpusUsed, requestsPerMinute, burst, maxOutputTokens, maxOpenRequests, message]
+              required: [state, gpuLimit, gpusUsed, requestsPerMinute, burst, maxOutputTokens, maxOpenRequests, message, notReported]
               properties:
                 state: { type: string, enum: [ACTIVE, PENDING, PROBLEM] }
                 gpuLimit: { type: integer, nullable: true }
@@ -1015,6 +1015,10 @@ components:
                 maxOutputTokens: { type: integer, nullable: true }
                 maxOpenRequests: { type: integer, nullable: true }
                 message: { type: string, nullable: true }
+                notReported:
+                  type: array
+                  description: The limits that the control API does not know of. Their null does not say that the policy sets no limit.
+                  items: { type: string, enum: [maxOutputTokens, maxOpenRequests] }
         requestRate:
           type: object
           required: [source, value]

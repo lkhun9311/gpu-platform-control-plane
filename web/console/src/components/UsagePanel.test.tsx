@@ -10,7 +10,7 @@ import { UsageBrief, UsagePanel } from "./UsagePanel";
 const OK = { state: "answered" };
 const DOWN = (name: string) => ({ source: { state: "missing", detail: `${name}: it could not be reached` }, value: null });
 
-const LIMITS = { state: "ACTIVE", gpuLimit: 8, gpusUsed: 5, requestsPerMinute: 30, burst: 10, maxOutputTokens: 4096, maxOpenRequests: 4, message: null };
+const LIMITS = { state: "ACTIVE", gpuLimit: 8, gpusUsed: 5, requestsPerMinute: 30, burst: 10, maxOutputTokens: 4096, maxOpenRequests: 4, message: null, notReported: [] };
 const CHARGED = { chargedUsd: "401.20", invoices: 24, notCounted: 1, through: "2026-12-25T00:00:00Z" };
 const TOKENS = { requests: 5, inputTokens: 1160, outputTokens: 90, cache: { reportingRows: 2, silentRows: 3, inputTokens: 160, cachedTokens: 64 } };
 const PANEL: Panel = {
@@ -23,7 +23,7 @@ const PANEL: Panel = {
   charged: { source: OK, value: CHARGED },
   tokens: { source: OK, value: TOKENS },
 };
-const limits = (over: { [K in keyof typeof LIMITS]?: (typeof LIMITS)[K] | null }): Pick<Panel, "limits"> => ({ limits: { source: OK, value: { ...LIMITS, ...over, state: LIMITS.state } } });
+const limits = (over: { [K in keyof typeof LIMITS]?: (typeof LIMITS)[K] | null }): Pick<Panel, "limits"> => ({ limits: { source: OK, value: { ...LIMITS, ...over, state: LIMITS.state, notReported: [] } } });
 const money = (chargedUsd: string | null, monthlyUsd: string | null): Pick<Panel, "budget" | "charged"> => ({
   budget: { source: OK, value: { monthlyUsd } },
   charged: { source: OK, value: { ...CHARGED, chargedUsd } },
@@ -68,6 +68,20 @@ describe("UsagePanel", () => {
     expect(row("Open requests").getByText(/^The gateway can hold a cap of its own, which is not reported here\./)).toBeInTheDocument();
     expect(row("Budget of this month").getByText("$401.20 charged. No limit set")).toBeInTheDocument();
     expect(screen.queryByRole("meter")).toBeNull();
+  });
+
+  // Mutation that turns it red: read a limit that the control API does not know of as no limit.
+  it("does not say that there is no limit where the control API knows of none", async () => {
+    const value = { ...LIMITS, maxOutputTokens: null, maxOpenRequests: null };
+    const row = await show({ limits: { source: OK, value: { ...value, notReported: ["maxOutputTokens", "maxOpenRequests"] } } });
+    for (const name of ["Open requests", "Output tokens"]) {
+      expect(row(name).getByText("Limit not reported")).toBeInTheDocument();
+      expect(row(name).getByText(/^The control API is from before this limit/)).toBeInTheDocument();
+    }
+    cleanup();
+    const one = await show({ limits: { source: OK, value: { ...value, notReported: ["maxOutputTokens"] } } });
+    expect(one("Open requests").getByText("No limit in the policy")).toBeInTheDocument();
+    expect(one("Output tokens").getByText("Limit not reported")).toBeInTheDocument();
   });
 
   // Mutation that turns it red: show what was not reported as 0.

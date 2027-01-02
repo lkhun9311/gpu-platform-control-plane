@@ -171,7 +171,7 @@ export function sampleCompute(source: DataSource, deployments: Deployment[], own
         tenant: of,
         from: "2026-12-01T00:00:00Z",
         to: "2027-01-01T00:00:00Z",
-        limits: { source: OK, value: { state: "ACTIVE", gpuLimit: 8, gpusUsed: 6, requestsPerMinute: 600, burst: 60, maxOutputTokens: 4096, maxOpenRequests: null, message: null } },
+        limits: { source: OK, value: { state: "ACTIVE", gpuLimit: 8, gpusUsed: 6, requestsPerMinute: 600, burst: 60, maxOutputTokens: 4096, maxOpenRequests: null, message: null, notReported: [] } },
         requestRate: { source: OK, value: { perMinute: 212.5, windowSeconds: 120, countedApart: false } },
         budget: { source: OK, value: { monthlyUsd: "50.00" } },
         charged: { source: OK, value: { chargedUsd: "42.18", invoices: 3, notCounted: 1, through: "2026-12-04T00:00:00Z" } },
