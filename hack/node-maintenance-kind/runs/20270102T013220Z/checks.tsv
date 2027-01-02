@@ -1,0 +1,36 @@
+PASS	R1 the same key answers with the same maintenance
+PASS	R2 the same key with another reason is refused
+PASS	R3 a second request for the node is refused
+PASS	R8 the Pod without a controller blocks the drain by name
+PASS	R5 the node has the maintenance's taint
+PASS	R4 the second node waits
+PASS	R7 the DaemonSet's Pod is still there
+PASS	R6 the Deployment's Pods left
+PASS	R13 the drain goes on after the restart
+PASS	R10 the taint comes back
+PASS	no new Pod lands on the node
+PASS	a cancel is refused now
+PASS	the dead node still reads as Ready at first
+PASS	R11 it is found out within the settle time
+PASS	R11 the node is still out
+PASS	R11 a missing GPU is named
+PASS	R11 the operator's fault taint is named
+PASS	R11 the node comes back
+PASS	R11 not before the settle time
+PASS	the taint is off
+PASS	R14 each step is recorded once
+PASS	R4 the second node is next
+PASS	the second node comes back
+PASS	R14 two replicas record each step once
+PASS	R9 the budget is named
+PASS	R9 the held Pods still run
+PASS	the cancel ends it
+PASS	the cancelled node has no taint
+PASS	R12 the maintenance is closed
+PASS	R12 the new node is not touched
+PASS	R18 no cordon
+PASS	R18 no label
+PASS	R18 no other taint
+PASS	R18 no delete of a node
+PASS	R6 no delete of a Pod
+PASS	the node is as it was
