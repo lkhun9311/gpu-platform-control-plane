@@ -154,11 +154,11 @@ A node that already lost its GPUs reports none, so for that one the number has t
 | A stand-in for the apiserver | R5, R6, R7 and how its answers are read | `KubernetesNodesTest`, 9 tests |
 | REST | R16 and wrong requests | `NodeMaintenanceApiTest`, 3 tests |
 | A real apiserver | R18, and that a patch of a changed or replaced node is refused | `internal/controller/node_maintenance_policy_test.go`, 4 specs |
-| kind with three workers | the whole flow with a kill in the drain, a stopped kubelet and two replicas | 36 of 36 checks, `hack/node-maintenance-kind/runs/20270102T013220Z` |
+| kind with three workers | the whole flow with a kill in the drain, a stopped kubelet and two replicas | 36 of 36 checks, `hack/node-maintenance-kind/runs/20270102T023708Z` |
 
-In the kind run the service called a node with a stopped kubelet not Ready 45 seconds after the stop.
-The settle time of 60 seconds leaves 15 seconds there, so a cluster with a longer node grace period needs a longer one.
-Four earlier runs of the same script, which are not kept, took 47 to 52 seconds.
+In the kind run the service called a node with a stopped kubelet not Ready 51 seconds after the stop.
+The settle time of 60 seconds leaves 9 seconds there, so a cluster with a longer node grace period needs a longer one.
+Five earlier runs of the same script, which are not kept, took 45 to 52 seconds.
 
 The GPUs of the kind run are numbers in the nodes' status.
 No GPU node has gone through this yet.
