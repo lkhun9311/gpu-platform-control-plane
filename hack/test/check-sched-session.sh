@@ -23,6 +23,8 @@ case "$tool $*" in
     printf '{"Version":"1","AccessKeyId":"ASIASTUB","SecretAccessKey":"stub-secret","SessionToken":"stub-token","Expiration":"%s"}\n' \
       "$(date -u -d "+${STUB_CRED_MINUTES:-1000} minutes" +%Y-%m-%dT%H:%M:%SZ)" ;;
   "aws sts get-caller-identity"*) echo 111122223333 ;;
+  # The ECR mirror holds every image a session asks for (hack/test/check-node-mirror.sh has the mirror that does not).
+  "aws ecr batch-get-image"*) echo '{"layers": []}' ;;
   "aws eks describe-cluster"*) echo "ResourceNotFoundException" >&2; exit 254 ;;
   "aws ec2 describe-spot-price-history"*) printf '[["zone-a","%s"],["zone-b","0.33"]]\n' "${STUB_SPOT:-0.35}" ;;
   "aws ec2 describe-instance-types"*g4dn.12xlarge*) echo 48 ;;
@@ -40,6 +42,7 @@ chmod +x "$work/bin/stub"
 for tool in aws terraform kubectl helm gh; do ln -s stub "$work/bin/$tool"; done
 
 cp hack/eks-gitops-session.sh "$work/repo/hack/"
+mkdir -p "$work/repo/infra/aws/bootstrap" && cp infra/aws/bootstrap/variables.tf "$work/repo/infra/aws/bootstrap/"
 cp -R hack/lib "$work/repo/hack/"
 mkdir -p "$work/repo/hack/sched-policy"
 cp -R hack/sched-policy/gpu hack/sched-policy/*.py "$work/repo/hack/sched-policy/"

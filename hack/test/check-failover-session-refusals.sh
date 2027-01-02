@@ -26,6 +26,8 @@ case "$tool $*" in
     printf '{"Version":"1","AccessKeyId":"ASIASTUB","SecretAccessKey":"stub-secret","SessionToken":"stub-token","Expiration":"%s"}\n' \
       "$(date -u -d "$life" +%Y-%m-%dT%H:%M:%SZ)" ;;
   "aws sts get-caller-identity"*) echo 111122223333 ;;
+  # The ECR mirror holds every image a session asks for (hack/test/check-node-mirror.sh has the mirror that does not).
+  "aws ecr batch-get-image"*) echo '{"layers": []}' ;;
   "aws eks list-clusters"*) echo None ;;
   "aws ecr describe-repositories"*) echo gpu-platform-e2e/controller ;;
   "aws ecr describe-images"*) printf 'sha256:%064d\n' 0 ;;
@@ -53,6 +55,8 @@ chmod +x "$work/bin/stub"
 for tool in aws terraform kubectl helm gh docker; do ln -s stub "$work/bin/$tool"; done
 
 cp hack/eks-gitops-session.sh "$work/repo/hack/"
+mkdir -p "$work/repo/infra/aws/bootstrap" && cp infra/aws/bootstrap/variables.tf "$work/repo/infra/aws/bootstrap/"
+mkdir -p "$work/repo/hack/lib" "$work/repo/config/serving" && cp hack/lib/node-mirror.sh "$work/repo/hack/lib/" && cp config/serving/inferencedeployment.yaml "$work/repo/config/serving/"
 cp hack/lib/phase-supervisor.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh \
   hack/lib/restart-session.sh hack/lib/train-session.sh hack/lib/gpu-ttl.sh hack/lib/lab-env.sh hack/lib/deploy-pin.sh \
   "$work/repo/hack/lib/"

@@ -120,6 +120,8 @@
 #   OTEL_BUDGET       with OTEL_LOAD, the seconds the run may take (default 1800)
 #   PREFIX_MAX_PRICE  with STUDY=prefixroute or gpucase, the most an On-Demand hour of one node may cost, or nothing is bought (default 1.40, and at most 1.40 for prefixroute, its registered ceiling)
 #   MAX_SPOT_PRICE    with STUDY, the most an hour of the card may cost in any zone, or nothing is bought (default 1.00)
+#   IMAGE_MIRROR_WAIVED  why this session may pull its large images through the NAT gateway, when the ECR mirror does not
+#                     hold them (hack/mirror-public-images.sh fills it); unset, such a session is refused
 #   SERVE             set to `yes` to buy one GPU and serve one request; needs TTL_MINUTES of about 180 and gh
 #   TRAIN             set to `ddp` to buy two g5.xlarge in the `gpu` group and run the multi-Pod DDP arms on them with
 #                     NCCL (docs/superpowers/specs/2026-10-16-nccl-groundwork-design.md, section 5); only on a cluster
@@ -1394,6 +1396,22 @@ caller_account="$(aws sts get-caller-identity --query Account --output text 2>&1
 [[ "$caller_account" == "$LAB_ACCOUNT" ]] ||
   die "the credentials are for account $caller_account; paid sessions run only in gpu-lab ($LAB_ACCOUNT)"
 
+# --- The large images, in the account's ECR before anything is created ---------------------------------
+#
+# A node falls back to the public registry without a word, so a mirror that lacks an image shows only on the bill.
+# In December 2026 1,747 GB crossed the NAT gateway, for about $103.
+# shellcheck source=hack/lib/node-mirror.sh
+. hack/lib/node-mirror.sh || die "could not source hack/lib/node-mirror.sh"
+MIRROR_DIR="$EXDIR/node-mirror"
+mkdir -p "$MIRROR_DIR" || die "could not make $MIRROR_DIR"
+if why="$(mirror_preflight "$REGION" "$MIRROR_DIR")"; then
+  log "$why"
+elif [[ -n "${IMAGE_MIRROR_WAIVED:-}" ]]; then
+  log "$why; allowed, because: $IMAGE_MIRROR_WAIVED"
+else
+  die "$why; run hack/mirror-public-images.sh, or say why not in IMAGE_MIRROR_WAIVED"
+fi
+
 # --- TENANT_BOUNDARY=yes: the registered price and schema gates, before anything is armed or billed -------------
 if [[ "$TENANT_BOUNDARY" == yes ]]; then
   mkdir -p "$EXDIR/boundary" || die "could not make $EXDIR/boundary"
@@ -1639,6 +1657,7 @@ else
   log "warning: could not read this cluster's VPC ('${SESSION_VPC:0:80}'); a CNI sweep at teardown will delete nothing"
   SESSION_VPC=""
 fi
+why="$(mirror_nat "$REGION" "$SESSION_VPC" "$MIRROR_DIR/nat.txt")" || log "warning: $why; the gigabytes through it will be NO RESULT"
 
 log "terraform init + apply (argo-bootstrap): the pinned argo-cd chart, installed by its own root"
 terraform -chdir="$ARGO_DIR" init -input=false -reconfigure \
@@ -2147,6 +2166,8 @@ gpu_down() {
     return 0
   fi
   if [[ -n "$SCALED_UP" ]]; then
+    # While the node still exists, because its list of images goes with it.
+    mirror_nodes "$CLUSTER" "$MIRROR_DIR/nodes.jsonl"
     log "scaling $NODEGROUP to 0"
     # Retried: an update still in progress answers ResourceInUseException, and one refusal must not be the end.
     local i out accepted=""
@@ -2547,6 +2568,8 @@ train_down() {
   # Whether anything was bought, kept because a scale-down that succeeds clears the mark it is read from.
   local ids bought="$SCALED_UP"
   if [[ -n "$SCALED_UP" ]]; then
+    # While the nodes still exist, because their lists of images go with them.
+    mirror_nodes "$CLUSTER" "$MIRROR_DIR/nodes.jsonl"
     log "scaling $TRAIN_GROUP to 0"
     if why="$(paid_phase scale-down $(($(phase_mono) + WAIT_GPU_GONE + SESSION_SCALE_DOWN_EXTRA)) \
       train_scale_down "$CLUSTER" "$REGION" "$TRAIN_GROUP" "$GPU_INSTANCES_FILE" "$WAIT_GPU_GONE")"; then
@@ -3809,6 +3832,11 @@ if [[ -z "${unasked// /}" && -z "${billing_left// /}" ]]; then
 else
   log "kill switch LEFT ARMED (pid $KILL_PID, fires at TTL): the teardown could not be verified"
 fi
+# Last, because ECR's events and the gateway's metrics arrive minutes late.
+# Recorded, never judged: the session's result does not depend on where its images came from.
+while read -r line; do
+  log "$line"
+done < <(mirror_record "$REGION" "$started" "$MIRROR_DIR" 2>&1)
 log "evidence in $EXDIR"
 [[ -z "$MOUNT_TAG_WARNING" ]] || log "$MOUNT_TAG_WARNING" >&2
 ((failures == 0)) || { log "$failures check(s) failed"; exit 1; }
