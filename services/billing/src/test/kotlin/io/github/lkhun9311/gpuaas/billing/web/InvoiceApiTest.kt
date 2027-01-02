@@ -1,5 +1,6 @@
 package io.github.lkhun9311.gpuaas.billing.web
 
+import com.jayway.jsonpath.JsonPath
 import io.github.lkhun9311.gpuaas.billing.PostgresTest
 import io.github.lkhun9311.gpuaas.billing.batch.RateParams
 import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
@@ -121,6 +122,60 @@ class InvoiceApiTest : PostgresTest() {
         mvc.get(path) { with(httpBasic("bob", "bob-pw")) }.andExpect { status { isForbidden() } }
         mvc.get(path).andExpect { status { isUnauthorized() } }
         mvc.get("$path?limit=1") { with(httpBasic("root", "root-pw")) }.andExpect { status { isBadRequest() } }
+    }
+
+    private fun charged(user: String, tenant: String, query: String = "from=2026-11-01T00:00:00Z&to=2026-12-01T00:00:00Z") =
+        mvc.get("/invoices/$tenant/charged?$query") { with(httpBasic(user, "$user-pw")) }.andReturn().response
+
+    // Mutations that turn it red: sum amount_usd_exact; drop "AND final"; drop the lower bound of the period.
+    @Test
+    fun `what was charged is the sum of the period's final invoices`() {
+        val invoice = mvc.get("/invoices/team-a?window=$window") { with(httpBasic("alice", "alice-pw")) }.andReturn().response.contentAsString
+        val total = JsonPath.read<String>(invoice, "$.totalUsd")
+        val own = charged("alice", "team-a").contentAsString
+        assertThat(JsonPath.read<String>(own, "$.chargedUsd")).isEqualTo(total)
+        assertThat(JsonPath.read<String>(own, "$.through")).isEqualTo("2026-11-26T00:00:00Z")
+
+        // A tenant of its own, whose exact amounts would round to another sum than its totals do.
+        fun put(from: String, to: String, final: Boolean) = jdbc.sql(
+            """
+            INSERT INTO invoices (tenant_id, window_from, window_to, price_version, status, final, requests, input_tokens,
+                output_tokens, amount_usd_exact, total_usd, fx_rate_id, total_krw, finalized_at)
+            SELECT 'team-charged', CAST(? AS timestamptz), CAST(? AS timestamptz), 1, CASE WHEN f THEN 'RECONCILED' ELSE 'OPEN' END,
+                f, 1, 1, 1, 1.004, 1.00, (SELECT min(id) FROM fx_rates), 1400, CASE WHEN f THEN now() END
+            FROM (SELECT CAST(? AS boolean) AS f) x ON CONFLICT DO NOTHING""",
+        ).params(from, to, final).update()
+        put("2026-10-31T00:00:00Z", "2026-11-01T00:00:00Z", final = true)
+        for (d in 1..5) {
+            put("2026-11-0${d}T00:00:00Z", "2026-11-0${d + 1}T00:00:00Z", final = d < 5)
+        }
+        put("2026-11-30T12:00:00Z", "2026-12-01T12:00:00Z", final = true)
+        val sum = charged("root", "team-charged").contentAsString
+        assertThat(JsonPath.read<Map<String, Any?>>(sum, "$")).isEqualTo(
+            mapOf(
+                "tenant" to "team-charged", "from" to "2026-11-01T00:00:00Z", "to" to "2026-12-01T00:00:00Z",
+                "chargedUsd" to "4.00", "invoices" to 4, "notCounted" to 2, "through" to "2026-11-05T00:00:00Z",
+            ),
+        )
+    }
+
+    // Mutations that turn it red: COALESCE the sum to 0; drop access.canRead from charged().
+    @Test
+    fun `a period without a final invoice has no amount and another tenant's is refused`() {
+        val none = charged("alice", "team-a", "from=2020-01-01T00:00:00Z&to=2020-02-01T00:00:00Z").contentAsString
+        assertThat(JsonPath.read<String?>(none, "$.chargedUsd")).isNull()
+        assertThat(JsonPath.read<Int>(none, "$.invoices")).isZero()
+        val refused = charged("bob", "team-a")
+        assertThat(refused.status).isEqualTo(403)
+        assertThat(refused.contentAsString).doesNotContain("chargedUsd")
+        assertThat(mvc.get("/invoices/team-a/charged").andReturn().response.status).isEqualTo(401)
+        // The database would round the last two to midnight, and take in an invoice the period does not hold.
+        for (bad in listOf(
+            "", "from=2026-11-01T00:00:00Z", "from=x&to=y", "from=2026-11-02T00:00:00Z&to=2026-11-01T00:00:00Z",
+            "from=2026-11-01T00:00:00.000000100Z&to=2026-12-01T00:00:00Z", "from=2026-11-01T00:00:00Z&to=2026-11-30T23:59:59.999999900Z",
+        )) {
+            assertThat(charged("alice", "team-a", bad).status).describedAs(bad).isEqualTo(400)
+        }
     }
 
     // Mutations that turn it red: order by window_from ascending; ask the store for MAX_WINDOWS only.

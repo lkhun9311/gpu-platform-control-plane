@@ -105,11 +105,28 @@ data class WindowView(
     val totalKrw: String?,
 )
 
+/**
+ * The sum of totalUsd over the final invoices whose window is wholly in the period.
+ * chargedUsd is null without such an invoice, because nothing charged yet is not the same as a charge of zero.
+ * notCounted is how many invoices touch the period and are not in the sum, and through is where the last one in it ends.
+ */
+data class ChargedView(
+    val tenant: String,
+    val from: String,
+    val to: String,
+    val chargedUsd: String?,
+    val invoices: Long,
+    val notCounted: Long,
+    val through: String?,
+)
+
 /** How many windows one answer lists; a setting, not a measurement. */
 const val MAX_WINDOWS = 200
 
 /** Decimal places from nanoseconds to seconds. */
 private const val NANOS_SCALE = 9
+
+private const val NANOS_IN_MICRO = 1000
 
 /** Read-only: invoices are written by rateUsageJob alone. */
 @RestController
@@ -202,6 +219,19 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
         )
     }
 
+    /** What the tenant's invoices of a period come to, added up here so that no reader adds money up by itself. */
+    @GetMapping("/invoices/{tenant}/charged")
+    fun charged(@PathVariable tenant: String, @RequestParam from: Instant, @RequestParam to: Instant, auth: Authentication?): ChargedView {
+        if (!access.canRead(auth, tenant)) {
+            throw ResponseStatusException(HttpStatus.FORBIDDEN)
+        }
+        periodProblem(from, to)?.let { throw ResponseStatusException(HttpStatus.BAD_REQUEST, it) }
+        val sum = store.charged(tenant, from, to)
+        return ChargedView(
+            tenant, from.toString(), to.toString(), sum.usd?.toPlainString(), sum.invoices, sum.notCounted, sum.through?.toString(),
+        )
+    }
+
     /**
      * What billing holds for one ledger entry.
      * An absent line is an answer and not a 404, so a caller can tell it from a route or a tenant it got wrong.
@@ -240,4 +270,11 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, e.message)
         }
     }
+}
+
+private fun periodProblem(from: Instant, to: Instant): String? = when {
+    from >= to -> "from is before to"
+    // The database rounds to the microsecond, so a finer bound would be another period's.
+    from.nano % NANOS_IN_MICRO != 0 || to.nano % NANOS_IN_MICRO != 0 -> "from and to are in whole microseconds"
+    else -> null
 }

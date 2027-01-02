@@ -89,6 +89,9 @@ class KubernetesTenantCompute(client: KubernetesClient) : TenantCompute {
                 fromQueue,
                 rate.int("requestsPerMinute"),
                 rate.int("burst"),
+                // The gateway reads zero as no cap, as the policy's own documentation says.
+                spec.int("maxOutputTokens")?.takeIf { it > 0 },
+                spec.int("maxOpenRequests")?.takeIf { it > 0 },
             ),
         )
     }

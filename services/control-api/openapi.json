@@ -43,6 +43,42 @@
         },
         "type" : "object"
       },
+      "Budget" : {
+        "properties" : {
+          "monthlyUsd" : {
+            "type" : "number"
+          },
+          "setAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "tenant" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "CachedInput" : {
+        "properties" : {
+          "cachedTokens" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "inputTokens" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "reportingRows" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "silentRows" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "CreateTenant" : {
         "properties" : {
           "displayName" : {
@@ -95,6 +131,10 @@
         "properties" : {
           "accuracy" : {
             "type" : "string"
+          },
+          "cachedInputTokens" : {
+            "format" : "int64",
+            "type" : "integer"
           },
           "costUsd" : {
             "type" : "number"
@@ -375,6 +415,15 @@
         },
         "type" : "object"
       },
+      "SetBudget" : {
+        "properties" : {
+          "monthlyUsd" : {
+            "type" : [ "number", "null" ]
+          }
+        },
+        "required" : [ "monthlyUsd" ],
+        "type" : "object"
+      },
       "Settlement" : {
         "properties" : {
           "adjustment" : {
@@ -617,6 +666,14 @@
             "format" : "int64",
             "type" : "integer"
           },
+          "maxOpenRequests" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "maxOutputTokens" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
           "message" : {
             "type" : "string"
           },
@@ -637,6 +694,9 @@
       },
       "TenantUsage" : {
         "properties" : {
+          "cachedInput" : {
+            "$ref" : "#/components/schemas/CachedInput"
+          },
           "from" : {
             "format" : "date-time",
             "type" : "string"
@@ -1056,6 +1116,66 @@
           }
         },
         "tags" : [ "audit-pages-controller" ]
+      }
+    },
+    "/api/v1/tenants/{tenant}/budget" : {
+      "get" : {
+        "operationId" : "budget",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "tenant",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Budget"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "tenant-budget-controller" ]
+      },
+      "put" : {
+        "operationId" : "setBudget",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "tenant",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/SetBudget"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Budget"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "tenant-budget-controller" ]
       }
     },
     "/api/v1/tenants/{tenant}/deployments" : {

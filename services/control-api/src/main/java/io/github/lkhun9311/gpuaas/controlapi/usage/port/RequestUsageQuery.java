@@ -7,10 +7,14 @@ import java.util.List;
 /** What the ledger copy knows of one request id, for explaining a failed request. */
 public interface RequestUsageQuery {
 
-    /** One handling of the request; a retry with the same id is a second one. */
+    /**
+     * One handling of the request; a retry with the same id is a second one.
+     *
+     * @param cachedInputTokens how many of inputTokens came from the engine's prefix cache, or null when it did not say
+     */
     record Entry(String entryId, String source, String tenant, String model, int status, String outcome,
             String cutShort, String accuracy, long inputTokens, long outputTokens, BigDecimal costUsd,
-            OffsetDateTime startedAt, OffsetDateTime endedAt, String traceId) {}
+            OffsetDateTime startedAt, OffsetDateTime endedAt, String traceId, Long cachedInputTokens) {}
 
     /** A span the source cannot vouch for; {@code to} is null while it is still open. */
     record Gap(OffsetDateTime from, OffsetDateTime to, String reason) {}

@@ -57,6 +57,7 @@ export function createSourcesApi(cfg: SourcesConfig): ConsoleApi {
     listTenantTraining: () => Promise.reject(needsSession()),
     listTenantQueues: () => Promise.reject(needsSession()),
     getTenantQuota: () => Promise.reject(needsSession()),
+    getUsagePanel: () => Promise.reject(needsSession()),
     listTenants: () => Promise.reject(needsSession()),
     listKeys: () => Promise.reject(needsSession()),
     getKeySnapshot: () => Promise.reject(needsSession()),

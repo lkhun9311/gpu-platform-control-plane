@@ -7,7 +7,7 @@ import { LIVE, fakeApi, never } from "../test-helpers";
 import { Chat, greeting } from "./Chat";
 
 const RECORD: RequestRecord = {
-  id: "e1", model: "small", status: 200, outcome: "completed", inputTokens: 5, outputTokens: 1234, costUSD: 0.0000123,
+  id: "e1", model: "small", status: 200, outcome: "completed", inputTokens: 5, outputTokens: 1234, cachedInputTokens: 4, costUSD: 0.0000123,
   startedAt: "2026-12-28T00:00:00Z", endedAt: "2026-12-28T00:00:01Z", traceId: null,
 };
 
@@ -97,6 +97,23 @@ describe("Chat", () => {
     expect(getRequestUsage).toHaveBeenCalledTimes(asked + 1);
   });
 
+  // Mutations that turn it red: keep a reply's records to the reply; leave the session as it was after New chat.
+  it("adds up the session from the replies' usage records and starts anew with a new chat", async () => {
+    const d = driver();
+    render(<Chat api={d.api} />);
+    const session = async (label: string) => within(await screen.findByRole("complementary", { name: "Usage" })).getByText(label).parentElement as HTMLElement;
+    for (const [text, id] of [["first", "console-1"], ["second", "console-2"]] as const) {
+      await say(text);
+      d.start(id);
+      await d.end(COMPLETE);
+    }
+    await waitFor(async () => expect(await session("Tokens out")).toHaveTextContent("2,468"));
+    expect(await session("Tokens in")).toHaveTextContent("10");
+    expect(await session("Cache hit rate")).toHaveTextContent("80%the count is in all 2 records");
+    await userEvent.click(screen.getByRole("button", { name: "New chat" }));
+    expect(await session("Tokens out")).toHaveTextContent("Tokens out—");
+  });
+
   it("says that tokens were not counted and that a model has no price, and shows no zero", async () => {
     const uncounted = { ...RECORD, inputTokens: null, outputTokens: null, costUSD: null };
     const d = driver({ getRequestUsage: (requestId) => Promise.resolve({ data: { requestId, records: [uncounted], truncated: false }, source: LIVE }) });
@@ -129,6 +146,24 @@ describe("Chat", () => {
       { role: "assistant", content: "whole" },
       { role: "user", content: "third" },
     ]);
+  });
+
+  // The console's server sends the request on before this browser learns its id, so the gateway may have counted it.
+  // Mutations that turn it red: pass over a reply without an id; count one that was answered without an id.
+  it("says that a message which ended before its answer began may have used tokens", async () => {
+    const d = driver();
+    render(<Chat api={d.api} />);
+    const note = /before the gateway answered/;
+    await say("refused");
+    d.start(null);
+    await d.end(failed(403, "chat_not_permitted"));
+    expect(screen.queryByText(note)).toBeNull();
+    await say("stopped");
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(await screen.findByText("1 message ended before the gateway answered. It may have used tokens that are not in these.")).toBeInTheDocument();
+    await say("cut off");
+    await d.end(failed(0, "connection_lost"));
+    expect(screen.getByText(/^2 messages ended before the gateway answered\. They/)).toBeInTheDocument();
   });
 
   it("stops the answer when the screen is left", async () => {

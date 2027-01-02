@@ -84,14 +84,16 @@ describe("the playground's reads", () => {
     const urls: string[] = [];
     const fetchFn = (async (url: string) => {
       urls.push(url);
-      return json({ requestId: "r/1", truncated: true, entries: [entry, { ...entry, accuracy: "unknown", inputTokens: 0, outputTokens: 0, costUsd: null }] });
+      return json({ requestId: "r/1", truncated: true, entries: [entry, { ...entry, accuracy: "unknown", inputTokens: 0, outputTokens: 0, costUsd: null }, { ...entry, cachedInputTokens: 0 }] });
     }) as unknown as Fetch;
     const { data } = await createControlApi({ ...DEFAULT_BASES, fetch: fetchFn }, "team-a").getRequestUsage("r/1");
     expect(urls).toEqual(["/api/v1/tenants/team-a/usage/requests?requestId=r%2F1"]);
     expect(data.truncated).toBe(true);
-    expect(data.records.map((r) => [r.outputTokens, r.costUSD, r.traceId])).toEqual([
-      [9, 0.001, null],
-      [null, null, null],
+    // The first two come without the cached count, which is not the miss that the third one reports.
+    expect(data.records.map((r) => [r.outputTokens, r.costUSD, r.traceId, r.cachedInputTokens])).toEqual([
+      [9, 0.001, null, null],
+      [null, null, null, null],
+      [9, 0.001, null, 0],
     ]);
   });
 

@@ -21,7 +21,10 @@ import {
   useViewToggle,
 } from "../components/common";
 import { ShareBar } from "../components/ShareBar";
+import { TenantPick, TenantTrouble, useTenant } from "../components/TenantPick";
 import { TokenChart } from "../components/TokenChart";
+import { UsagePanel } from "../components/UsagePanel";
+import type { Route } from "../route";
 import { fmtWhen } from "../time";
 import { usePoll } from "../usePoll";
 import { Cut } from "../components/Reading";
@@ -130,8 +133,21 @@ function totals(r: UsageReport) {
   };
 }
 
+// OneTenant puts one tenant's limits and budget before the report: a tenant's own, or the one an administrator picks.
+function OneTenant({ api, own, route }: { api: ConsoleApi; own: string | undefined; route: Route }) {
+  const state = useTenant(api, own, route);
+  return (
+    <>
+      <TenantPick names={state.names} tenant={state.tenant} page="usage" />
+      <TenantTrouble state={state} />
+      {state.tenant !== undefined && <UsagePanel key={state.tenant} api={api} tenant={state.tenant} />}
+    </>
+  );
+}
+
 // requestId is the one request a link asked for, if any.
-export function Usage({ api, requestId }: { api: ConsoleApi; requestId?: string }) {
+// Without a route there is no session, and so nobody to show a tenant's limits to.
+export function Usage({ api, requestId, own, route }: { api: ConsoleApi; requestId?: string; own?: string; route?: Route }) {
   const [win, setWin] = useState<(typeof WINDOWS)[number]>(WINDOWS[1]);
   const { ms: windowMs, text: windowLabel } = win;
   const [asTable, toggle] = useViewToggle();
@@ -154,7 +170,8 @@ export function Usage({ api, requestId }: { api: ConsoleApi; requestId?: string 
       </PageHeader>
       {requestId && <OneRequest key={requestId} api={api} requestId={requestId} />}
       <SourceBadge source={poll.data?.source} />
-      {poll.error && <ErrorState error={poll.error} staleSince={poll.updatedAt} onRetry={poll.refresh} />}
+      {route && <OneTenant api={api} own={own} route={route} />}
+      {poll.error &&<ErrorState error={poll.error} staleSince={poll.updatedAt} onRetry={poll.refresh} />}
       {report === undefined && poll.loading && <LoadingState label="Loading the usage report" />}
       {report && t && (
         <>
@@ -248,6 +265,7 @@ function OneRequest({ api, requestId }: { api: ConsoleApi; requestId: string }) 
               { label: "Model", value: r.model },
               { label: "Input tokens", value: r.inputTokens === null ? "not counted" : fmtInt(r.inputTokens) },
               { label: "Output tokens", value: r.outputTokens === null ? "not counted" : fmtInt(r.outputTokens) },
+              { label: "Input tokens from the cache", value: r.cachedInputTokens === null ? "not reported" : fmtInt(r.cachedInputTokens) },
               { label: "Cost", value: r.costUSD === null ? "no price" : fmtSmallUsd(r.costUSD), hint: "at the model's price then, not an invoice" },
               {
                 label: "At the gateway",

@@ -11,6 +11,8 @@ import io.github.lkhun9311.gpuaas.controlapi.usage.UsageLedger;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePageAppender;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePuller;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageSources;
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsageWindow;
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.CachedInputQuery;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.SourceRegistry;
 import java.nio.file.Path;
@@ -46,6 +48,7 @@ class UsageLedgerTest extends PostgresTest {
     @Autowired GatewayUsageClient client;
     @Autowired JdbcClient jdbc;
     @Autowired IngestMarks marks;
+    @Autowired CachedInputQuery cachedInput;
     @Autowired SourceRegistry registry;
     @Autowired UsagePageAppender appender;
     @Autowired PlatformTransactionManager transactions;
@@ -153,6 +156,52 @@ class UsageLedgerTest extends PostgresTest {
         UsageLedger.Appended a = ledger.append(source, "L", List.of(first, otherTrace));
         assertThat(a.duplicates()).isEqualTo(1);
         assertThat(a.conflicts()).isEqualTo(1);
+    }
+
+    static GatewayLedger.Row cached(GatewayLedger.Row r, Long cached) {
+        return new GatewayLedger.Row(r.seq(), r.entryId(), r.requestId(), r.tenant(), r.model(), r.status(), r.outcome(),
+                r.cutShort(), r.accuracy(), r.inputTokens(), r.outputTokens(), r.contentEvents(), r.costUSD(),
+                r.priceSource(), r.startedAt(), r.endedAt(), r.traceId(), cached);
+    }
+
+    /**
+     * The hit rate's two sums are of the rows that carry the count alone, and the other rows are counted beside them.
+     *
+     * <p>Mutations that turn this red: sum every row's input; store 0 for a row without the count.
+     */
+    @Test
+    void theCachedInputIsSummedOverTheRowsThatCarryIt() {
+        String tenant = "cache-" + UUID.randomUUID();
+        UsageWindow window = new UsageWindow(T0.minusHours(1), T0.plusHours(1));
+        ledger.append("cache-src", "L", List.of(row(1, tenant, 1000, 1, T0)));
+        assertThat(cachedInput.cachedInput(tenant, window)).isEqualTo(new CachedInputQuery.CachedInput(0, 1, null, null));
+        ledger.append("cache-src", "L", List.of(cached(row(2, tenant, 100, 1, T0), 64L), cached(row(3, tenant, 60, 1, T0), 0L),
+                cached(row(4, tenant, 7, 1, T0.plusHours(1)), 7L)));
+        assertThat(cachedInput.cachedInput(tenant, window)).isEqualTo(new CachedInputQuery.CachedInput(2, 1, 160L, 64L));
+        assertThat(ledger.totals(tenant, window.from(), window.to()).inputTokens()).isEqualTo(1160);
+    }
+
+    /**
+     * A copy that lacks the count came through an older gateway or control API, and no count contradicts nothing.
+     *
+     * <p>Mutation that turns this red: compare the counts with IS NOT DISTINCT FROM, or not at all.
+     */
+    @Test
+    void onlyTwoDifferentCachedCountsConflict() {
+        String source = "cache-conf-" + UUID.randomUUID();
+        GatewayLedger.Row silent = row(1, "cache-conf", 100, 1, T0);
+        GatewayLedger.Row counted = cached(row(2, "cache-conf", 100, 1, T0), 64L);
+        ledger.append(source, "L", List.of(silent, counted));
+        UsageLedger.Appended a = ledger.append(source, "L", List.of(cached(silent, 64L), cached(counted, null), counted));
+        assertThat(a.duplicates()).isEqualTo(3);
+        assertThat(ledger.append(source, "L", List.of(cached(counted, 63L))).conflicts()).isEqualTo(1);
+    }
+
+    /** No code path can store a count that would show a hit rate above one. */
+    @Test
+    void aCachedCountAboveTheInputIsRefusedByTheTable() {
+        assertThatThrownBy(() -> ledger.append("cache-bad", "L", List.of(cached(row(1, "cache-bad", 100, 1, T0), 101L))))
+                .hasMessageContaining("cached_input_tokens");
     }
 
     /** The database refuses a trace id that is not 32 lower-case hex digits, whatever code path writes it. */

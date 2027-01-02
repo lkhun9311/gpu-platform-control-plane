@@ -127,7 +127,7 @@ public class TenantComputeService implements TenantComputeQuery {
             default -> QuotaState.PROBLEM;
         };
         return new TenantQuota(state, q.gpuLimit(), q.gpusUsed(), q.fromQueue() ? UsedFrom.TRAINING_QUEUE : UsedFrom.NAMESPACE,
-                q.requestsPerMinute(), q.burst(), switch (state) {
+                q.requestsPerMinute(), q.burst(), q.maxOutputTokens(), q.maxOpenRequests(), switch (state) {
                     case ACTIVE -> null;
                     case PENDING -> "The platform is still setting this quota up.";
                     case PROBLEM -> "The platform could not set this quota up in full. Tell a platform administrator.";

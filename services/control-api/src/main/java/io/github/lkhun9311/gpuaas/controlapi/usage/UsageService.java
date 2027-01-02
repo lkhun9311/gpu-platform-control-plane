@@ -2,6 +2,7 @@ package io.github.lkhun9311.gpuaas.controlapi.usage;
 
 import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties;
 import io.github.lkhun9311.gpuaas.controlapi.tenant.TenantService;
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.CachedInputQuery;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.PullUsageUseCase;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.ReconcileUsageUseCase;
@@ -33,9 +34,12 @@ public class UsageService implements TenantUsageQuery, ReconcileUsageUseCase, Pu
     private final UsageRecordReader reader;
     private final IngestMarks marks;
     private final Settlements settlements;
+    private final CachedInputQuery cached;
 
     public UsageService(TenantService tenants, UsageLedger ledger, UsagePuller puller, GatewayUsageClient gateway,
-            UsageSources sources, UsageRecordReader reader, IngestMarks marks, Settlements settlements) {
+            UsageSources sources, UsageRecordReader reader, IngestMarks marks, Settlements settlements,
+            CachedInputQuery cached) {
+        this.cached = cached;
         this.settlements = settlements;
         this.reader = reader;
         this.marks = marks;
@@ -46,11 +50,17 @@ public class UsageService implements TenantUsageQuery, ReconcileUsageUseCase, Pu
         this.sources = sources;
     }
 
+    /**
+     * One snapshot for the totals and the cached input.
+     * A pull that commits between the two reads would otherwise show more rows that report their cache than there are requests.
+     */
     @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public TenantUsage usage(String tenant, OffsetDateTime from, OffsetDateTime to) {
         tenants.require(tenant);
         UsageWindow w = UsageWindow.of(from, to);
-        return new TenantUsage(tenant, w.from(), w.to(), ledger.totals(tenant, w.from(), w.to()));
+        return new TenantUsage(tenant, w.from(), w.to(), ledger.totals(tenant, w.from(), w.to()),
+                cached.cachedInput(tenant, w));
     }
 
     /**

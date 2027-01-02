@@ -24,6 +24,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
 )
 
 // Two gaps that the package's coverage number cannot show, and that the existing metric specs do not close.
@@ -85,6 +86,7 @@ var _ = Describe("rate_limited_total and requests{code=429}", func() {
 		s := newProxyServerWithBurst("", 1, 1)
 		beforeRequests := requestsFor(testTenant, "", http.StatusTooManyRequests)
 		beforeLimited := testutil.ToFloat64(rateLimited.WithLabelValues(testTenant))
+		beforeAdmitted := testutil.ToFloat64(rateAdmitted.WithLabelValues(testTenant))
 
 		// The first request drains the bucket; its outcome is not what this spec is about.
 		s.Handler().ServeHTTP(httptest.NewRecorder(), authedRequest(`{"model":"`+testModel+`"}`))
@@ -97,6 +99,24 @@ var _ = Describe("rate_limited_total and requests{code=429}", func() {
 			"the refusal must appear in requests_total under 429")
 		Expect(testutil.ToFloat64(rateLimited.WithLabelValues(testTenant))).To(Equal(beforeLimited+1),
 			"and in rate_limited_total, which is what separates an over-budget tenant from a pressured backend")
+		Expect(testutil.ToFloat64(rateAdmitted.WithLabelValues(testTenant))).To(Equal(beforeAdmitted+1),
+			"only the first request was given a token")
+	})
+
+	It("says that it counts what the limiter let through before any tenant was", func() {
+		families, err := metrics.Registry.Gather()
+		Expect(err).NotTo(HaveOccurred())
+		for _, family := range families {
+			if family.GetName() != metricPrefix+"rate_admitted_total" {
+				continue
+			}
+			// A label without a value is one that Prometheus does not keep, which is how a reader asks for this series.
+			first := family.GetMetric()[0]
+			Expect(first.GetLabel()[0].GetValue()).To(BeEmpty())
+			Expect(first.GetCounter().GetValue()).To(BeZero())
+			return
+		}
+		Fail("the gateway does not expose the counter")
 	})
 
 	It("only requests_total moves when the refusal is not the limiter's", func() {
@@ -105,6 +125,7 @@ var _ = Describe("rate_limited_total and requests{code=429}", func() {
 		// same ratio.
 		s := newProxyServer("", 60)
 		beforeRequests := requestsFor(testTenant, "", http.StatusBadRequest)
+		beforeAdmitted := testutil.ToFloat64(rateAdmitted.WithLabelValues(testTenant))
 		beforeLimited := testutil.ToFloat64(rateLimited.WithLabelValues(testTenant))
 
 		rr := httptest.NewRecorder()
@@ -114,5 +135,7 @@ var _ = Describe("rate_limited_total and requests{code=429}", func() {
 		Expect(requestsFor(testTenant, "", http.StatusBadRequest)).To(Equal(beforeRequests + 1))
 		Expect(testutil.ToFloat64(rateLimited.WithLabelValues(testTenant))).To(Equal(beforeLimited),
 			"a parse failure is not a budget refusal")
+		Expect(testutil.ToFloat64(rateAdmitted.WithLabelValues(testTenant))).To(Equal(beforeAdmitted+1),
+			"and the token it took is gone, whatever came after")
 	})
 })
