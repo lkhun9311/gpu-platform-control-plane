@@ -58,6 +58,7 @@ k8s:config/nvidia-device-plugin-mps/daemonset.yaml#DaemonSet/nvidia-device-plugi
 k8s:config/nvidia-device-plugin-timeslicing/daemonset.yaml#DaemonSet/nvidia-device-plugin-timeslicing	a card sharing study, not the platform's profile
 k8s:config/nvidia-device-plugin-whole-card/daemonset.yaml#DaemonSet/nvidia-device-plugin-whole-card	the control arm of the card sharing study
 k8s:config/nvidia-device-plugin-mps/daemonset.yaml#DaemonSet/nvidia-mps-control-daemon	a card sharing study, not the platform's profile
+k8s:config/node-maintenance/policy/policy.yaml#ValidatingAdmissionPolicy/node-maintenance	a limit on what the control API may change of a node, for a feature that is off by default
 k8s:config/release-containment/policy/policy.yaml#ValidatingAdmissionPolicy/release-containment	a limit on the release step's account, applied by hand
 k8s:config/release-containment/policy/policy.yaml#ValidatingAdmissionPolicy/release-containment-tokens	a limit on tokens of the same account
 k8s:config/incident-logs/collector.yaml#DaemonSet/log-collector	an add-on that keeps logs after a Pod is gone, applied by hand

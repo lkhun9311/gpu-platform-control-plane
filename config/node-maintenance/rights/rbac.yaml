@@ -1,0 +1,31 @@
+# nodes: read which there are and how they are, and patch for the one taint ../policy allows.
+# pods: list, to see what is on a node; a Pod cannot be listed by node within one namespace's Role.
+# pods/eviction: create, so a disruption budget is asked each time; there is no right to delete a Pod.
+# No rule can limit an eviction to the Pods of a node under maintenance, so this right reaches every Pod that a budget lets go.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: control-api-node-maintenance
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["pods/eviction"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: control-api-node-maintenance
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: control-api-node-maintenance
+subjects:
+  - kind: ServiceAccount
+    name: control-api
+    namespace: control-api
