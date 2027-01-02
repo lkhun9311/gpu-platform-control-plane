@@ -64,7 +64,10 @@ func (l *lineBuffer) lines() (string, []map[string]any) {
 	for line := range strings.Lines(raw) {
 		m := map[string]any{}
 		ExpectWithOffset(1, json.Unmarshal([]byte(line), &m)).To(Succeed(), line)
-		out = append(out, m)
+		// The one line of the process itself; "the numbers of the request lines" below reads it.
+		if m["msg"] != LogOpened {
+			out = append(out, m)
+		}
 	}
 	return raw, out
 }
@@ -346,6 +349,157 @@ var _ = Describe("what an unauthenticated request can store", func() {
 		}).Should(Equal(10.0))
 		_, _, told := byMessage(buf)
 		Expect(told).To(HaveLen(2))
+	})
+
+	// Mutations that turn this red: write the end without settling first; keep a notice for later once settled.
+	It("tells of every withheld line before the line that ends the log", func() {
+		buf := &lineBuffer{}
+		s := &Server{}
+		end := s.LogRequests(buf)
+		s.lineBudget.noticeEvery = 60 * time.Millisecond
+		s.lineBudget.withhold(testTenant, 2)
+		s.lineBudget.withhold(testTenant, 3)
+		s.lineBudget.withhold("another-tenant", 1)
+		s.lineBudget.settle()
+		// A request that came in while the log was ending: its notice cannot wait, because the end may be the next line.
+		s.lineBudget.withhold(testTenant, 4)
+		_, _, told := byMessage(buf)
+		sum := 0.0
+		for _, l := range told {
+			sum += l[LogLeftOut].(float64)
+		}
+		Expect(sum).To(Equal(10.0))
+		Expect(end(context.Background())).To(Succeed())
+		_, lines := buf.lines()
+		Expect(lines[len(lines)-1]).To(HaveKeyWithValue("msg", LogClosed))
+		Consistently(func() int { _, now := buf.lines(); return len(now) }, "150ms").Should(Equal(len(lines)))
+	})
+
+	// Mutation that turns this red: leave owed unset in LogRequests.
+	It("settles the notices when the log ends", func() {
+		buf := &lineBuffer{}
+		s := &Server{}
+		end := s.LogRequests(buf)
+		s.lineBudget.withhold(testTenant, 2)
+		s.lineBudget.withhold(testTenant, 3)
+		Expect(end(context.Background())).To(Succeed())
+		_, _, told := byMessage(buf)
+		Expect(told).To(HaveLen(2))
+		Expect(told[1]).To(HaveKeyWithValue(LogLeftOut, 3.0))
+	})
+})
+
+var _ = Describe("the numbers of the request lines", func() {
+	parse := func(buf *lineBuffer) (out []map[string]any) {
+		raw, _ := buf.lines()
+		for line := range strings.Lines(raw) {
+			m := map[string]any{}
+			ExpectWithOffset(1, json.Unmarshal([]byte(line), &m)).To(Succeed(), line)
+			out = append(out, m)
+		}
+		return out
+	}
+
+	// Mutations that turn this red: count outside the lock; leave the number off the notice; write no line at the start
+	// or at the end; give every process the same writer.
+	It("counts every line from one without a break, in the order they are in the file", func() {
+		buf, other := &lineBuffer{}, &lineBuffer{}
+		s := &Server{}
+		before := testutil.ToFloat64(requestLogLines.WithLabelValues())
+		end := s.LogRequests(buf)
+		var all sync.WaitGroup
+		for i := range 50 {
+			all.Go(func() {
+				for range 20 {
+					handleOnce(s, testTenant, i%2 == 0)
+				}
+			})
+		}
+		all.Wait()
+		// No request is open, so there is nothing to wait for.
+		over, cancel := context.WithCancel(context.Background())
+		cancel()
+		Expect(end(over)).To(Succeed())
+		Expect(end(over)).To(Succeed())
+		lines := parse(buf)
+		for i, l := range lines {
+			Expect(l).To(HaveKeyWithValue(LogLineNo, float64(i+1)))
+			Expect(l).To(HaveKeyWithValue(LogWriter, lines[0][LogWriter]))
+		}
+		Expect(lines[0]).To(HaveKeyWithValue("msg", LogOpened))
+		Expect(lines[len(lines)-1]).To(HaveKeyWithValue("msg", LogClosed))
+		// The counter is the process's own, and the servers of other tests still write a mark now and then.
+		Expect(testutil.ToFloat64(requestLogLines.WithLabelValues()) - before).To(And(
+			BeNumerically(">=", len(lines)), BeNumerically("<", 2*len(lines))))
+		// By the name the alert reads.
+		Expect(testutil.GatherAndCount(metrics.Registry, "gpuaas_gateway_request_log_lines_total")).To(Equal(1))
+
+		(&Server{}).LogRequests(other)
+		Expect(parse(other)[0][LogWriter]).NotTo(Equal(lines[0][LogWriter]))
+	})
+
+	// Mutations that turn this red: write one mark only; go on after the end.
+	It("shows that a process with no requests lives, until it says that it ended", func() {
+		buf := &lineBuffer{}
+		s := &Server{}
+		s.LogRequests(buf)
+		s.requestLines.mark.Stop()
+		s.requestLines.say(LogMark, 5*time.Millisecond)
+		Eventually(func() int { return len(parse(buf)) }).Should(BeNumerically(">=", 5))
+		Expect(s.requestLines.close(context.Background())).To(Succeed())
+		n := len(parse(buf))
+		// A mark that was due just then and waited for the lock.
+		s.requestLines.say(LogMark, time.Hour)
+		Consistently(func() int { return len(parse(buf)) }, "50ms").Should(Equal(n))
+		Expect(parse(buf)[n-1]).To(HaveKeyWithValue("msg", LogClosed))
+	})
+
+	// A drain that timed out leaves handlers behind, and an end written before their last lines would hide the loss of these.
+	//
+	// Mutations that turn this red: write the end whatever is open; do not count a request; never count one as over.
+	It("says that it ended only when no request can still write", func() {
+		buf := &lineBuffer{}
+		s := &Server{}
+		end := s.LogRequests(buf)
+		Expect(s.requestLines.enter()).To(BeTrue())
+		rs := &requestSpan{ctx: context.Background(), span: trace.SpanFromContext(context.Background())}
+		l := s.startRequestLog(rs, nil, &codeWriter{ResponseWriter: httptest.NewRecorder(), code: http.StatusOK}, "req-1")
+		l.accepted(testTenant)
+		l.forwarded("m", "b")
+
+		cut, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+		Expect(end(cut)).To(MatchError(ContainSubstring("1 requests may still write a line")))
+		Expect(parse(buf)).NotTo(ContainElement(HaveKeyWithValue("msg", LogClosed)))
+
+		ended := make(chan error, 1)
+		late, stop := context.WithTimeout(context.Background(), time.Second)
+		defer stop()
+		go func() { ended <- end(late) }()
+		Consistently(ended, "50ms").ShouldNot(Receive())
+		l.finish()
+		s.requestLines.leave()
+		Eventually(ended, "5s").Should(Receive(BeNil()))
+		lines := parse(buf)
+		Expect(lines[len(lines)-2]).To(HaveKeyWithValue("msg", LogFinished))
+		Expect(lines[len(lines)-1]).To(HaveKeyWithValue("msg", LogClosed))
+	})
+
+	// A drain that timed out can leave a handler that has only just begun.
+	//
+	// Mutations that turn this red: let a request in after the end; count a request only after its first steps; leave countedInLog out of the route.
+	It("lets no request begin after it said that it ended", func() {
+		buf := &lineBuffer{}
+		s := &Server{}
+		end := s.LogRequests(buf)
+		Expect(end(context.Background())).To(Succeed())
+		n := len(parse(buf))
+		// This server has nothing else to answer with, so any step after the refusal would panic.
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
+		Expect(w.Code).To(Equal(http.StatusServiceUnavailable))
+		Expect(w.Header()).To(HaveKeyWithValue("Connection", []string{"close"}))
+		Expect(parse(buf)).To(HaveLen(n))
 	})
 })
 

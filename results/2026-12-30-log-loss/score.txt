@@ -1,0 +1,660 @@
+{
+ "1-collector": {
+  "alerts": [
+   "GatewayLogSilent"
+  ],
+  "catch_up_s": 6.0,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [],
+  "rotations": 1,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 5390
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 5390
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "1-collector-kill": {
+  "alerts": [
+   "GatewayLogLinesMissing"
+  ],
+  "catch_up_s": 1.8,
+  "missing_by_number": 48,
+  "refuted": [],
+  "report": [
+   "48 lines that gateway Pod \"gateway-6fb4878cbf-2ddlf\" wrote between 2026-12-30T05:36:14Z and 2026-12-30T05:36:24Z are not in the log store"
+  ],
+  "rotations": 0,
+  "tenants": {
+   "team-a": {
+    "lost": 24,
+    "sent": 19800,
+    "stored": 19776,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 24,
+    "sent": 19800,
+    "stored": 19776,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "1-flood": {
+  "alerts": [],
+  "catch_up_s": null,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [],
+  "rotations": 32,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 1186590,
+    "stored": 1186590,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "1-healthy": {
+  "alerts": [],
+  "catch_up_s": null,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [],
+  "rotations": 1,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "1-node": {
+  "alerts": [
+   "GatewayLogSilent"
+  ],
+  "catch_up_s": null,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [
+   "gateway Pod \"gateway-85489f8999-2d5pk\" has no stored line after 2026-12-30T05:54:30Z and did not say that it ended, so anything it wrote since is missing"
+  ],
+  "rotations": 0,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 5328,
+    "stored": 5328,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 5328,
+    "stored": 5328,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 1030
+ },
+ "1-rotate": {
+  "alerts": [],
+  "catch_up_s": null,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [],
+  "rotations": 6,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 99000,
+    "stored": 99000,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 99000,
+    "stored": 99000,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "1-rotate-stopped": {
+  "alerts": [
+   "GatewayLogLinesMissing",
+   "GatewayLogSilent"
+  ],
+  "catch_up_s": 4.1,
+  "missing_by_number": 64686,
+  "refuted": [],
+  "report": [
+   "64686 lines that gateway Pod \"gateway-748f9f47-r4g9d\" wrote between 2026-12-30T05:43:41Z and 2026-12-30T05:49:51Z are not in the log store"
+  ],
+  "rotations": 4,
+  "tenants": {
+   "team-a": {
+    "lost": 32339,
+    "sent": 99000,
+    "stored": 66661,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 32337,
+    "sent": 99000,
+    "stored": 66663,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "1-store": {
+  "alerts": [
+   "GatewayLogNotChecked"
+  ],
+  "catch_up_s": 43.6,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [],
+  "rotations": 1,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "2-collector": {
+  "alerts": [
+   "GatewayLogSilent"
+  ],
+  "catch_up_s": 3.9,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [],
+  "rotations": 1,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 5387
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 5387
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "2-collector-kill": {
+  "alerts": [
+   "GatewayLogLinesMissing"
+  ],
+  "catch_up_s": 1.9,
+  "missing_by_number": 24,
+  "refuted": [],
+  "report": [
+   "24 lines that gateway Pod \"gateway-59fd6fb598-zvwlt\" wrote between 2026-12-30T06:49:26Z and 2026-12-30T06:49:36Z are not in the log store"
+  ],
+  "rotations": 0,
+  "tenants": {
+   "team-a": {
+    "lost": 12,
+    "sent": 19800,
+    "stored": 19788,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 12,
+    "sent": 19800,
+    "stored": 19788,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "2-flood": {
+  "alerts": [],
+  "catch_up_s": null,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [],
+  "rotations": 30,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 1182576,
+    "stored": 1182576,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "2-healthy": {
+  "alerts": [],
+  "catch_up_s": null,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [],
+  "rotations": 1,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "2-node": {
+  "alerts": [
+   "GatewayLogSilent"
+  ],
+  "catch_up_s": null,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [
+   "gateway Pod \"gateway-5984f56d6f-7rhwj\" has no stored line after 2026-12-30T07:07:42Z and did not say that it ended, so anything it wrote since is missing"
+  ],
+  "rotations": 0,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 5325,
+    "stored": 5325,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 5325,
+    "stored": 5325,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 971
+ },
+ "2-rotate": {
+  "alerts": [],
+  "catch_up_s": null,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [],
+  "rotations": 6,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 99000,
+    "stored": 99000,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 99000,
+    "stored": 99000,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "2-rotate-stopped": {
+  "alerts": [
+   "GatewayLogLinesMissing",
+   "GatewayLogSilent"
+  ],
+  "catch_up_s": 5.9,
+  "missing_by_number": 69304,
+  "refuted": [],
+  "report": [
+   "69304 lines that gateway Pod \"gateway-68c97c5948-vb94h\" wrote between 2026-12-30T06:58:36Z and 2026-12-30T07:00:32Z are not in the log store"
+  ],
+  "rotations": 4,
+  "tenants": {
+   "team-a": {
+    "lost": 34647,
+    "sent": 99000,
+    "stored": 64353,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 34646,
+    "sent": 99000,
+    "stored": 64354,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "2-store": {
+  "alerts": [
+   "GatewayLogNotChecked"
+  ],
+  "catch_up_s": 55.1,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [],
+  "rotations": 1,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "3-collector": {
+  "alerts": [
+   "GatewayLogSilent"
+  ],
+  "catch_up_s": 3.0,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [],
+  "rotations": 1,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 5385
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 5385
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "3-collector-kill": {
+  "alerts": [
+   "GatewayLogLinesMissing"
+  ],
+  "catch_up_s": 25.5,
+  "missing_by_number": 48,
+  "refuted": [],
+  "report": [
+   "48 lines that gateway Pod \"gateway-c995c74cd-tkjr5\" wrote between 2026-12-30T08:02:39Z and 2026-12-30T08:02:49Z are not in the log store"
+  ],
+  "rotations": 0,
+  "tenants": {
+   "team-a": {
+    "lost": 24,
+    "sent": 19800,
+    "stored": 19776,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 24,
+    "sent": 19800,
+    "stored": 19776,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "3-flood": {
+  "alerts": [],
+  "catch_up_s": null,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [],
+  "rotations": 33,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 1240080,
+    "stored": 1240080,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "3-healthy": {
+  "alerts": [],
+  "catch_up_s": null,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [],
+  "rotations": 1,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "3-node": {
+  "alerts": [
+   "GatewayLogSilent"
+  ],
+  "catch_up_s": null,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [
+   "gateway Pod \"gateway-57f49bb8d6-79mtl\" has no stored line after 2026-12-30T08:20:55Z and did not say that it ended, so anything it wrote since is missing"
+  ],
+  "rotations": 0,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 5325,
+    "stored": 5325,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 5325,
+    "stored": 5325,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 1021
+ },
+ "3-rotate": {
+  "alerts": [],
+  "catch_up_s": null,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [],
+  "rotations": 6,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 99000,
+    "stored": 99000,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 99000,
+    "stored": 99000,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "3-rotate-stopped": {
+  "alerts": [
+   "GatewayLogLinesMissing",
+   "GatewayLogSilent"
+  ],
+  "catch_up_s": 5.1,
+  "missing_by_number": 67541,
+  "refuted": [],
+  "report": [
+   "67541 lines that gateway Pod \"gateway-79d84b684c-fg47l\" wrote between 2026-12-30T08:10:08Z and 2026-12-30T08:18:18Z are not in the log store"
+  ],
+  "rotations": 4,
+  "tenants": {
+   "team-a": {
+    "lost": 33765,
+    "sent": 99000,
+    "stored": 65235,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 33765,
+    "sent": 99000,
+    "stored": 65235,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "3-store": {
+  "alerts": [
+   "GatewayLogNotChecked"
+  ],
+  "catch_up_s": 55.3,
+  "missing_by_number": 0,
+  "refuted": [],
+  "report": [],
+  "rotations": 1,
+  "tenants": {
+   "team-a": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 0
+   },
+   "team-b": {
+    "lost": 0,
+    "sent": 19800,
+    "stored": 19800,
+    "twice": 0
+   }
+  },
+  "unsettled_requests": 0
+ },
+ "cost": {
+  "bytes_per_line": 18.5,
+  "gib_per_million_requests": 0.052
+ }
+}
+| Cell | Tenant | Lines sent | Stored | Lost | Stored twice | Caught up after | Alerts |
+|---|---|---:|---:|---:|---:|---:|---|
+| `1-healthy` | team-a | 19800 | 19800 | 0 | 0 |  |  |
+| `1-healthy` | team-b | 19800 | 19800 | 0 | 0 |  |  |
+| `1-rotate` | team-a | 99000 | 99000 | 0 | 0 |  |  |
+| `1-rotate` | team-b | 99000 | 99000 | 0 | 0 |  |  |
+| `1-flood` | team-a | 19800 | 19800 | 0 | 0 |  |  |
+| `1-flood` | team-b | 1186590 | 1186590 | 0 | 0 |  |  |
+| `1-store` | team-a | 19800 | 19800 | 0 | 0 | 43.6 s | GatewayLogNotChecked |
+| `1-store` | team-b | 19800 | 19800 | 0 | 0 | 43.6 s | GatewayLogNotChecked |
+| `1-collector` | team-a | 19800 | 19800 | 0 | 5390 | 6.0 s | GatewayLogSilent |
+| `1-collector` | team-b | 19800 | 19800 | 0 | 5390 | 6.0 s | GatewayLogSilent |
+| `1-collector-kill` | team-a | 19800 | 19776 | 24 | 0 | 1.8 s | GatewayLogLinesMissing |
+| `1-collector-kill` | team-b | 19800 | 19776 | 24 | 0 | 1.8 s | GatewayLogLinesMissing |
+| `1-rotate-stopped` | team-a | 99000 | 66661 | 32339 | 0 | 4.1 s | GatewayLogLinesMissing, GatewayLogSilent |
+| `1-rotate-stopped` | team-b | 99000 | 66663 | 32337 | 0 | 4.1 s | GatewayLogLinesMissing, GatewayLogSilent |
+| `1-node` | team-a | 5328 | 5328 | 0 | 0 |  | GatewayLogSilent |
+| `1-node` | team-b | 5328 | 5328 | 0 | 0 |  | GatewayLogSilent |
+| `2-healthy` | team-a | 19800 | 19800 | 0 | 0 |  |  |
+| `2-healthy` | team-b | 19800 | 19800 | 0 | 0 |  |  |
+| `2-rotate` | team-a | 99000 | 99000 | 0 | 0 |  |  |
+| `2-rotate` | team-b | 99000 | 99000 | 0 | 0 |  |  |
+| `2-flood` | team-a | 19800 | 19800 | 0 | 0 |  |  |
+| `2-flood` | team-b | 1182576 | 1182576 | 0 | 0 |  |  |
+| `2-store` | team-a | 19800 | 19800 | 0 | 0 | 55.1 s | GatewayLogNotChecked |
+| `2-store` | team-b | 19800 | 19800 | 0 | 0 | 55.1 s | GatewayLogNotChecked |
+| `2-collector` | team-a | 19800 | 19800 | 0 | 5387 | 3.9 s | GatewayLogSilent |
+| `2-collector` | team-b | 19800 | 19800 | 0 | 5387 | 3.9 s | GatewayLogSilent |
+| `2-collector-kill` | team-a | 19800 | 19788 | 12 | 0 | 1.9 s | GatewayLogLinesMissing |
+| `2-collector-kill` | team-b | 19800 | 19788 | 12 | 0 | 1.9 s | GatewayLogLinesMissing |
+| `2-rotate-stopped` | team-a | 99000 | 64353 | 34647 | 0 | 5.9 s | GatewayLogLinesMissing, GatewayLogSilent |
+| `2-rotate-stopped` | team-b | 99000 | 64354 | 34646 | 0 | 5.9 s | GatewayLogLinesMissing, GatewayLogSilent |
+| `2-node` | team-a | 5325 | 5325 | 0 | 0 |  | GatewayLogSilent |
+| `2-node` | team-b | 5325 | 5325 | 0 | 0 |  | GatewayLogSilent |
+| `3-healthy` | team-a | 19800 | 19800 | 0 | 0 |  |  |
+| `3-healthy` | team-b | 19800 | 19800 | 0 | 0 |  |  |
+| `3-rotate` | team-a | 99000 | 99000 | 0 | 0 |  |  |
+| `3-rotate` | team-b | 99000 | 99000 | 0 | 0 |  |  |
+| `3-flood` | team-a | 19800 | 19800 | 0 | 0 |  |  |
+| `3-flood` | team-b | 1240080 | 1240080 | 0 | 0 |  |  |
+| `3-store` | team-a | 19800 | 19800 | 0 | 0 | 55.3 s | GatewayLogNotChecked |
+| `3-store` | team-b | 19800 | 19800 | 0 | 0 | 55.3 s | GatewayLogNotChecked |
+| `3-collector` | team-a | 19800 | 19800 | 0 | 5385 | 3.0 s | GatewayLogSilent |
+| `3-collector` | team-b | 19800 | 19800 | 0 | 5385 | 3.0 s | GatewayLogSilent |
+| `3-collector-kill` | team-a | 19800 | 19776 | 24 | 0 | 25.5 s | GatewayLogLinesMissing |
+| `3-collector-kill` | team-b | 19800 | 19776 | 24 | 0 | 25.5 s | GatewayLogLinesMissing |
+| `3-rotate-stopped` | team-a | 99000 | 65235 | 33765 | 0 | 5.1 s | GatewayLogLinesMissing, GatewayLogSilent |
+| `3-rotate-stopped` | team-b | 99000 | 65235 | 33765 | 0 | 5.1 s | GatewayLogLinesMissing, GatewayLogSilent |
+| `3-node` | team-a | 5325 | 5325 | 0 | 0 |  | GatewayLogSilent |
+| `3-node` | team-b | 5325 | 5325 | 0 | 0 |  | GatewayLogSilent |
+HOLDS

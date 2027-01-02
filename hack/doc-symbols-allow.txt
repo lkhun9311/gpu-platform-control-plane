@@ -176,3 +176,5 @@ client-keepup.json	a file hack/eks-integration/run.sh writes beside each phase v
 OperationSupport.waitForResult	Fabric8 7.3.1 client method cited in the grpc model release design as the reason a deadline cannot cancel an update; it lives in the library, not this repository
 RequestOptions.setTimeout	Vert.x 4.5 option cited in the same design row as what the per-request timeout sets; it lives in the library, not this repository
 model.json	the file of a Triton engine's model repository that internal/controller/inference_triton.go mounts from an annotation of the Pod, at /models/<name>/1/model.json in the container; it exists only there, so no tracked file carries the bare name
+otelcol_receiver_accepted_log_records_total	a metric of the OpenTelemetry Collector, not this repository; the lost log line design says why it is not used
+otelcol_receiver_refused_log_records_total	a metric of the OpenTelemetry Collector, not this repository; the same design

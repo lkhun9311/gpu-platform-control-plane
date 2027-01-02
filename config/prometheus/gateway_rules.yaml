@@ -339,3 +339,59 @@ spec:
             description: >-
               The control API has not read this gateway's usage, so invoices wait. Rows are kept in the gateway's ledger until read.
             runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewayusagenotcollected
+
+    # Lines of the gateway that the log store does not hold (issue #1144).
+    # The first three read the log check of config/incident-logs, which asks the store, so nothing is inferred from a
+    # collector that may be the thing that failed.
+    - name: gateway.logs
+      rules:
+        # The numbers of the lines have a hole.
+        # The hold is for batches that reach the store out of order.
+        - alert: GatewayLogLinesMissing
+          expr: gpuaas_log_check_lines_missing > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Request log lines of gateway {{ $labels.pod }} are missing from the log store"
+            description: >-
+              At least {{ $value }} lines that it wrote in the last minutes are not stored, so an incident report over that time is incomplete.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewayloglinesmissing
+
+        # A living gateway writes a mark every ten seconds and says when it ends.
+        - alert: GatewayLogSilent
+          expr: gpuaas_log_check_silent > 0
+          for: 30s
+          labels:
+            severity: warning
+          annotations:
+            summary: "The log of gateway {{ $labels.pod }} stopped without saying that it ended"
+            description: >-
+              Its collector stopped, its node is gone or its process was killed, and what it wrote since is not stored.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaylogsilent
+
+        - alert: GatewayLogNotChecked
+          expr: time() - gpuaas_log_check_last_success_timestamp_seconds > 60
+          for: 30s
+          labels:
+            severity: warning
+          annotations:
+            summary: "The log store does not answer"
+            description: >-
+              Lines wait on their nodes and are lost where the kubelet rotates or deletes the file first.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaylognotchecked
+
+        # What the store can never say: that a Pod exists of which it holds nothing.
+        # It also fires for every gateway when the log check itself is not there.
+        # Three minutes, because the check speaks only of lines older than half a minute.
+        - alert: GatewayLogNotStored
+          expr: |
+            gpuaas_gateway_request_log_lines_total unless on (namespace, pod) gpuaas_log_check_newest_line_timestamp_seconds
+          for: 3m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Gateway {{ $labels.pod }} writes request lines and the log store is not known to hold any"
+            description: >-
+              No collector runs on its node, the log check does not run, or --request-log is on with nothing that collects it.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaylognotstored
