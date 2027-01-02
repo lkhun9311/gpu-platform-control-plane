@@ -12,8 +12,11 @@ import json
 import os
 import re
 import sys
+import time
+from datetime import datetime
 
 NAT_USD_PER_GB = 0.059
+PERIOD_S = 300  # what mirror_record asks CloudWatch for
 
 
 def nodes(src, out):
@@ -25,6 +28,7 @@ def nodes(src, out):
             "zone": labels.get("topology.kubernetes.io/zone", "unknown"),
             "group": labels.get("eks.amazonaws.com/nodegroup", "unknown"),
             "images": sorted(n for n in names if "@sha256:" in n),
+            "at": int(time.time()),
         }
         print(json.dumps(row), file=out)
 
@@ -88,17 +92,47 @@ def image_rows(directory):
             yield [f"node-{n}", node["group"], node["zone"], f"{name}@sha256:{digest[:12]}", f"{sum(layers.values()) / 1e9:.2f}", source]
 
 
+def in_use(directory):
+    """From when to when the session is known to have used the gateway: its own reading and the last one of the nodes."""
+    with open(os.path.join(directory, "nat.txt")) as f:
+        first = int(f.read().split()[2])
+    last = first
+    try:
+        with open(os.path.join(directory, "nodes.jsonl")) as f:
+            last = max([first] + [json.loads(line)["at"] for line in f])
+    except FileNotFoundError:
+        pass
+    return first, last
+
+
+def unread(points, first, last):
+    """Seconds between first and last that no reading covers."""
+    missing, until = 0, first
+    for start in sorted(datetime.fromisoformat(p["Timestamp"].replace("Z", "+00:00")).timestamp() for p in points):
+        missing += max(min(start, last) - until, 0)
+        until = max(until, start + PERIOD_S)
+    return missing + max(last - until, 0)
+
+
 def nat_line(directory):
     """Both directions are charged, so both are counted."""
     total = 0
     parts = []
+    missing = 0
+    try:
+        first, last = in_use(directory)
+    except (OSError, ValueError, KeyError, IndexError):
+        return "NAT gateway: NO RESULT, when the session used it is not known"
     for metric in ("BytesInFromDestination", "BytesInFromSource"):
         points = (load(os.path.join(directory, metric + ".json")) or {}).get("Datapoints")
         if not points:
             return f"NAT gateway: NO RESULT, {metric} could not be read"
         size = sum(p["Sum"] for p in points)
+        missing = max(missing, unread(points, first, last))
         total += size
         parts.append(f"{metric} {size / 1e9:.2f} GB")
+    if missing:
+        return f"NAT gateway: NO RESULT, no reading for {missing / 60:.0f} min of its use; the rest is {total / 1e9:.2f} GB ({', '.join(parts)})"
     return f"NAT gateway: {total / 1e9:.2f} GB, about ${total / 1e9 * NAT_USD_PER_GB:.2f} ({', '.join(parts)})"
 
 

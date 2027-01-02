@@ -103,7 +103,7 @@ mirror_nodes() {
   kubectl --context "$1" --request-timeout=20s get nodes -o json 2>/dev/null | python3 -B hack/lib/node_mirror.py nodes >>"$2"
 }
 
-# mirror_nat REGION VPC FILE: records the VPC's NAT gateway and its zone, which are gone once the cluster is.
+# mirror_nat REGION VPC FILE: records the VPC's NAT gateway and its zone, which are gone once the cluster is, and the time.
 mirror_nat() {
   local out nat zone
   out="$(aws ec2 describe-nat-gateways --region "$1" --filter "Name=vpc-id,Values=$2" "Name=state,Values=available" \
@@ -111,7 +111,7 @@ mirror_nat() {
   [[ "$out" =~ ^(nat-[0-9a-f]+)[[:space:]]+(subnet-[0-9a-f]+)$ ]] || { echo "could not read the NAT gateway: ${out:0:200}"; return 1; }
   nat="${BASH_REMATCH[1]}"
   zone="$(aws ec2 describe-subnets --region "$1" --subnet-ids "${BASH_REMATCH[2]}" --query 'Subnets[0].AvailabilityZone' --output text 2>/dev/null)" || zone=unknown
-  printf '%s %s\n' "$nat" "$zone" >"$3"
+  printf '%s %s %s\n' "$nat" "$zone" "$(date +%s)" >"$3"
 }
 
 # mirror_record REGION START DIR: what each node took from the mirror and what crossed the NAT gateway, in DIR.
@@ -135,7 +135,7 @@ mirror_record() {
   timeout 600 aws cloudtrail lookup-events --region "$region" --start-time "$start" --end-time "$end" \
     --lookup-attributes AttributeKey=EventName,AttributeValue=GetDownloadUrlForLayer --output json \
     >"$dir/ecr-layer-events.json" 2>"$dir/ecr-layer-events.err"
-  if [[ -s "$dir/nat.txt" ]] && read -r nat zone <"$dir/nat.txt"; then
+  if [[ -s "$dir/nat.txt" ]] && read -r nat zone _ <"$dir/nat.txt"; then
     for m in BytesInFromDestination BytesInFromSource; do
       timeout 60 aws cloudwatch get-metric-statistics --region "$region" --namespace AWS/NATGateway --metric-name "$m" \
         --dimensions "Name=NatGatewayId,Value=$nat" --start-time "$start" --end-time "$end" --period 300 --statistics Sum \
