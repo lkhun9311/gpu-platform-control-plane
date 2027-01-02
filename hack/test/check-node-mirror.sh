@@ -69,14 +69,16 @@ expect() {
 }
 expect 0 "buys no GPU node" "a session with no GPU asks for nothing"
 expect 1 "docker.io/pytorch/pytorch@sha256" "the scheduling study is refused without pytorch" STUDY=sched
-expect 0 "1 large image(s)" "and passes with it" STUDY=sched STUB_HELD=pytorch
+expect 1 "k8s-device-plugin@sha256" "and with pytorch alone, because its nodes run the device plugin too" STUDY=sched STUB_HELD='pytorch|dcgm-exporter'
+expect 1 "dcgm-exporter@sha256" "and the GPU exporter" STUDY=sched STUB_HELD='pytorch|device-plugin'
+expect 0 "3 large image(s)" "and passes with all three" STUDY=sched STUB_HELD='pytorch|nvidia/k8s'
 expect 1 "tritonserver" "the Triton phase is refused with vLLM alone" STUDY=gpucase GPUCASE_PHASES="routing triton" STUB_HELD=vllm-openai
-expect 0 "3 large image(s)" "and passes with all three" STUDY=gpucase GPUCASE_PHASES="routing triton" STUB_HELD='vllm-openai|tritonserver'
+expect 0 "5 large image(s)" "and passes with all of them" STUDY=gpucase GPUCASE_PHASES="routing triton" STUB_HELD='vllm-openai|tritonserver|nvidia/k8s'
 expect 1 "STUDY=brandnew" "a study nobody described is refused" STUDY=brandnew STUB_HELD=.
 expect 1 "NCCLTESTS_IMAGE" "the nccl-tests image has to be in ECR" TRAIN=allreduce NCCLTESTS_IMAGE=docker.io/me/x@sha256:1 STUB_HELD=.
 for s in "SERVE=yes" "TRAIN=ddp" "TRAIN=restart" "STUDY=late" "STUDY=wronganswers" "STUDY=prefixroute" "SERVE=yes STUDY=release" "SERVE=yes STUDY=observe" "STUDY=gpucase GPUCASE_PHASES=pool"; do
   # shellcheck disable=SC2086  # one setting a word
-  expect 0 "1 large image(s)" "$s names its one image" $s STUB_HELD=.
+  expect 0 "3 large image(s)" "$s names its one image beside the two of every GPU node" $s STUB_HELD=.
 done
 
 # --- the session's own use of it, cut out of the script that runs ---
@@ -90,7 +92,7 @@ out="$(session IMAGE_MIRROR_WAIVED="first run")" && [[ "$out" == *"allowed, beca
 rec="$work/rec"
 mkdir -p "$rec"
 digest="$(mirror_pins hack/sched-policy/gpu/run.sh | cut -d' ' -f2)"
-STUDY=sched STUB_HELD=pytorch mirror_preflight ap-northeast-2 "$rec" >/dev/null
+STUDY=sched STUB_HELD="pytorch|nvidia/k8s" mirror_preflight ap-northeast-2 "$rec" >/dev/null
 mirror_nat ap-northeast-2 vpc-0abc "$rec/nat.txt" && [[ "$(cat "$rec/nat.txt")" == "nat-0abc ap-northeast-2a" ]] && ok "the NAT gateway and its zone are kept" || bad "nat.txt: $(cat "$rec/nat.txt")"
 python3 - "$digest" "$work" <<'EOF'
 import json, sys

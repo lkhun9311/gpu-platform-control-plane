@@ -75,6 +75,9 @@ mirror_preflight() {
   pins="$(mirror_pins $files)"
   [[ -n "$(mirror_upstreams)" ]] || { echo "could not read the mirrored images from infra/aws/bootstrap/variables.tf"; return 1; }
   [[ -n "$pins" ]] || { echo "no mirrored image is pinned in $(tr '\n' ' ' <<<"$files"), so which images to ask for is unknown"; return 1; }
+  # Every GPU node pulls these two beside the study's own image, whoever applied them.
+  # shellcheck disable=SC2086  # one path a word
+  pins="$(mirror_pins $files config/nvidia-device-plugin config/dcgm-exporter)"
   # The one large image a caller names itself, which has to be in ECR already.
   if [[ "${TRAIN:-}" == allreduce && ! "${NCCLTESTS_IMAGE:-}" =~ ^[0-9]{12}\.dkr\.ecr\.$region\.amazonaws\.com/ ]]; then
     missing=" NCCLTESTS_IMAGE(not in $region's ECR)"
