@@ -6,6 +6,9 @@ import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException;
 import io.github.lkhun9311.gpuaas.controlapi.error.NotFoundException;
 import io.github.lkhun9311.gpuaas.controlapi.key.KeyLimitException;
 import io.github.lkhun9311.gpuaas.controlapi.key.KeyRevokedException;
+import io.github.lkhun9311.gpuaas.controlapi.maintenance.MaintenanceConflictException;
+import io.github.lkhun9311.gpuaas.controlapi.maintenance.MaintenanceOffException;
+import io.github.lkhun9311.gpuaas.controlapi.maintenance.NodesUnreadableException;
 import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException;
 import io.github.lkhun9311.gpuaas.controlapi.release.DeploymentsUnreadableException;
 import io.github.lkhun9311.gpuaas.controlapi.release.NoTenantNamespaceException;
@@ -77,6 +80,21 @@ public class ErrorHandling extends ResponseEntityExceptionHandler {
     @ExceptionHandler(ComputeUnreadableException.class)
     ProblemDetail computeUnreadable(ComputeUnreadableException e) {
         return coded(HttpStatus.SERVICE_UNAVAILABLE, e, "compute_unreadable");
+    }
+
+    @ExceptionHandler(NodesUnreadableException.class)
+    ProblemDetail nodesUnreadable(NodesUnreadableException e) {
+        return coded(HttpStatus.SERVICE_UNAVAILABLE, e, "nodes_unreadable");
+    }
+
+    @ExceptionHandler(MaintenanceOffException.class)
+    ProblemDetail maintenanceOff(MaintenanceOffException e) {
+        return coded(HttpStatus.SERVICE_UNAVAILABLE, e, "node_maintenance_off");
+    }
+
+    @ExceptionHandler(MaintenanceConflictException.class)
+    ProblemDetail maintenance(MaintenanceConflictException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
     }
 
     @ExceptionHandler(NoTenantNamespaceException.class)

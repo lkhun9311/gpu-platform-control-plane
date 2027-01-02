@@ -243,6 +243,78 @@
         },
         "type" : "object"
       },
+      "MaintenanceAnswer" : {
+        "properties" : {
+          "blockedBy" : {
+            "type" : "string"
+          },
+          "expectedGpus" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "node" : {
+            "type" : "string"
+          },
+          "phase" : {
+            "enum" : [ "REQUESTED", "BLOCKING", "DRAINING", "IN_MAINTENANCE", "VERIFYING", "RETURNING", "RETURNED", "CANCELLING", "CANCELLED", "ABANDONED" ],
+            "type" : "string"
+          },
+          "phaseAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "requestedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "requestedBy" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "MaintenanceDetail" : {
+        "properties" : {
+          "maintenance" : {
+            "$ref" : "#/components/schemas/MaintenanceAnswer"
+          },
+          "steps" : {
+            "items" : {
+              "$ref" : "#/components/schemas/StepAnswer"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
+      "MaintenanceRequest" : {
+        "properties" : {
+          "expectedGpus" : {
+            "format" : "int64",
+            "minimum" : 1,
+            "type" : "integer"
+          },
+          "node" : {
+            "maxLength" : 253,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "reason" : {
+            "maxLength" : 500,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        },
+        "required" : [ "node", "reason" ],
+        "type" : "object"
+      },
       "Me" : {
         "properties" : {
           "admin" : {
@@ -253,6 +325,40 @@
           },
           "tenant" : {
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "NodeAnswer" : {
+        "properties" : {
+          "cordoned" : {
+            "type" : "boolean"
+          },
+          "faultTaints" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "gpuAllocatable" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "gpuCapacity" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "maintenance" : {
+            "$ref" : "#/components/schemas/MaintenanceAnswer"
+          },
+          "maintenanceTaint" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "ready" : {
+            "type" : "boolean"
           }
         },
         "type" : "object"
@@ -504,6 +610,22 @@
           "publishedVersion" : {
             "format" : "int64",
             "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "StepAnswer" : {
+        "properties" : {
+          "at" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "note" : {
+            "type" : "string"
+          },
+          "phase" : {
+            "enum" : [ "REQUESTED", "BLOCKING", "DRAINING", "IN_MAINTENANCE", "VERIFYING", "RETURNING", "RETURNED", "CANCELLING", "CANCELLED", "ABANDONED" ],
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -867,7 +989,7 @@
   "paths" : {
     "/api/v1/audit" : {
       "get" : {
-        "operationId" : "list_2",
+        "operationId" : "list_3",
         "parameters" : [ {
           "in" : "query",
           "name" : "tenant",
@@ -1000,6 +1122,163 @@
           }
         },
         "tags" : [ "me-controller" ]
+      }
+    },
+    "/api/v1/node-maintenances" : {
+      "get" : {
+        "operationId" : "list_2",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/MaintenanceAnswer"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "node-maintenance-controller" ]
+      },
+      "post" : {
+        "operationId" : "request",
+        "parameters" : [ {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/MaintenanceRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "202" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MaintenanceAnswer"
+                }
+              }
+            },
+            "description" : "Accepted"
+          }
+        },
+        "tags" : [ "node-maintenance-controller" ]
+      }
+    },
+    "/api/v1/node-maintenances/{id}" : {
+      "get" : {
+        "operationId" : "get_1",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MaintenanceDetail"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "node-maintenance-controller" ]
+      }
+    },
+    "/api/v1/node-maintenances/{id}/cancel" : {
+      "post" : {
+        "operationId" : "cancel",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "202" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MaintenanceAnswer"
+                }
+              }
+            },
+            "description" : "Accepted"
+          }
+        },
+        "tags" : [ "node-maintenance-controller" ]
+      }
+    },
+    "/api/v1/node-maintenances/{id}/complete" : {
+      "post" : {
+        "operationId" : "complete",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "202" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MaintenanceAnswer"
+                }
+              }
+            },
+            "description" : "Accepted"
+          }
+        },
+        "tags" : [ "node-maintenance-controller" ]
+      }
+    },
+    "/api/v1/nodes" : {
+      "get" : {
+        "operationId" : "nodes",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/NodeAnswer"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "node-maintenance-controller" ]
       }
     },
     "/api/v1/tenants" : {
@@ -1621,7 +1900,7 @@
     },
     "/api/v1/usage/requests" : {
       "get" : {
-        "operationId" : "request",
+        "operationId" : "request_1",
         "parameters" : [ {
           "in" : "query",
           "name" : "requestId",
