@@ -487,7 +487,7 @@ var _ = Describe("the numbers of the request lines", func() {
 
 	// A drain that timed out can leave a handler that has only just begun.
 	//
-	// Mutations that turn this red: let a request in after the end; count a request only after its first steps.
+	// Mutations that turn this red: let a request in after the end; count a request only after its first steps; leave countedInLog out of the route.
 	It("lets no request begin after it said that it ended", func() {
 		buf := &lineBuffer{}
 		s := &Server{}
@@ -496,7 +496,7 @@ var _ = Describe("the numbers of the request lines", func() {
 		n := len(parse(buf))
 		// This server has nothing else to answer with, so any step after the refusal would panic.
 		w := httptest.NewRecorder()
-		s.chatCompletions(w, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
 		Expect(w.Code).To(Equal(http.StatusServiceUnavailable))
 		Expect(w.Header()).To(HaveKeyWithValue("Connection", []string{"close"}))
 		Expect(parse(buf)).To(HaveLen(n))
