@@ -4,7 +4,7 @@
 # Draw it if it changes a path a reader follows; name it here if it does not.
 # A line whose item is gone or is drawn fails too, so the list cannot rot.
 tf:bootstrap/aws_ecr_repository.e2e	images of the end-to-end harness only
-tf:bootstrap/aws_ecr_repository.mirror	copies of public images that no manifest points at by default
+tf:bootstrap/aws_ecr_repository.mirror	copies of public images, which the nodes ask before the public registry without a manifest naming them
 tf:bootstrap/aws_kms_alias	a second name of the drawn key
 tf:bootstrap/aws_kms_key_policy	permissions of the drawn key
 tf:bootstrap/aws_lambda_permission	lets the drawn rule call the drawn function

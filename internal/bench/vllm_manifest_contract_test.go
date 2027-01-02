@@ -1336,67 +1336,90 @@ func TestArmBCanAdmitTheTraceItIsGiven(t *testing.T) {
 	}
 }
 
-// TestTheMirrorListsAgree keeps the ECR mirror map in one shape across the three files that hold it.
+// TestTheMirrorCoversEveryPin holds the ECR mirror to the images the manifests and the paid runners really name.
 //
-// The mirror exists because a fresh GPU node's pulls cross the NAT gateway at $0.059/GB, which came to $5.43
-// over three paid sessions -- the largest line on the bill, larger than every instance-hour combined.
-// It only helps for images it actually covers, and it covers them only if the Terraform that creates the
-// repositories, the script that fills them, and the manifests that name the images all mean the same thing.
-// Three files holding one list is the shape that has already cost this project two paid runs.
-func TestTheMirrorListsAgree(t *testing.T) {
+// The mirror exists because a fresh GPU node's pulls cross the NAT gateway at $0.059/GB.
+// In December 2026 that was 1,747 GB.
+// It helps only for an image that is copied under the name a node asks for, and a node whose image is missing falls back
+// without a word, so a pin this does not know about shows only on the bill.
+func TestTheMirrorCoversEveryPin(t *testing.T) {
+	root := filepath.Join("..", "..")
 	read := func(rel string) string {
-		b, err := os.ReadFile(filepath.Join("..", "..", rel))
+		b, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
 			t.Fatalf("read %s: %v", rel, err)
 		}
 		return string(b)
 	}
 
-	pairs := func(src, pattern string) map[string]string {
-		out := map[string]string{}
-		for _, m := range regexp.MustCompile(pattern).FindAllStringSubmatch(src, -1) {
-			out[m[1]] = m[2]
-		}
-		return out
-	}
-
-	tf := pairs(read("infra/aws/bootstrap/variables.tf"), `"(mirror/[^"]+)"\s*=\s*"([^"]+)"`)
-	sh := pairs(read("hack/mirror-public-images.sh"), `\["(mirror/[^"]+)"\]="([^"]+)"`)
-	if len(tf) == 0 || len(sh) == 0 {
-		t.Fatalf("found %d Terraform entries and %d script entries; the patterns this test reads them with have drifted", len(tf), len(sh))
-	}
-	for repo, upstream := range tf {
-		if sh[repo] != upstream {
-			t.Errorf("infra/aws/bootstrap/variables.tf maps %q to %q, hack/mirror-public-images.sh maps it to %q; the repository would exist under one name and be filled from another image, or not filled at all", repo, upstream, sh[repo])
-		}
-	}
-	for repo := range sh {
-		if _, ok := tf[repo]; !ok {
-			t.Errorf("hack/mirror-public-images.sh pushes to %q, which Terraform does not create; ECR repositories do not appear on push and the mirror would fail at the moment it is needed", repo)
+	// The name is made in three places: the repository, the node's request and the copy.
+	for rel, want := range map[string]string{
+		"infra/aws/bootstrap/ecr.tf":       `name = "mirror/${each.key}"`,
+		"infra/aws/cluster/node-mirror.sh": `/v2/mirror/$1"]`,
+		"hack/mirror-public-images.sh":     `$REGISTRY/mirror/$upstream:`,
+	} {
+		if !strings.Contains(read(rel), want) {
+			t.Errorf("%s no longer contains %q; the repository, the copy and the node's request must build one name", rel, want)
 		}
 	}
 
-	// Every mirrored image must be pinned by digest somewhere in config/, since that digest is the whole
-	// verification: the script copies to it and then asks the registry to resolve it back.
-	var manifests strings.Builder
-	err := filepath.WalkDir(filepath.Join("..", "..", "config"), func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".yaml") {
-			return err
+	// What the copy script would copy, asked of its own function.
+	lib := func(script string) []string {
+		cmd := exec.Command("bash", "-c", ". hack/lib/node-mirror.sh; "+script)
+		cmd.Dir = root
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%s: %v", script, err)
 		}
-		b, rerr := os.ReadFile(path)
-		if rerr != nil {
-			return rerr
-		}
-		manifests.Write(b)
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk config: %v", err)
+		return strings.Split(strings.TrimSpace(string(out)), "\n")
 	}
-	for repo, upstream := range sh {
-		pinned := regexp.MustCompile(`(?m)^\s*(?:- )?image:\s*` + regexp.QuoteMeta(upstream) + `[^\s@]*@sha256:[0-9a-f]{64}`)
-		if !pinned.MatchString(manifests.String()) {
-			t.Errorf("%s mirrors %q, but no manifest in config/ pins that image by digest; the script has nothing to copy and nothing to verify against", repo, upstream)
+	copied := map[string]bool{}
+	for _, pin := range lib(`mirror_pins "${MIRROR_PIN_FILES[@]}"`) {
+		copied[pin] = true
+	}
+	upstreams := lib("mirror_upstreams")
+	if len(upstreams) < 2 || len(copied) < len(upstreams) {
+		t.Fatalf("read %d mirrored images and %d pins of them; the patterns that read them have drifted", len(upstreams), len(copied))
+	}
+
+	// Records of earlier runs and the checks' own fixtures name images nothing pulls any more.
+	record := regexp.MustCompile(`(^|/)(runs|test)(/|$)|20\d\d-?\d\d`)
+	source := regexp.MustCompile(`\.(sh|yaml|tmpl|py)$`)
+	found := map[string]bool{}
+	for _, dir := range []string{"config", "hack"} {
+		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel, _ := filepath.Rel(root, path)
+			if record.MatchString(filepath.ToSlash(rel)) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !d.Type().IsRegular() || !source.MatchString(path) {
+				return nil
+			}
+			src := read(rel)
+			for _, up := range upstreams {
+				name := strings.TrimPrefix(up, "docker.io/")
+				for _, m := range regexp.MustCompile(regexp.QuoteMeta(name)+`(?::[\w.-]+)?@(sha256:[0-9a-f]{64})`).FindAllStringSubmatch(src, -1) {
+					found[up] = true
+					if !copied[up+" "+m[1]] {
+						t.Errorf("%s pins %s@%s, which hack/mirror-public-images.sh does not copy; add the file to MIRROR_PIN_FILES in hack/lib/node-mirror.sh", rel, up, m[1])
+					}
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk %s: %v", dir, err)
+		}
+	}
+	for _, up := range upstreams {
+		if !found[up] {
+			t.Errorf("infra/aws/bootstrap/variables.tf mirrors %s, which nothing in config/ or hack/ pins by digest", up)
 		}
 	}
 }
