@@ -118,14 +118,20 @@ mirror_nat() {
 #
 # ECR's own log is the evidence that a layer came from the mirror: containerd says nothing when it does, and a pull that
 # fell back looks the same from the cluster.
-# CloudTrail keeps those calls without a trail and delivers them in about five minutes, and CloudWatch keeps the gateway's
+# CloudTrail keeps those calls without a trail and delivers them in about five minutes, sometimes in fifteen, and CloudWatch keeps the gateway's
 # metrics after it is deleted, so this runs last.
+# Both can still be partial when the session ends, and a partial answer reads like a whole one.
+# So it waits MIRROR_SETTLE_S first, which costs nothing because all that bills is gone by then.
 # A call that fails leaves a file that is not JSON, which the reader reports as NO RESULT.
 # START is in seconds.
 mirror_record() {
   local region="$1" start end dir="$3" nat="" zone="" m
   end="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   start="$(date -u -d "@$2" +%Y-%m-%dT%H:%M:%SZ)"
+  if [[ -s "$dir/nodes.jsonl" || -s "$dir/nat.txt" ]]; then
+    echo "waiting ${MIRROR_SETTLE_S:-900} s for the last ECR events and NAT gateway readings"
+    sleep "${MIRROR_SETTLE_S:-900}"
+  fi
   timeout 600 aws cloudtrail lookup-events --region "$region" --start-time "$start" --end-time "$end" \
     --lookup-attributes AttributeKey=EventName,AttributeValue=GetDownloadUrlForLayer --output json \
     >"$dir/ecr-layer-events.json" 2>"$dir/ecr-layer-events.err"

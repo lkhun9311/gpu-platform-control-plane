@@ -116,7 +116,7 @@ mkdir -p "$repo/hack/eks-serve/pool-study" "$repo/hack/eks-serve/prefix-route-st
 cp hack/eks-serve/pool-study/run.sh "$repo/hack/eks-serve/pool-study/"
 cp hack/eks-serve/prefix-route-study/collector.env "$repo/hack/eks-serve/prefix-route-study/"
 cp -r hack/eks-serve/holdcap-study/diagnostic "$repo/hack/eks-serve/holdcap-study/"
-cp hack/lib/deploy-pin.sh hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/lab-env.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh hack/lib/restart-session.sh hack/lib/boundary-gates.sh "$repo/hack/lib/"
+cp hack/lib/deploy-pin.sh hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/lab-env.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh hack/lib/restart-session.sh hack/lib/boundary-gates.sh hack/lib/node-mirror.sh "$repo/hack/lib/"
 # The lab's coordinates come from outside the repository, so the session's HOME holds a lab file of documented fakes.
 mkdir -p "$work/home/.config/gpuaas" &&
   printf '%s\n' LAB_ACCOUNT=111122223333 STATE_BUCKET=gpu-platform-tfstate-111122223333 \
@@ -161,7 +161,7 @@ session() {
   : >"$STUB_CALLS"
   # HOME is empty, because the session puts ~/.local/bin ahead of PATH and a real aws there would answer instead.
   mkdir -p "$work/home"
-  out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=192.0.2.1/32 \
+  out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=192.0.2.1/32 IMAGE_MIRROR_WAIVED="the stub account holds no image" \
     EXDIR="$work/$name" TRAIN=ddp APPROVED_TRAIN_SHA256="$sha" TTL_MINUTES=300 "$@" \
     timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
@@ -824,7 +824,7 @@ fi
 name="an armed kill switch"
 export STUB_CALLS="$work/$name.calls"
 : >"$STUB_CALLS"
-out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub STUB_ACCOUNT=111122223333 \
+out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub STUB_ACCOUNT=111122223333 IMAGE_MIRROR_WAIVED="the stub account holds no image" \
   EGRESS_CIDR=192.0.2.1/32 EXDIR="$work/$name" TTL_MINUTES=300 timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1)"
 pid="$(cat "$work/$name/ttl.pid" 2>/dev/null)"
 # Found by the pid it wrote, never by its paths: the program quotes them with %q, so a path with a space is not on its
@@ -927,7 +927,7 @@ export STUB_CALLS="$work/$name.calls"
 # Read-only, so the new watchdog cannot overwrite it first and hide the read: the race decided whether the test saw
 # the defect, and a mutation removing the fix passed it.
 mkdir -p "$work/$name" && echo 999999999 >"$work/$name/ttl.pid" && chmod 444 "$work/$name/ttl.pid"
-out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub STUB_ACCOUNT=111122223333 \
+out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub STUB_ACCOUNT=111122223333 IMAGE_MIRROR_WAIVED="the stub account holds no image" \
   EGRESS_CIDR=192.0.2.1/32 EXDIR="$work/$name" TTL_MINUTES=300 timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1)"
 pid="$(cat "$work/$name/ttl.pid" 2>/dev/null)"
 stray=""
@@ -963,7 +963,7 @@ pinned_session() {
   export STUB_CALLS="$work/$name.calls"
   : >"$STUB_CALLS"
   rm -f "$STUB_CALLS.cred"
-  env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub \
+  env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub IMAGE_MIRROR_WAIVED="the stub account holds no image" \
     STUB_ACCOUNT=111122223333 STUB_GH_OK=1 STUB_TF_ENV="$work/$name.tfenv" EGRESS_CIDR=192.0.2.1/32 EXDIR="$work/$name" \
     STUDY=release RELEASE_CARDS=2 TTL_MINUTES=252 "$@" timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1
   pgrep -f -- "KILL_PIDFILE=$work/[^/]*pinned" | head -1 >"$work/$name.watchdog"

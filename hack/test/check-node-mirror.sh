@@ -90,6 +90,7 @@ out="$(session IMAGE_MIRROR_WAIVED="first run")" && [[ "$out" == *"allowed, beca
 
 # --- the record ---
 rec="$work/rec"
+export MIRROR_SETTLE_S=0
 mkdir -p "$rec"
 digest="$(mirror_pins hack/sched-policy/gpu/run.sh | cut -d' ' -f2)"
 STUDY=sched STUB_HELD="pytorch|nvidia/k8s" mirror_preflight ap-northeast-2 "$rec" >/dev/null
@@ -117,6 +118,17 @@ out="$(STUB_EVENTS="$work/events.json" mirror_record ap-northeast-2 1767225600 "
 [[ "$out$(cat "$rec/node-images.tsv")" != *i-0* ]] && ok "no instance ID is in the table" || bad "an instance ID is in the table"
 out="$(STUB_POINTS="" mirror_record ap-northeast-2 1767225600 "$rec")"
 [[ "$out" == *"NO RESULT: ECR's events could not be read"*"NAT gateway: NO RESULT"* ]] && ok "unreadable sources are NO RESULT and not zero" || bad "unreadable: $out"
+
+# The stub's events appear only while the record waits, as CloudTrail's do.
+rm -f "$work/late.json"
+(sleep 1; cp "$work/events.json" "$work/late.json") &
+out="$(MIRROR_SETTLE_S=3 STUB_EVENTS="$work/late.json" mirror_record ap-northeast-2 1767225600 "$rec")"
+wait
+[[ "$out" == *"node-1"*"mirror 2 of 2 layers"* ]] && ok "events that arrive after the session are still counted" || bad "late events: $out"
+mkdir -p "$work/none-built"
+SECONDS=0
+MIRROR_SETTLE_S=5 mirror_record ap-northeast-2 1767225600 "$work/none-built" >/dev/null
+((SECONDS < 5)) && ok "a session that built no cluster waits for nothing" || bad "it waited $SECONDS s for a cluster that was never there"
 
 ((fails == 0)) || { echo "$fails check(s) failed"; exit 1; }
 echo "node mirror: all checks passed"
