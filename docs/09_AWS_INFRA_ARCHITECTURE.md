@@ -444,8 +444,13 @@ false for this cluster's images.** `vllm/vllm-openai` comes from Docker Hub and 
 `nvcr.io`; ECR holds only the operator and gateway images, which are Go binaries in the tens of megabytes. The
 bytes that dominate a fresh node's pull cross the NAT at $0.059/GB regardless. The endpoint stays because it
 is free and because S3 is genuinely used — for Terraform state and for the ECR-hosted images — not because it
-saves the image pull. Mirroring the three public images into ECR is the change that would make the original
-claim true, and it has not been done.
+saves the image pull. Mirroring the public images into ECR is the change that would make the original
+claim true.
+
+*(Updated 2027-01-02: the code for that is in place and no paid session has used it yet.)*
+Each node asks ECR for a Docker Hub or NGC image first and falls back to the public registry (`infra/aws/cluster/node-mirror.sh`).
+`hack/mirror-public-images.sh` copies the pinned amd64 images, and a paid session is refused when one it needs is missing.
+Model weights from Hugging Face still cross the NAT gateway.
 
 **Where it clearly loses — this cluster.** A six-hour session pulling ~12 GB of images and ~1 GB of everything
 else. Note that under the correction above nearly all of that 12 GB crosses the NAT in **both** options, so
