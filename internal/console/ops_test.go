@@ -41,6 +41,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/incident"
 )
 
@@ -865,6 +866,13 @@ func TestTheShownFieldsAreTheCollectors(t *testing.T) {
 		}
 		delete(kept, own)
 	}
+	// The report counts by these two, and to a reader of one line they say nothing.
+	for _, counted := range []string{gateway.LogWriter, gateway.LogLineNo} {
+		if !kept[counted] {
+			t.Errorf("the collector does not keep %s", counted)
+		}
+		delete(kept, counted)
+	}
 	for _, f := range shownFields {
 		if !kept[f] {
 			t.Errorf("the collector does not keep %s", f)
@@ -945,7 +953,19 @@ func TestTheReportIsPlatformctls(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	person := strings.TrimPrefix(r.api.seen[len(r.api.seen)-1].Header.Get("Authorization"), "Bearer ")
-	whole := e.answers["/select/logsql/query"]
+	// The gateway's lines are all there, by their numbers; without that no verdict could be "not charged".
+	numbered := func(lines http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if !strings.Contains(r.URL.Query().Get("query"), "count_uniq("+gateway.LogLineNo+")") {
+				lines(w, r)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"pod":"gw-0","%s":"w","first":"1","last":"90","held":"90","since":"%s","until":"%s","closed":"0","asked":"%d"}`+"\n",
+				gateway.LogWriter, at(-5*time.Minute), at(9*time.Minute), began.Add(10*time.Minute).UnixNano())
+		}
+	}
+	whole := numbered(e.answers["/select/logsql/query"])
+	e.answers["/select/logsql/query"] = whole
 	verdicts := map[incident.Verdict]bool{}
 	for name, tc := range map[string]struct {
 		query  string
@@ -958,7 +978,7 @@ func TestTheReportIsPlatformctls(t *testing.T) {
 		"no ledger row": {"", nil, func() {
 			r.api.ledger = `{"entries":[],"sources":[]}`
 		}},
-		"no lines": {"", nil, func() { e.answers["/select/logsql/query"] = says("") }},
+		"no lines": {"", nil, func() { e.answers["/select/logsql/query"] = numbered(says("")) }},
 		"a zero invoice": {"", nil, func() {
 			e.answers["/invoices/"] = says(`{"invoice":{"windowTo":"2026-12-28T00:00:00Z","status":"RECONCILED","final":true},"line":{"outcome":"cut_short","amountUsdExact":"0"}}`)
 		}},

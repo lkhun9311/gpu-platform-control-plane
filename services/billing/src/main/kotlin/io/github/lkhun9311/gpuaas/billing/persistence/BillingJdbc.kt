@@ -84,6 +84,9 @@ data class CoveringInvoice(val from: Instant, val to: Instant, val status: Recon
 /** An invoice as a list of them needs it; the totals are null until it is final. */
 data class InvoiceSummary(val invoice: CoveringInvoice, val totalUsd: BigDecimal?, val totalKrw: BigDecimal?)
 
+/** A period's final invoices together; [usd] and [through] are null when there is none. */
+data class Charged(val usd: BigDecimal?, val invoices: Long, val notCounted: Long, val through: Instant?)
+
 data class EntryLine(
     val invoice: CoveringInvoice,
     val outcome: String,
@@ -383,6 +386,29 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
                 rs.getBigDecimal("total_krw"),
             )
         }.list()
+
+    /**
+     * What the tenant was charged from [from] until [to].
+     * The rounded totals are summed, because they are what the invoices say; the exact amounts would round to another sum.
+     * An invoice that is not final, or that reaches out of the period, has no amount of this period and is only counted.
+     */
+    fun charged(tenant: String, from: Instant, to: Instant): Charged =
+        jdbc.sql(
+            """
+            SELECT sum(total_usd) FILTER (WHERE whole) AS usd, count(*) FILTER (WHERE whole) AS counted,
+                count(*) FILTER (WHERE NOT whole) AS not_counted, max(window_to) FILTER (WHERE whole) AS through
+            FROM (
+                SELECT total_usd, window_to, final AND window_from >= p.a AND window_to <= p.b AS whole
+                FROM invoices, (SELECT CAST(? AS timestamptz) AS a, CAST(? AS timestamptz) AS b) p
+                WHERE tenant_id = ? AND window_from < p.b AND window_to > p.a) i""",
+        ).params(utc(from), utc(to), tenant).query { rs, _ ->
+            Charged(
+                rs.getBigDecimal("usd"),
+                rs.getLong("counted"),
+                rs.getLong("not_counted"),
+                rs.getObject("through", OffsetDateTime::class.java)?.toInstant(),
+            )
+        }.single()
 
     /** @param reason which decisions a SETTLED attempt relied on; null for any other outcome */
     fun recordReconciliation(key: InvoiceKey, outcome: ReconcileStatus, billed: UsageTotals, metered: UsageTotals, reason: String? = null) {

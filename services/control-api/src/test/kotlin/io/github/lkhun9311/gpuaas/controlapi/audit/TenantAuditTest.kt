@@ -96,16 +96,20 @@ class TenantAuditTest : PostgresTest() {
                 "adjustment" to "1.25", "unit" to "USD", "reason" to "team-b filled the disk of node-7",
             ),
         )
+        record("team-a", "budget.set", "team-a", mapOf("monthlyUsd" to ""))
+        record("team-a", "budget.set", "team-a", mapOf("monthlyUsd" to "500.50"))
         record("team-a", "release.intent", "serving-a/chat", applied, member)
         record("team-a", "release.unsettled", "serving-a/chat", applied + mapOf("attempt" to UUID.randomUUID()), member)
         record("team-a", "release.outcome", "serving-b/secret-b", refused + mapOf("attempt" to UUID.randomUUID()), member)
         record("team-a", "release.outcome", "serving-a/chat", applied + mapOf("attempt" to UUID.randomUUID()), member)
-        val (_, body) = read("victor", "/api/v1/tenants/team-a/audit?limit=4")
+        val (_, body) = read("victor", "/api/v1/tenants/team-a/audit?limit=6")
         val shown = body["entries"].map { e -> listOf("action", "actorKind", "actor", "target", "detail").map { e[it].textValue() } }
         assertThat(shown).containsExactly(
             listOf("release.outcome", "MEMBER", "service account deployer", "chat", "Release v12: applied."),
             listOf("release.outcome", "MEMBER", "service account deployer", null, "Release: refused, and nothing was changed."),
-            listOf("usage.settle", "ADMINISTRATOR", null, null, "Added 1.25 USD for 2026-11-01T00:00Z to 2026-11-02T00:00Z."),
+            listOf("budget.set", "ADMINISTRATOR", null, null, "Set the monthly budget to 500.50 USD."),
+            listOf("budget.set", "ADMINISTRATOR", null, null, "Took the monthly budget away."),
+            listOf("usage.settle", "ADMINISTRATOR", null, null,"Added 1.25 USD for 2026-11-01T00:00Z to 2026-11-02T00:00Z."),
             listOf("key.issue", "ADMINISTRATOR", null, "key-1", "For inference."),
         )
         assertThat(body["entries"][0].fieldNames().asSequence().toList())

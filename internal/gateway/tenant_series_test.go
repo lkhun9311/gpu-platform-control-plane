@@ -246,7 +246,7 @@ func TestIdleTenantsLeaveNoLimiterBehind(t *testing.T) {
 // Mutations that turn this red: forget a budget that is not full, or forget one whose withheld lines are untold.
 func TestTheLineBudgetForgetsOnlyFullBudgetsWithNothingUntold(t *testing.T) {
 	clock := &fakeClock{at: time.Unix(1_800_000_000, 0)}
-	b := &lineBudget{out: slog.New(slog.DiscardHandler), noticeEvery: time.Hour, byTenant: map[string]*tenantLines{}, now: clock.now}
+	b := &lineBudget{out: &numberedLines{out: slog.New(slog.DiscardHandler)}, noticeEvery: time.Hour, byTenant: map[string]*tenantLines{}, now: clock.now}
 	for i := range requestBurst {
 		if !b.take("drained") {
 			t.Fatalf("request %d of the burst had no room", i)

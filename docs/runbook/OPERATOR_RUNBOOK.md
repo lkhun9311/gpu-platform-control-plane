@@ -507,6 +507,34 @@ The control API has not read this gateway's usage ledger for over two minutes.
 Check the control API's Pod, its usage token and its path to the gateway's metrics port.
 No row is lost while the gateway keeps its ledger volume; do not delete the gateway Pod until a read succeeds.
 
+#### GatewayLogLinesMissing
+
+The numbers of a gateway's request lines have a hole in the log store, so lines were written and are not there.
+`platformctl log-check -logs-url URL -logs-credentials FILE` names each hole with its two ends.
+Look at the collector on that gateway's node for a restart at that time, and at the store for an outage.
+Lines that are still in the node's log file come back with a new collector Pod, which reads the files from the start: `kubectl -n incident-logs delete pod <collector>`.
+Lines that the kubelet has rotated away are gone, and the usage ledger still has the requests that reached a backend.
+The alert ends when the hole leaves the ten minutes that are looked at, and `platformctl incident` goes on naming it.
+
+#### GatewayLogSilent
+
+A gateway's lines stopped in the store and the process never said that it ended.
+Check in this order: its node is Ready, the collector Pod on that node runs, and the gateway's container was not killed.
+A gateway whose drain ran out of time does not say it either, and its log then has `end the request log` with the number of requests it left.
+While the gateway still runs its lines wait in the node's log file, so bring the collector back before the kubelet rotates that file twice.
+
+#### GatewayLogNotChecked
+
+The log check has had no answer from the log store for over a minute.
+Check the `log-store` Pod and its volume; the log check's own log has the error.
+Collectors hold their lines back meanwhile, and a line is lost only where its file is rotated away or its Pod deleted first.
+
+#### GatewayLogNotStored
+
+A gateway writes request lines and the log check knows no stored line of it.
+Check that a collector Pod runs on that gateway's node, that the `log-check` Pod runs, and that the gateway's namespace is among the collector's paths.
+Where nothing is meant to collect these lines, turn `--request-log` off.
+
 ### 8.7 Lost and late streams
 
 A streamed answer sends its 200 before it can fail, so these alerts read `gpuaas_gateway_stream_outcomes_total{tenant,model,outcome}` and not status codes.

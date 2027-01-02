@@ -415,3 +415,98 @@ tests:
               summary: "Nobody reads the usage ledger of gateway gateway-0"
               description: "The control API has not read this gateway's usage, so invoices wait. Rows are kept in the gateway's ledger until read."
               runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewayusagenotcollected
+
+  # Lost lines of gateway-0 from 2m until they leave the window at 12m, beside a healthy gateway-1 and a blip of one
+  # evaluation on gateway-2.
+  - interval: 15s
+    input_series:
+      - series: 'gpuaas_log_check_lines_missing{namespace="gw", pod="gateway-0"}'
+        values: '0x7 7x39 0x20'
+      - series: 'gpuaas_log_check_lines_missing{namespace="gw", pod="gateway-1"}'
+        values: '0x67'
+      - series: 'gpuaas_log_check_lines_missing{namespace="gw", pod="gateway-2"}'
+        values: '0x7 5x2 0x56'
+    alert_rule_test:
+      - eval_time: 2m30s
+        alertname: GatewayLogLinesMissing
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: GatewayLogLinesMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: gw, pod: gateway-0}
+            exp_annotations:
+              summary: "Request log lines of gateway gateway-0 are missing from the log store"
+              description: "At least 7 lines that it wrote in the last minutes are not stored, so an incident report over that time is incomplete."
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewayloglinesmissing
+      - eval_time: 13m
+        alertname: GatewayLogLinesMissing
+        exp_alerts: []
+
+  # gateway-0 goes silent at 2m and is back at 6m; gateway-1 never does.
+  - interval: 15s
+    input_series:
+      - series: 'gpuaas_log_check_silent{namespace="gw", pod="gateway-0"}'
+        values: '0x7 1x15 0x20'
+      - series: 'gpuaas_log_check_silent{namespace="gw", pod="gateway-1"}'
+        values: '0x43'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: GatewayLogSilent
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: GatewayLogSilent
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: gw, pod: gateway-0}
+            exp_annotations:
+              summary: "The log of gateway gateway-0 stopped without saying that it ended"
+              description: "Its collector stopped, its node is gone or its process was killed, and what it wrote since is not stored."
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaylogsilent
+      - eval_time: 7m
+        alertname: GatewayLogSilent
+        exp_alerts: []
+
+  # The store answers every 15 s until 2m, and again from 6m on.
+  - interval: 15s
+    input_series:
+      - series: 'gpuaas_log_check_last_success_timestamp_seconds{pod="log-check-0"}'
+        values: '0+15x8 120x15 360+15x20'
+    alert_rule_test:
+      - eval_time: 2m30s
+        alertname: GatewayLogNotChecked
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: GatewayLogNotChecked
+        exp_alerts:
+          - exp_labels: {severity: warning, pod: log-check-0}
+            exp_annotations:
+              summary: "The log store does not answer"
+              description: "Lines wait on their nodes and are lost where the kubelet rotates or deletes the file first."
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaylognotchecked
+      - eval_time: 7m
+        alertname: GatewayLogNotChecked
+        exp_alerts: []
+
+  # gateway-0 is stored from its second minute on, and nothing of gateway-1 ever is; a gateway without request lines has
+  # no such series and stays quiet.
+  - interval: 15s
+    input_series:
+      - series: 'gpuaas_gateway_request_log_lines_total{namespace="gw", pod="gateway-0", container="gateway"}'
+        values: '1+5x40'
+      - series: 'gpuaas_gateway_request_log_lines_total{namespace="gw", pod="gateway-1", container="gateway"}'
+        values: '1+5x40'
+      - series: 'gpuaas_gateway_requests_total{namespace="gw", pod="gateway-2", container="gateway"}'
+        values: '1+5x40'
+      - series: 'gpuaas_log_check_newest_line_timestamp_seconds{namespace="gw", pod="gateway-0", container="log-check"}'
+        values: '_x7 100+15x32'
+    alert_rule_test:
+      - eval_time: 2m30s
+        alertname: GatewayLogNotStored
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: GatewayLogNotStored
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: gw, pod: gateway-1, container: gateway}
+            exp_annotations:
+              summary: "Gateway gateway-1 writes request lines and the log store is not known to hold any"
+              description: "No collector runs on its node, the log check does not run, or --request-log is on with nothing that collects it."
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaylognotstored

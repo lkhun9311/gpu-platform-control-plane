@@ -1,0 +1,170 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package console
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/incident"
+)
+
+const panelPath = tenantsPath + "/team-a/usage/panel"
+
+// panelStates is which parts of an answer came from a source that answered, and which values are there.
+func panelStates(p usagePanel) map[string][2]bool {
+	return map[string][2]bool{
+		"quota":      {p.Limits.Source.State == incident.Answered, p.Limits.Value != nil},
+		"prometheus": {p.Rate.Source.State == incident.Answered, p.Rate.Value != nil},
+		"budget":     {p.Budget.Source.State == incident.Answered, p.Budget.Value != nil},
+		"billing":    {p.Charged.Source.State == incident.Answered, p.Charged.Value != nil},
+		"usage":      {p.Tokens.Source.State == incident.Answered, p.Tokens.Value != nil},
+	}
+}
+
+// Mutations that turn it red: ask billing for another month than the control API; read the budget into a float.
+func TestTheUsagePanelHoldsEachSourcesFigures(t *testing.T) {
+	r, s := recordRig(t)
+	r.clock = time.Until(time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC))
+	r.signIn(tenantUser)
+	_, body := r.do(http.MethodGet, panelPath, nil)
+	var got map[string]any
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]any
+	fine := `"source":{"state":"` + incident.Answered + `"}`
+	if err := json.Unmarshal([]byte(`{"tenant":"team-a","from":"2026-12-01T00:00:00Z","to":"2027-01-01T00:00:00Z",
+		"limits":{`+fine+`,"value":{"state":"ACTIVE","gpuLimit":8,"gpusUsed":5,"requestsPerMinute":60,"burst":10,"maxOutputTokens":null,"maxOpenRequests":4,"message":null,"notReported":[]}},
+		"requestRate":{`+fine+`,"value":{"perMinute":42.5,"windowSeconds":120,"countedApart":false}},
+		"budget":{`+fine+`,"value":{"monthlyUsd":"500.50"}},
+		"charged":{`+fine+`,"value":{"chargedUsd":"401.20","invoices":24,"notCounted":1,"through":"2026-12-25T00:00:00Z"}},
+		"tokens":{`+fine+`,"value":{"requests":5,"inputTokens":1160,"outputTokens":90,"cache":{"reportingRows":2,"silentRows":3,"inputTokens":160,"cachedTokens":64}}}}`), &want); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := json.Marshal(got)
+	b, _ := json.Marshal(want)
+	if string(a) != string(b) {
+		t.Errorf("the panel is\n%s, want\n%s", a, b)
+	}
+	month := "?from=2026-12-01T00%3A00%3A00Z&to=2027-01-01T00%3A00%3A00Z"
+	asked := strings.Join(s.seen, "\n")
+	for _, one := range []string{tenantsPath + "/team-a/usage" + month, "/invoices/team-a/charged" + month} {
+		if !strings.Contains(asked, one) {
+			t.Errorf("%s was not asked: %s", one, asked)
+		}
+	}
+	query, _ := url.QueryUnescape(asked)
+	if one := rateScrapes("gw", "team-a"); !strings.Contains(query, one) {
+		t.Errorf("the rate's query is not %s: %s", one, query)
+	}
+}
+
+// Mutation that turns it red: take a limit that the answer does not hold for one that the policy does not set.
+func TestALimitThatTheControlAPIDoesNotKnowIsNotReported(t *testing.T) {
+	r, s := recordRig(t)
+	r.signIn(tenantUser)
+	for answer, want := range map[string][]string{
+		`{"state":"ACTIVE","gpuLimit":8}`:                                               {"maxOutputTokens", "maxOpenRequests"},
+		`{"state":"ACTIVE","gpuLimit":8,"maxOpenRequests":null}`:                        {"maxOutputTokens"},
+		`{"state":"ACTIVE","gpuLimit":8,"maxOutputTokens":null,"maxOpenRequests":null}`: {},
+	} {
+		s.answers[tenantsPath+"/team-a/quota"] = says(answer)
+		got := get[usagePanel](r, panelPath).Limits.Value
+		if got == nil || *got.GPULimit != 8 || !slices.Equal(got.NotReported, want) || got.NotReported == nil {
+			t.Errorf("%s: the limits are %+v, want %v not reported", answer, got, want)
+		}
+	}
+}
+
+// Mutations that turn it red: answer the whole panel with a part's fault; give a missing part an empty value.
+func TestASourceOfThePanelThatIsDownTakesNoOtherWithIt(t *testing.T) {
+	sources := map[string]string{
+		"quota": tenantsPath + "/team-a/quota", "budget": tenantsPath + "/team-a/budget", "usage": tenantsPath + "/team-a/usage",
+		"billing": "/invoices/team-a/charged", "prometheus": prometheusQueryPath,
+	}
+	r, s := recordRig(t)
+	r.signIn(tenantUser)
+	for name, path := range sources {
+		whole := s.answers[path]
+		for how, answer := range map[string]http.HandlerFunc{
+			"failing":  func(w http.ResponseWriter, _ *http.Request) { http.Error(w, planted, http.StatusInternalServerError) },
+			"absent":   func(w http.ResponseWriter, _ *http.Request) { http.Error(w, planted, http.StatusNotFound) },
+			"nonsense": says(planted),
+			"another":  says(`["` + planted + `"]`),
+		} {
+			s.answers[path] = answer
+			res, body := r.do(http.MethodGet, panelPath, nil)
+			var got usagePanel
+			if err := json.Unmarshal([]byte(body), &got); err != nil || res.StatusCode != http.StatusOK || strings.Contains(body, planted) {
+				t.Fatalf("%s %s: answered %d %s", name, how, res.StatusCode, body)
+			}
+			for part, state := range panelStates(got) {
+				if want := part != name; state != [2]bool{want, want} {
+					t.Errorf("%s %s: %s answered %v and has a value %v", name, how, part, state[0], state[1])
+				}
+			}
+		}
+		s.answers[path] = whole
+	}
+	// Another tenant's figures under this tenant's path are a wrong answer.
+	for name, path := range map[string]string{"budget": sources["budget"], "usage": sources["usage"], "billing": sources["billing"]} {
+		whole := s.answers[path]
+		s.answers[path] = says(`{"tenant":"team-b","monthlyUsd":1,"chargedUsd":"1","totals":{"requests":1},"cachedInput":{}}`)
+		if got := panelStates(get[usagePanel](r, panelPath)); got[name] != [2]bool{} {
+			t.Errorf("%s took another tenant's answer: %v", name, got)
+		}
+		s.answers[path] = whole
+	}
+}
+
+// Mutations that turn it red: read an empty answer of Prometheus as 0; read a budget or a charge that is null as "0".
+func TestWhatNoSourceReportedIsNullInThePanel(t *testing.T) {
+	r, s := recordRig(t)
+	r.signIn(tenantUser)
+	s.answers[prometheusQueryPath] = says(`{"status":"success","data":{"resultType":"matrix","result":[]}}`)
+	s.answers[tenantsPath+"/team-a/budget"] = says(`{"tenant":"team-a","monthlyUsd":null,"setAt":null}`)
+	s.answers["/invoices/team-a/charged"] = says(`{"tenant":"team-a","chargedUsd":null,"invoices":0,"notCounted":0,"through":null}`)
+	s.answers[tenantsPath+"/team-a/usage"] = says(`{"tenant":"team-a","totals":{"requests":1,"inputTokens":9,"outputTokens":1},"cachedInput":{"reportingRows":0,"silentRows":1,"inputTokens":null,"cachedTokens":null}}`)
+	got := get[usagePanel](r, panelPath)
+	for part, state := range panelStates(got) {
+		if state != [2]bool{true, true} {
+			t.Fatalf("%s is %v", part, state)
+		}
+	}
+	if got.Rate.Value.PerMinute != nil || got.Budget.Value.MonthlyUSD != nil || got.Charged.Value.ChargedUSD != nil ||
+		got.Tokens.Value.Cache.InputTokens != nil || got.Tokens.Value.Cache.CachedTokens != nil {
+		t.Errorf("something nobody reported has a value: %+v", got)
+	}
+}
+
+// Mutation that turns it red: show a refusal of the control API as a part that did not answer.
+func TestARefusalOfTheControlAPIIsTheWholePanels(t *testing.T) {
+	r, s := recordRig(t)
+	r.signIn(tenantUser)
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		s.answers[tenantsPath+"/team-a/budget"] = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }
+		if got := r.status(panelPath); got != status {
+			t.Errorf("the control API answered %d and the panel %d", status, got)
+		}
+	}
+}

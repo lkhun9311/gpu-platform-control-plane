@@ -101,6 +101,7 @@ class TenantAnswersTest : PostgresTest() {
         Route("GET /api/v1/tenants/{tenant}/training-jobs"),
         Route("GET /api/v1/tenants/{tenant}/queues"),
         Route("GET /api/v1/tenants/{tenant}/quota"),
+        Route("GET /api/v1/tenants/{tenant}/budget"),
     )
 
     @BeforeEach
@@ -150,7 +151,7 @@ class TenantAnswersTest : PostgresTest() {
         )
         `when`(compute.quota("team-a")).thenReturn(
             TenantComputeQuery.TenantQuota(
-                TenantComputeQuery.QuotaState.ACTIVE, 2, 1, TenantComputeQuery.UsedFrom.NAMESPACE, null, null, null,
+                TenantComputeQuery.QuotaState.ACTIVE, 2, 1, TenantComputeQuery.UsedFrom.NAMESPACE, null, null, null, null, null,
             ),
         )
     }
@@ -222,7 +223,7 @@ class TenantAnswersTest : PostgresTest() {
         val key = setOf("id", "tenantId", "keyPrefix", "scopes", "version", "status", "createdAt", "revokedAt")
         val entry = setOf(
             "entryId", "tenant", "model", "status", "outcome", "cutShort", "accuracy", "inputTokens", "outputTokens",
-            "costUsd", "startedAt", "endedAt", "traceId",
+            "costUsd", "startedAt", "endedAt", "traceId", "cachedInputTokens",
         )
         val settlement = setOf("tenant", "from", "to", "uncountedRequests", "adjustment", "unit", "settledAt")
         data class Case(val route: String, val at: String, val own: Set<String>, val platform: Set<String>)
@@ -246,6 +247,29 @@ class TenantAnswersTest : PostgresTest() {
             }
             assertThat(read("root", route).at(c.at).names()).describedAs("%s%s as root", c.route, c.at).isEqualTo(c.own + c.platform)
         }
+    }
+
+    /** Mutation that turns this red: read a row without the count as 0. */
+    @Test
+    fun `a cached count the engine did not send is null and a miss is 0`() {
+        fun cached(rid: String, count: Long?) = with(row(rid, "team-a")) {
+            GatewayLedger.Row(
+                seq, entryId, requestId, tenant, model, status, outcome, cutShort, accuracy, inputTokens, outputTokens,
+                contentEvents, costUSD, priceSource, startedAt, endedAt, traceId, count,
+            )
+        }
+        val usage = Route("GET /api/v1/tenants/{tenant}/usage", window)
+        val before = read("alice", usage)["cachedInput"]
+        assertThat(before.names()).containsExactlyInAnyOrder("reportingRows", "silentRows", "inputTokens", "cachedTokens")
+        val ids = listOf(null, 0L, 4L).associateBy { "cached-$it-" + UUID.randomUUID() }
+        ledger.append(SOURCE, "L", ids.map { (rid, count) -> cached(rid, count) })
+        for ((rid, count) in ids) {
+            val entry = read("alice", Route("GET /api/v1/tenants/{tenant}/usage/requests", mapOf("requestId" to rid))).at("/entries/0")
+            assertThat(entry["cachedInputTokens"].let { if (it.isNull) null else it.asLong() }).describedAs(rid).isEqualTo(count)
+        }
+        val after = read("alice", usage)["cachedInput"]
+        fun grew(name: String) = after[name].asLong() - before[name].asLong(0)
+        assertThat(listOf("reportingRows", "silentRows", "inputTokens", "cachedTokens").map(::grew)).containsExactly(2L, 1L, 10L, 4L)
     }
 
     /** Mutation that turns this red: leave the tenant out of the ledger's query. */

@@ -20,6 +20,7 @@ import io.github.lkhun9311.gpuaas.controlapi.usage.UsageService
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageSettlementService
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageSourceService
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageSources
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.CachedInputQuery
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.SettleUsageUseCase.Decision
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.Settlements
@@ -73,6 +74,7 @@ class UsageSourcesTest : PostgresTest() {
     @Autowired lateinit var appender: UsagePageAppender
     @Autowired lateinit var reader: UsageRecordReader
     @Autowired lateinit var audit: AuditLog
+    @Autowired lateinit var cached: CachedInputQuery
     @TempDir lateinit var tmp: Path
 
     private val root = Caller("root", null, Role.ADMIN, null)
@@ -130,7 +132,7 @@ class UsageSourcesTest : PostgresTest() {
             }
         }
         val puller = UsagePuller(props, sources, client, ledger, marks, appender)
-        val usage = UsageService(tenants, ledger, puller, client, sources, reader, marks, settlements)
+        val usage = UsageService(tenants, ledger, puller, client, sources, reader, marks, settlements, cached)
         val settling = UsageSettlementService(tenants, marks, settlements, audit, sources)
         private val service = UsageSourceService(sources, registry, audit)
 
@@ -358,7 +360,7 @@ class UsageSourcesTest : PostgresTest() {
                 marks.ingestedThrough(sources)
             }
         }
-        val target = UsageService(tenants, ledger, api.puller, api.client, api.sources, reader, racing, settlements)
+        val target = UsageService(tenants, ledger, api.puller, api.client, api.sources, reader, racing, settlements, cached)
         val usage = ProxyFactory(target).apply {
             addAdvice(TransactionInterceptor(tx.transactionManager!!, AnnotationTransactionAttributeSource()))
         }.proxy as TenantUsageQuery

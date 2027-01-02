@@ -249,7 +249,7 @@ func (s *Server) alarms(ctx context.Context, _ session, r *http.Request) (any, *
 	out := alarmsAnswer{Source: answered(""), Alarms: []alarm{}}
 	var rules prometheusRules
 	err := s.readWhole(ctx, incident.Endpoint{URL: s.cfg.PrometheusURL}, "/api/v1/rules", url.Values{"type": {"alert"}}, &rules)
-	if err == nil && (rules.Status != "success" || rules.Data == nil) {
+	if err == nil && (rules.Status != prometheusSuccess || rules.Data == nil) {
 		err = errNotPrometheus
 	}
 	if err != nil {
@@ -555,7 +555,7 @@ func (s *Server) readMatrix(ctx context.Context, query string, from, to time.Tim
 	if err != nil {
 		return nil, err
 	}
-	if m.Status != "success" || m.Data == nil || m.Data.ResultType != "matrix" {
+	if m.Status != prometheusSuccess || m.Data == nil || m.Data.ResultType != "matrix" {
 		return nil, errNotPrometheus
 	}
 	out := make([]matrixLine, 0, len(m.Data.Result))

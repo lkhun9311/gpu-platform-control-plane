@@ -145,6 +145,8 @@ export interface RequestRecord {
   // Null when the engine did not report them, which is not zero tokens.
   inputTokens: number | null;
   outputTokens: number | null;
+  // How many of the input tokens came from the prefix cache; null when the engine did not say, which is not a miss.
+  cachedInputTokens: number | null;
   // Null when the model had no price or the tokens are not known.
   costUSD: number | null;
   startedAt: string;

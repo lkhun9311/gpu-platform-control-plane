@@ -17,6 +17,7 @@ The design and the alternatives weighed are in `docs/superpowers/specs/2026-12-1
 | Reconciliation with `GetTenantUsage`: RECONCILED, or MISMATCH and the job fails; INCOMPLETE, invoice left OPEN and the job fails, while the control API's `ingested_through` is before the window's end or a line has no engine token count; SETTLED when an administrator's decision covers both | `RateUsageJobConfig.reconcileInvoice` |
 | Read-only REST `GET /invoices/{tenant}?window=<from>/<to>`, HTTP Basic | `web/` |
 | Read-only REST `GET /invoices/{tenant}/windows`: which windows have an invoice, newest first and at most 200 | `web/` |
+| Read-only REST `GET /invoices/{tenant}/charged?from=&to=`: the sum of `totalUsd` over the final invoices wholly in the period, null without one, and how many invoices of it are not in the sum | `web/` |
 | Instance-time cost of paid GPU sessions from recorded Spot price history | `infracost/InstanceTime.kt`, `infracost/aws/SessionEvidence.kt` |
 | Allocation of a shared GPU's cost by reserved GPU-seconds | `infracost/Allocation.kt` |
 | Estimate against the authoritative bill, with a JSON-file stub | `infracost/ActualCost.kt` |
@@ -183,7 +184,7 @@ Each command below is the one a workflow job runs, from the directory shown.
 
 ## Tests
 
-119 tests: `GpuInvoiceTest` (12, GPU lines, refusals and frozen rows against Postgres), `GpuRatingTest` (8, the rating rules), `GpuMeterContractTest` (4, the operator's golden page and the HTTP source), `MissedDayCatchUpTest` (13, a night that never ran and the billing start day), `SettledWindowTest` (7, a window closed by an administrator's decision), `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (17), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
-`InvoiceApiTest` (9), `InvoiceSnapshotTest` (1, one answer from one database snapshot), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
+121 tests: `GpuInvoiceTest` (12, GPU lines, refusals and frozen rows against Postgres), `GpuRatingTest` (8, the rating rules), `GpuMeterContractTest` (4, the operator's golden page and the HTTP source), `MissedDayCatchUpTest` (13, a night that never ran and the billing start day), `SettledWindowTest` (7, a window closed by an administrator's decision), `ControlApiChannelTest` (9, the channel against a real TLS port), `RateUsageJobTest` (17), `OpenWindowRecoveryTest` (10), `MoneyTest` (8), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
+`InvoiceApiTest` (11), `InvoiceSnapshotTest` (1, one answer from one database snapshot), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
 `StaleAfterDeadlineTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.

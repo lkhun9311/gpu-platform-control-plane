@@ -569,8 +569,9 @@ func main() {
 	s.ReportBackendState(admissionReportBackendState)
 	s.EnforceBenchmarkProfile(enforceBenchmarkProfile)
 	s.BindPriority(bindPriority)
+	var requestLogExit []exitStep
 	if requestLog {
-		s.LogRequests(os.Stderr)
+		requestLogExit = []exitStep{{name: "end the request log", run: s.LogRequests(os.Stderr)}}
 	}
 	if requestRecordPath != "" {
 		rec, err := gateway.OpenRequestRecorder(requestRecordPath)
@@ -647,7 +648,8 @@ func main() {
 	exitCtx, cancel := context.WithTimeout(logr.NewContext(context.Background(), log), exitBudget)
 	// Traces are flushed after the drain, so the spans of requests that finished during it are exported too.
 	// The usage ledger's steps come ahead of the trace flush: what a tenant consumed is a record, a trace is diagnosis, and the record gets the budget first.
-	runExitSteps(exitCtx, append(usageExit, exitStep{name: "flush traces", run: shutdownTracing})...)
+	// The request log ends last, so requests the drain cut have had the longest time to write their last lines.
+	runExitSteps(exitCtx, append(append(usageExit, exitStep{name: "flush traces", run: shutdownTracing}), requestLogExit...)...)
 	cancel()
 	if serveErr != nil {
 		log.Error(serveErr, "serving stopped")

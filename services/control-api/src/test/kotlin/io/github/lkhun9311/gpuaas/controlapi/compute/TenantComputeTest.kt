@@ -128,13 +128,13 @@ class TenantComputeTest : PostgresTest() {
     )
 
     /** Fills team-a's policy in and answers it. */
-    private fun policy(training: Boolean, phase: String = "Synced"): GenericKubernetesResource {
+    private fun policy(training: Boolean, phase: String = "Synced", caps: Map<String, Int> = mapOf()): GenericKubernetesResource {
         val policies = client.genericKubernetesResources(GPU_QUOTA_POLICIES)
         val p = policies.withName("team-a").get()
         p.additionalProperties["spec"] = mapOf(
             "tenant" to "team-a", "targetNamespace" to "space-a", "trainingQuota" to training,
             "limits" to mapOf("gpuCount" to 8), "rateLimit" to mapOf("requestsPerMinute" to 60, "burst" to 10),
-        )
+        ) + caps
         p.additionalProperties["status"] = mapOf("phase" to phase, "conditions" to listOf(mapOf("type" to "Synced", "status" to "False", "reason" to HIDDEN, "message" to HIDDEN)))
         return policies.resource(p).update()
     }
@@ -235,6 +235,11 @@ class TenantComputeTest : PostgresTest() {
         val serving = read("quota").second
         assertThat(serving["gpusUsed"].asInt() to serving["usedFrom"].asText()).isEqualTo(5 to "NAMESPACE")
         assertThat(serving["requestsPerMinute"].asInt() to serving["burst"].asInt()).isEqualTo(60 to 10)
+        // A cap nobody set is null, and so is one of zero, which the gateway reads as none.
+        assertThat(serving["maxOutputTokens"].isNull && serving["maxOpenRequests"].isNull).isTrue()
+        policy(training = false, caps = mapOf("maxOutputTokens" to 0, "maxOpenRequests" to 4))
+        val capped = read("quota").second
+        assertThat(capped["maxOutputTokens"].isNull to capped["maxOpenRequests"].asInt()).isEqualTo(true to 4)
 
         policy(training = true)
         queue("gpu-team-a", "space-a", "True", used = "7", owner = policy)

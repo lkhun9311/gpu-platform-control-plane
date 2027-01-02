@@ -52,6 +52,8 @@ public interface TenantCompute {
      * @param gpusUsed by what counts them, or null when that has not counted yet
      * @param fromQueue whether the training queue counts them and not the namespace
      * @param requestsPerMinute null when the policy sets no rate, and burst with it
+     * @param maxOutputTokens null when the policy sets no such cap, and maxOpenRequests likewise
      */
-    record Quota(String phase, int gpuLimit, Long gpusUsed, boolean fromQueue, Integer requestsPerMinute, Integer burst) {}
+    record Quota(String phase, int gpuLimit, Long gpusUsed, boolean fromQueue, Integer requestsPerMinute, Integer burst,
+            Integer maxOutputTokens, Integer maxOpenRequests) {}
 }

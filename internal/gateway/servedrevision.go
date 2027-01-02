@@ -210,6 +210,7 @@ func (s *Server) servedCheckAllowed(ctx context.Context, w http.ResponseWriter, 
 		writeJSONError(w, http.StatusTooManyRequests, http.StatusText(http.StatusTooManyRequests))
 		return false
 	}
+	rateAdmitted.WithLabelValues(tenant).Inc()
 	return true
 }
 

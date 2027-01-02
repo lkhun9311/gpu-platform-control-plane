@@ -54,6 +54,127 @@ const (
 	LogLeftOut  = "lines_left_out"
 )
 
+// What makes a lost request line visible in the store, without the process that wrote it or its Pod.
+//
+// Every request line carries its writer, one random ID for each process, and its number, which counts from one without a
+// break, so a number that is missing between two stored ones is a line that was lost.
+// A number cannot show what is missing after the last stored one, so a process also writes a mark at a fixed interval, and
+// says when it ends: a writer that went quiet without saying so has lines that may be missing.
+const (
+	LogWriter = "log_writer"
+	LogLineNo = "line_no"
+	LogOpened = "request log opened"
+	LogMark   = "request log mark"
+	LogClosed = "request log closed"
+	// LogMarkEvery is how long a living process stays without a line at most.
+	LogMarkEvery = 10 * time.Second
+)
+
+// numberedLines writes every request line of this process, each with the writer and the next number.
+type numberedLines struct {
+	mu     sync.Mutex
+	out    *slog.Logger
+	n      int64
+	closed bool
+	mark   *time.Timer
+	// open counts the requests that may still write a line.
+	open int
+	// owed writes the lines that somebody still has to write before the last one; nil when nobody has.
+	owed func()
+}
+
+var requestLogLines = promauto.With(metrics.Registry).NewCounterVec(prometheus.CounterOpts{
+	Name: metricPrefix + "request_log_lines_total",
+	Help: "Request log lines this process wrote; the series exists only with --request-log, and the log store must hold a line of every Pod that has it.",
+}, nil)
+
+// write holds the lock over the write itself, so the lines are in the file in the order of their numbers.
+func (l *numberedLines) write(msg string, attrs ...slog.Attr) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.locked(msg, attrs...)
+}
+
+func (l *numberedLines) locked(msg string, attrs ...slog.Attr) {
+	l.n++
+	requestLogLines.WithLabelValues().Inc()
+	l.out.LogAttrs(context.Background(), slog.LevelInfo, msg, append(attrs, slog.Int64(LogLineNo, l.n))...)
+}
+
+// say writes msg now and a mark after every interval from then on, until close.
+func (l *numberedLines) say(msg string, every time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return
+	}
+	l.locked(msg)
+	l.mark = time.AfterFunc(every, func() { l.say(LogMark, every) })
+}
+
+// enter counts a request that will write lines, until leave.
+// It refuses one after the last line, because what such a request wrote would come after the end that a reader trusts.
+func (l *numberedLines) enter() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return false
+	}
+	l.open++
+	return true
+}
+
+func (l *numberedLines) leave() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.open--
+}
+
+// close waits until no request is open and says that no line is expected after this one.
+//
+// A drain that ran out of time leaves handlers that were cut but have not returned.
+// The last line of one can come after the end or never, and a reader who sees the end does not look for it.
+// So when ctx ends first the end is not written, and the store shows a process that went quiet.
+func (l *numberedLines) close(ctx context.Context) error {
+	for {
+		open := l.end()
+		if open == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%d requests may still write a line, so the request log does not say that it ended", open)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// end writes what is still owed and then the last line if no request is open, and returns how many are.
+func (l *numberedLines) end() int {
+	if open, closed := l.state(); open > 0 || closed {
+		return open
+	}
+	// It writes lines, so it cannot run under the lock, and a request can come in meanwhile.
+	if l.owed != nil {
+		l.owed()
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.open > 0 || l.closed {
+		return l.open
+	}
+	l.closed = true
+	l.mark.Stop()
+	l.locked(LogClosed)
+	return 0
+}
+
+func (l *numberedLines) state() (open int, closed bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.open, l.closed
+}
+
 // plainRequestID is long enough for a UUID, a trace ID and a prefix with a counter, and too short for a text or a JWT.
 var plainRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
@@ -95,7 +216,7 @@ func LedgerRequestID(id string) string {
 // The identifiers go on every line whether or not the request lines are on.
 // No method takes the request, its headers or its body, so a credential or a prompt has no way into a line.
 type requestLog struct {
-	out     *slog.Logger
+	out     *numberedLines
 	budget  *lineBudget
 	rs      *requestSpan
 	began   time.Time
@@ -133,7 +254,7 @@ var requestLinesWithheld = promauto.With(metrics.Registry).NewCounter(prometheus
 // Each tenant has its own, so one tenant's refusals never withhold another's lines.
 // It holds an entry for each tenant whose budget is not full or whose withheld lines are not all told, and forgets the rest.
 type lineBudget struct {
-	out         *slog.Logger
+	out         *numberedLines
 	noticeEvery time.Duration
 	mu          sync.Mutex
 	byTenant    map[string]*tenantLines
@@ -141,6 +262,8 @@ type lineBudget struct {
 	swept time.Time
 	// now is the clock; nil is the wall clock.
 	now func() time.Time
+	// settled says that the process is ending, so a notice is written at once and none is left for later.
+	settled bool
 }
 
 // clock reads now, or the wall clock when a test set none.
@@ -224,7 +347,7 @@ func (b *lineBudget) withhold(tenant string, n int) {
 	defer b.mu.Unlock()
 	t := b.of(tenant)
 	t.untold += n
-	if !t.telling {
+	if !t.telling || b.settled {
 		b.tell(tenant, t)
 	}
 }
@@ -235,7 +358,7 @@ func (b *lineBudget) tell(tenant string, t *tenantLines) {
 	if !t.telling {
 		return
 	}
-	b.out.LogAttrs(context.Background(), slog.LevelInfo, LogWithheld, slog.String(LogTenant, tenant), slog.Int(LogLeftOut, t.untold))
+	b.out.write(LogWithheld, slog.String(LogTenant, tenant), slog.Int(LogLeftOut, t.untold))
 	t.untold = 0
 	time.AfterFunc(b.noticeEvery, func() {
 		b.mu.Lock()
@@ -244,14 +367,28 @@ func (b *lineBudget) tell(tenant string, t *tenantLines) {
 	})
 }
 
+// settle writes the notices that wait for their interval, because none may come after the line that ends the log.
+// A timer that is still running finds nothing left to tell.
+func (b *lineBudget) settle() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.settled = true
+	for tenant, t := range b.byTenant {
+		b.tell(tenant, t)
+	}
+}
+
 // LogRequests writes three lines per request to w: accepted, handed to a backend, finished.
 //
 // They do not go through the process logger, because that one samples repeated messages above a hundred a second, and
 // a dropped line would read as a request that never came.
 //
 // Lines of requests that ask no backend are the exception: they are bounded, and a line says how many were left out.
-func (s *Server) LogRequests(w io.Writer) {
-	s.requestLines = slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+//
+// The function it returns waits for the requests that are open and writes the last line.
+// A process that ends without that line looks, in the store, like one whose last lines were lost.
+func (s *Server) LogRequests(w io.Writer) func(context.Context) error {
+	out := slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 		// The names and the lower-case level the process logger's JSON encoder uses, so the store holds one shape.
 		if len(groups) == 0 && a.Key == slog.TimeKey {
 			return slog.String("ts", a.Value.Time().UTC().Format(time.RFC3339Nano))
@@ -260,8 +397,12 @@ func (s *Server) LogRequests(w io.Writer) {
 			return slog.String("level", "info")
 		}
 		return a
-	}}))
+	}})).With(LogWriter, newRequestID())
+	s.requestLines = &numberedLines{out: out}
+	s.requestLines.say(LogOpened, LogMarkEvery)
 	s.lineBudget = &lineBudget{out: s.requestLines, noticeEvery: noticeEvery, byTenant: map[string]*tenantLines{}}
+	s.requestLines.owed = s.lineBudget.settle
+	return s.requestLines.close
 }
 
 // startRequestLog begins the request's lines and puts the identifiers on its context's logger.
@@ -326,9 +467,10 @@ func (l *requestLog) outcome(code int, cut string) { l.final, l.cut = code, cut 
 
 // finish writes the last line; it runs on every way out of the handler, a panic included.
 func (l *requestLog) finish() {
-	switch {
-	case l.out == nil:
+	if l.out == nil {
 		return
+	}
+	switch {
 	case l.tenant == "" && !l.budget.take(""):
 		l.budget.withhold("", 1)
 		return
@@ -359,5 +501,5 @@ func (l *requestLog) write(msg string, attrs ...slog.Attr) {
 	all := make([]slog.Attr, 0, 4+len(attrs))
 	all = append(all, slog.String(LogRequestID, l.requestID), slog.String(LogEntryID, l.entryID),
 		slog.String(LogTraceID, l.traceID), slog.String(LogTenant, l.tenant))
-	l.out.LogAttrs(context.Background(), slog.LevelInfo, msg, append(all, attrs...)...)
+	l.out.write(msg, append(all, attrs...)...)
 }

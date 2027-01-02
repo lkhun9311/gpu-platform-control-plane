@@ -1,0 +1,13 @@
+{"cores": 32, "store_memory_limit": "512m", "store": "victoriametrics/victoria-logs@sha256:66f069eca6c23ac2480e4344df62e70875834d90659d54897ab8ab46380ab673", "collector": "otel/opentelemetry-collector-k8s@sha256:c49e88791be4d24dcd04d5d804e314d6339987b8783292bc055f4e3d2b3a07ba"}
+{"backlog_lines": 80000, "store_cpus": "no limit", "repeat": 1, "peak_anon_mib": 454, "killed_for_memory": false, "lines_held": 80000, "seconds": 3.8}
+{"backlog_lines": 80000, "store_cpus": "1", "repeat": 1, "peak_anon_mib": 126, "killed_for_memory": false, "lines_held": 80000, "seconds": 2.8}
+{"backlog_lines": 80000, "store_cpus": "no limit", "repeat": 2, "peak_anon_mib": 494, "killed_for_memory": true, "lines_held": 41005, "seconds": 2.7}
+{"backlog_lines": 80000, "store_cpus": "1", "repeat": 2, "peak_anon_mib": 136, "killed_for_memory": false, "lines_held": 80000, "seconds": 2.7}
+{"backlog_lines": 80000, "store_cpus": "no limit", "repeat": 3, "peak_anon_mib": 490, "killed_for_memory": false, "lines_held": 80000, "seconds": 3.8}
+{"backlog_lines": 80000, "store_cpus": "1", "repeat": 3, "peak_anon_mib": 136, "killed_for_memory": false, "lines_held": 80000, "seconds": 2.8}
+{"backlog_lines": 320000, "store_cpus": "no limit", "repeat": 1, "peak_anon_mib": 506, "killed_for_memory": true, "lines_held": 41084, "seconds": 2.7}
+{"backlog_lines": 320000, "store_cpus": "1", "repeat": 1, "peak_anon_mib": 119, "killed_for_memory": false, "lines_held": 320000, "seconds": 6.9}
+{"backlog_lines": 320000, "store_cpus": "no limit", "repeat": 2, "peak_anon_mib": 509, "killed_for_memory": true, "lines_held": 163218, "seconds": 6.5}
+{"backlog_lines": 320000, "store_cpus": "1", "repeat": 2, "peak_anon_mib": 152, "killed_for_memory": false, "lines_held": 320000, "seconds": 13.5}
+{"backlog_lines": 320000, "store_cpus": "no limit", "repeat": 3, "peak_anon_mib": 500, "killed_for_memory": true, "lines_held": 238183, "seconds": 8.6}
+{"backlog_lines": 320000, "store_cpus": "1", "repeat": 3, "peak_anon_mib": 122, "killed_for_memory": false, "lines_held": 320000, "seconds": 9.2}

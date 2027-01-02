@@ -25,6 +25,7 @@ interface ControlApiRequestUsage {
     accuracy: string;
     inputTokens: number;
     outputTokens: number;
+    cachedInputTokens?: number | null;
     costUsd: number | null;
     startedAt: string;
     endedAt: string;
@@ -46,6 +47,8 @@ function toRequestUsage(u: ControlApiRequestUsage): RequestUsage {
         outcome: e.outcome,
         inputTokens: counted ? e.inputTokens : null,
         outputTokens: counted ? e.outputTokens : null,
+        // A control API from before the count leaves the field out.
+        cachedInputTokens: e.cachedInputTokens ?? null,
         costUSD: e.costUsd,
         startedAt: e.startedAt,
         endedAt: e.endedAt,
