@@ -408,6 +408,31 @@ class MaintenanceReconcilerTest extends PostgresTest {
     }
 
     @Test
+    void r10ADrainDuringWhichTheTaintWasLostIsNotOver() {
+        for (Runnable lost : List.<Runnable>of(() -> cluster.taint("gpu-1", null), () -> cluster.weaken("gpu-1"))) {
+            Maintenance m = request("gpu-1");
+            passes(2);
+            assertThat(now(m).phase()).isEqualTo(Phase.DRAINING);
+            cluster.hook = call -> {
+                if (call.equals("before pods")) {
+                    cluster.hook = c -> {};
+                    lost.run();
+                }
+            };
+            passes(1);
+            assertThat(now(m).phase()).isEqualTo(Phase.DRAINING);
+            passes(1);
+            assertThat(now(m).phase()).isEqualTo(Phase.IN_MAINTENANCE);
+            assertThat(cluster.find("gpu-1").orElseThrow().blockedFor(m.id())).isTrue();
+            service.complete(ROOT, m.id());
+            passes(1);
+            settleTimePasses(m);
+            passes(2);
+            assertThat(now(m).phase()).isEqualTo(Phase.RETURNED);
+        }
+    }
+
+    @Test
     void r11ANodeIsCheckedAsItIsAfterASlowDrainBeforeIt() {
         limit(2);
         Maintenance slow = inMaintenance("gpu-1");

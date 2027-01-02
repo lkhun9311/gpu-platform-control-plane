@@ -149,7 +149,7 @@ A node that already lost its GPUs reports none, so for that one the number has t
 
 | Where | What | Result |
 |---|---|---|
-| Database and a cluster in memory | R1 to R5, R7 to R15, R17, R19 | `MaintenanceReconcilerTest`, 28 tests |
+| Database and a cluster in memory | R1 to R5, R7 to R15, R17, R19 | `MaintenanceReconcilerTest`, 29 tests |
 | The same, 150 random sequences | the service dies or a second replica runs a whole pass at any write | each maintenance ends once and no taint is left |
 | A stand-in for the apiserver | R5, R6, R7 and how its answers are read | `KubernetesNodesTest`, 9 tests |
 | REST | R16 and wrong requests | `NodeMaintenanceApiTest`, 3 tests |

@@ -141,7 +141,8 @@ public class MaintenanceReconciler {
         List<String> left = new ArrayList<>();
         List<Pod> pods = cluster.podsOn(m.nodeName());
         // The Pods are found by the node's name, so the node is read after them: were it another one by now, they could be its own.
-        if (cluster.find(m.nodeName()).filter(n -> n.uid().equals(m.nodeUid())).isEmpty()) {
+        // Without the taint a Pod can have come since the list, so an empty list says nothing then.
+        if (cluster.find(m.nodeName()).filter(n -> n.uid().equals(m.nodeUid()) && n.blockedFor(m.id())).isEmpty()) {
             return false;
         }
         for (Pod p : pods) {
