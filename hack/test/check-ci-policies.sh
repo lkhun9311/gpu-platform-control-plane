@@ -17,10 +17,11 @@ fails=0
 
 # A run in a copy, because terraform console writes beside the module.
 copy_tree() {
+  # The cluster root reads the nodes' script with file(), so terraform refuses a copy of its .tf files alone.
   rm -rf "$1" && mkdir -p "$1/infra/aws/bootstrap/ci-policies" "$1/infra/aws/cluster" "$1/.github/workflows" &&
     cp "$REPO"/infra/aws/bootstrap/*.tf "$1/infra/aws/bootstrap/" &&
     cp "$REPO"/infra/aws/bootstrap/ci-policies/*.tf "$1/infra/aws/bootstrap/ci-policies/" &&
-    cp "$REPO"/infra/aws/cluster/{*.tf,.terraform.lock.hcl} "$1/infra/aws/cluster/" &&
+    cp "$REPO"/infra/aws/cluster/{*.tf,*.sh,.terraform.lock.hcl} "$1/infra/aws/cluster/" &&
     mkdir -p "$1/hack" && cp "$REPO/hack/ci-check-rights.sh" "$1/hack/" &&
     cp "$REPO"/.github/workflows/{infra,destroy}.yml "$1/.github/workflows/"
 }

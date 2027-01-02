@@ -168,7 +168,9 @@ var _ = Describe("the address of a tenant's model", Ordered, ContinueOnFailure, 
 		refused(func() error { return create(tenant, ns, foreign) })
 		d := deployment(plainNS, "many", foreign)
 		d.Spec.Model.ManifestSHA256, d.Spec.Replicas = fetchDigest, 3
-		Expect(admin.Create(ctx, d)).To(Succeed())
+		// The spec before this one takes the tenant's label off the namespace, and the policy sees that a moment later.
+		Eventually(func() error { return admin.Create(ctx, d.DeepCopy()) }, 10*time.Second, 200*time.Millisecond).Should(Succeed())
+		Expect(admin.Get(ctx, client.ObjectKeyFromObject(d), d)).To(Succeed())
 		var space corev1.Namespace
 		Expect(admin.Get(ctx, client.ObjectKey{Name: plainNS}, &space)).To(Succeed())
 		space.Labels["platform.lkhun9311.github.io/tenant"] = ns
