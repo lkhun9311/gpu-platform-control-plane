@@ -95,7 +95,7 @@ resource "aws_ecr_lifecycle_policy" "gateway" {
 resource "aws_ecr_repository" "mirror" {
   for_each = var.mirrored_images
 
-  name = each.key
+  name = "mirror/${each.key}"
   # Digests are what the manifests pin and what the mirror script verifies, so a mutable tag would only
   # create a second name for the same content that nothing checks.
   image_tag_mutability = "IMMUTABLE"

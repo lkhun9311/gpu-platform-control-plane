@@ -27,7 +27,12 @@ locals {
   # EKS CreateCluster rejects fewer than two AZs, so a region that offered the GPU types in one zone would
   # need padding from the general list. Refusing instead would be wrong -- the CPU node group and the control
   # plane do not care about G capacity -- so the general zones fill the gap, deterministically ordered.
-  azs = length(local.gpu_zones) >= 2 ? local.gpu_zones : distinct(concat(local.gpu_zones, slice(data.aws_availability_zones.available.names, 0, 2)))
+  offered_azs = length(local.gpu_zones) >= 2 ? local.gpu_zones : distinct(concat(local.gpu_zones, slice(data.aws_availability_zones.available.names, 0, 2)))
+
+  # The single NAT gateway and the cpu group take the first zone, so a zone the gpu group is pinned to goes first.
+  # Otherwise every byte those nodes fetch crosses a zone on its way, at $0.01 a GB in each direction.
+  # A pin to a zone outside the list changes nothing here, and placement.tf refuses it.
+  azs = contains(local.offered_azs, var.gpu_availability_zone) ? concat([var.gpu_availability_zone], [for az in local.offered_azs : az if az != var.gpu_availability_zone]) : local.offered_azs
 
   # The purchasing option per GPU node group, declared once. eks.tf sets capacity_type from this map and
   # placement.tf derives the quota preconditions from the same values, so a group cannot be switched to SPOT
@@ -102,8 +107,9 @@ module "vpc" {
   # incident -- so the AZ-isolation the second and third gateway buy is worth less here than the hourly rate.
   #
   # The price of the single gateway is honest and small: workers in the other two zones egress cross-AZ, at
-  # $0.01/GB each way on top of NAT processing. Image pulls are the bulk of that traffic and the S3 gateway
-  # endpoint below takes them off this path entirely.
+  # $0.01/GB each way on top of NAT processing.
+  # The S3 gateway endpoint below takes the images copied to ECR off this path, and model weights and every other
+  # image stay on it.
   enable_nat_gateway = true
   single_nat_gateway = true
 
@@ -133,30 +139,13 @@ module "vpc" {
   tags = var.tags
 }
 
-# The S3 gateway endpoint is free, so it stays -- but the reason first written beside it was wrong.
+# The S3 gateway endpoint is free, and it is what makes an image in ECR cheaper than the same image on Docker Hub.
 #
-# The claim was: ECR stores image layers in S3, so a node pulling the multi-GB vLLM image sends that traffic
-# through this endpoint instead of the NAT, and the endpoint therefore removes most of the session's NAT data
-# charge.
-#
-# The premise does not hold for this cluster's images. The three big pulls are not in ECR:
-#
-#   vllm/vllm-openai@sha256:0a51ea5b...          Docker Hub
-#   nvcr.io/nvidia/k8s-device-plugin:v0.16.2     NVIDIA NGC
-#   nvcr.io/nvidia/k8s/dcgm-exporter:3.3.9-...   NVIDIA NGC
-#
-# ECR holds only the operator and gateway images, which are Go binaries in the tens of megabytes. So the
-# bytes that dominate a fresh node's pull go over the NAT at $0.059/GB no matter what this endpoint does, and
-# the saving attributed to it here was close to zero rather than close to all of it.
-#
-# It stays anyway, on the reasons that survive: it costs nothing, S3 is reached for the Terraform state and
-# for whatever the operator and gateway images do pull from ECR, and traffic that takes it never leaves the
-# VPC. Those are worth a free route. They are not worth the sentence that was here.
-#
-# The honest number for a session is therefore "a few GB of NAT data processing per fresh node", and it has
-# not been measured. Mirroring the three public images into ECR would move that traffic onto this endpoint
-# and is the change that would make the original claim true -- see docs/09, where the same correction is
-# recorded against the endpoint arithmetic.
+# ECR keeps layers in S3, so their bytes take this route and never the NAT gateway.
+# The large images are named by their public registries in the manifests, and node-mirror.sh makes a node ask the copies
+# in ECR first.
+# An image that is not copied still comes through the NAT gateway at $0.059 a GB, and so do model weights.
+# ECR's own API calls stay on the NAT gateway: they are kilobytes, and an interface endpoint costs more an hour than they do.
 #
 # This is a resource rather than a module argument because terraform-aws-modules/vpc moved its endpoints into
 # a submodule at v4 -- enable_s3_endpoint is a v3 input and v5.13.0 rejects it as an unsupported argument.
