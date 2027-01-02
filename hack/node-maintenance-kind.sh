@@ -13,6 +13,8 @@ set -uo pipefail
 . "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 # shellcheck source=hack/lib/grpc-tls.sh
 . "$(dirname "$0")/lib/grpc-tls.sh" || exit 2
+# shellcheck source=hack/lib/build-stages.sh
+. "$(dirname "$0")/lib/build-stages.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 
 CLUSTER=node-maintenance
@@ -96,6 +98,8 @@ if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then die "a kind cluster
 
 step "1. the image"
 (cd services/control-api && ./gradlew bootJar --max-workers=4 --console=plain) >>"$LOG" 2>&1 || die "bootJar"
+# The legacy builder leaves every stage behind as an untagged image, so the ones of earlier days go first.
+drop_old_build_stages >>"$LOG" 2>&1
 DOCKER_BUILDKIT=0 docker build --cpuset-cpus "$CPUSET" --build-arg TARGETARCH=amd64 -t "control-api:$TAG" services/control-api >>"$LOG" 2>&1 || die "image"
 # Built again as a local image of one platform, because kind imports every platform an image names and a pull leaves only one.
 DOCKER_BUILDKIT=0 docker build -t "$SLEEPER" - >>"$LOG" 2>&1 <<<$'FROM busybox:1.37.0\nLABEL rehearsal=node-maintenance' || die "sleeper image"
