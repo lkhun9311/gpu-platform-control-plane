@@ -16,7 +16,7 @@
 # The workflow's path filter lists each suite and every directory its tests read; a suite added here needs its paths there.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-PARTS=(units a10g-mutants e2e-mutants wrong-answers-mutants log-loss-mutants triton-rollout-mutants)
+PARTS=(units a10g-mutants e2e-mutants wrong-answers-mutants log-loss-mutants-1 log-loss-mutants-2 triton-rollout-mutants)
 PART=${1-all}
 if [ "$PART" = --parts ]; then
   printf '%s\n' "${PARTS[@]}"
@@ -143,19 +143,20 @@ else
 fi
 fi
 
-if want log-loss-mutants; then
+for shard in 1 2; do
+want "log-loss-mutants-$shard" || continue
 # Each mutant takes one rule of the lost log line scorer away, so a loss that nobody was told of would pass.
-"$PY" -B hack/log-loss/mutate.py > "$LOG/loss-mutants.log" 2>&1
+"$PY" -B hack/log-loss/mutate.py "$shard/2" > "$LOG/loss-mutants.log" 2>&1
 rc=$?
 if [ "$rc" = 0 ]; then
-  echo "ok   log-loss mutants: $(tail -1 "$LOG/loss-mutants.log")"
+  echo "ok   log-loss mutants $shard/2: $(tail -1 "$LOG/loss-mutants.log")"
 else
-  echo "FAIL log-loss mutants (exit $rc)"
+  echo "FAIL log-loss mutants $shard/2 (exit $rc)"
   grep -E 'SURVIVED|STALE|BROKEN' "$LOG/loss-mutants.log"
   tail -1 "$LOG/loss-mutants.log"
   fails=$((fails + 1))
 fi
-fi
+done
 
 if want triton-rollout-mutants; then
 # Each mutant takes one rule of the Triton release judgement away, so evidence that is missing or wrong would pass.

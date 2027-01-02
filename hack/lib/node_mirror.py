@@ -92,48 +92,42 @@ def image_rows(directory):
             yield [f"node-{n}", node["group"], node["zone"], f"{name}@sha256:{digest[:12]}", f"{sum(layers.values()) / 1e9:.2f}", source]
 
 
-def in_use(directory):
-    """From when to when the session is known to have used the gateway: its own reading and the last one of the nodes."""
-    with open(os.path.join(directory, "nat.txt")) as f:
-        first = int(f.read().split()[2])
-    last = first
-    try:
-        with open(os.path.join(directory, "nodes.jsonl")) as f:
-            last = max([first] + [json.loads(line)["at"] for line in f])
-    except FileNotFoundError:
-        pass
-    return first, last
+def epoch(stamp):
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
 
 
-def unread(points, first, last):
-    """Seconds between first and last that no reading covers."""
-    missing, until = 0, first
-    for start in sorted(datetime.fromisoformat(p["Timestamp"].replace("Z", "+00:00")).timestamp() for p in points):
-        missing += max(min(start, last) - until, 0)
-        until = max(until, start + PERIOD_S)
-    return missing + max(last - until, 0)
+def unread(points, created, deleted):
+    """Seconds without a reading: after the gateway was made, between two readings, and before it was deleted."""
+    starts = sorted(epoch(p["Timestamp"]) for p in points)
+    between = sum(max(b - a - PERIOD_S, 0) for a, b in zip(starts, starts[1:]))
+    return max(starts[0] - created, 0), between, max(deleted - starts[-1] - PERIOD_S, 0)
 
 
 def nat_line(directory):
     """Both directions are charged, so both are counted."""
     total = 0
     parts = []
-    missing = 0
-    try:
-        first, last = in_use(directory)
-    except (OSError, ValueError, KeyError, IndexError):
-        return "NAT gateway: NO RESULT, when the session used it is not known"
+    series = []
     for metric in ("BytesInFromDestination", "BytesInFromSource"):
         points = (load(os.path.join(directory, metric + ".json")) or {}).get("Datapoints")
         if not points:
             return f"NAT gateway: NO RESULT, {metric} could not be read"
         size = sum(p["Sum"] for p in points)
-        missing = max(missing, unread(points, first, last))
         total += size
+        series.append(points)
         parts.append(f"{metric} {size / 1e9:.2f} GB")
-    if missing:
-        return f"NAT gateway: NO RESULT, no reading for {missing / 60:.0f} min of its use; the rest is {total / 1e9:.2f} GB ({', '.join(parts)})"
-    return f"NAT gateway: {total / 1e9:.2f} GB, about ${total / 1e9 * NAT_USD_PER_GB:.2f} ({', '.join(parts)})"
+    read = f"{total / 1e9:.2f} GB ({', '.join(parts)})"
+    try:
+        created, deleted = map(epoch, load(os.path.join(directory, "nat-life.json")))
+    except (TypeError, ValueError, AttributeError):
+        return f"NAT gateway: NO RESULT, when it was made and deleted is not known, so the readings may not be all; they hold {read}"
+    start, between, end = (max(x) for x in zip(*(unread(points, created, deleted) for points in series)))
+    # It sends none while it is being made and deleted, which takes a few minutes and lets nothing through.
+    if between or max(start, end) >= PERIOD_S:
+        return (f"NAT gateway: NO RESULT, no reading for its first {start / 60:.0f} min, {between / 60:.0f} min in between"
+                f" and its last {end / 60:.0f} min; the rest is {read}")
+    return (f"NAT gateway: {total / 1e9:.2f} GB, about ${total / 1e9 * NAT_USD_PER_GB:.2f} ({', '.join(parts)});"
+            f" no reading for its first {start / 60:.0f} min and its last {end / 60:.0f} min")
 
 
 def record(directory, nat_zone):

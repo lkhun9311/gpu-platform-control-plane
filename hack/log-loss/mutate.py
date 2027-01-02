@@ -189,6 +189,12 @@ def main():
         print(f"BROKEN   test_loss fails without a mutant: {r.stderr[-300:]}")
         return 1
     mutants = [*(("score.py", *m) for m in MUTANTS), *(("client.py", *m) for m in CLIENT_MUTANTS)]
+    # A shard "1/2" takes every second one, because all of them together can take longer than a job in CI may.
+    shard, of_all = map(int, sys.argv[1].split("/")) if len(sys.argv) > 1 else (1, 1)
+    if not 1 <= shard <= of_all:
+        print(f"BROKEN   there is no shard {shard} of {of_all}")
+        return 1
+    mutants = mutants[shard - 1 :: of_all]
     left = 0
     # One after the other they take longer than the job in CI may.
     with concurrent.futures.ThreadPoolExecutor(min(os.cpu_count() or 1, 8)) as pool:

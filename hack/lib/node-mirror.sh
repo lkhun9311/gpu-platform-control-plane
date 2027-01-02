@@ -103,7 +103,7 @@ mirror_nodes() {
   kubectl --context "$1" --request-timeout=20s get nodes -o json 2>/dev/null | python3 -B hack/lib/node_mirror.py nodes >>"$2"
 }
 
-# mirror_nat REGION VPC FILE: records the VPC's NAT gateway and its zone, which are gone once the cluster is, and the time.
+# mirror_nat REGION VPC FILE: records the VPC's NAT gateway and its zone, which are gone once the cluster is.
 mirror_nat() {
   local out nat zone
   out="$(aws ec2 describe-nat-gateways --region "$1" --filter "Name=vpc-id,Values=$2" "Name=state,Values=available" \
@@ -111,7 +111,7 @@ mirror_nat() {
   [[ "$out" =~ ^(nat-[0-9a-f]+)[[:space:]]+(subnet-[0-9a-f]+)$ ]] || { echo "could not read the NAT gateway: ${out:0:200}"; return 1; }
   nat="${BASH_REMATCH[1]}"
   zone="$(aws ec2 describe-subnets --region "$1" --subnet-ids "${BASH_REMATCH[2]}" --query 'Subnets[0].AvailabilityZone' --output text 2>/dev/null)" || zone=unknown
-  printf '%s %s %s\n' "$nat" "$zone" "$(date +%s)" >"$3"
+  printf '%s %s\n' "$nat" "$zone" >"$3"
 }
 
 # mirror_record REGION START DIR: what each node took from the mirror and what crossed the NAT gateway, in DIR.
@@ -123,23 +123,29 @@ mirror_nat() {
 # Both can still be partial when the session ends, and a partial answer reads like a whole one.
 # So it waits MIRROR_SETTLE_S first, which costs nothing because all that bills is gone by then.
 # A call that fails leaves a file that is not JSON, which the reader reports as NO RESULT.
+# Its status is dropped, because the session runs under set -e and the other sources would go unread with it.
 # START is in seconds.
 mirror_record() {
   local region="$1" start end dir="$3" nat="" zone="" m
   end="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   start="$(date -u -d "@$2" +%Y-%m-%dT%H:%M:%SZ)"
+  # Asked before the wait, because EC2 forgets a deleted gateway after about an hour.
+  if [[ -s "$dir/nat.txt" ]] && read -r nat zone <"$dir/nat.txt"; then
+    timeout 60 aws ec2 describe-nat-gateways --region "$region" --nat-gateway-ids "$nat" \
+      --query 'NatGateways[0].[CreateTime,DeleteTime]' --output json >"$dir/nat-life.json" 2>"$dir/nat-life.err" || true
+  fi
   if [[ -s "$dir/nodes.jsonl" || -s "$dir/nat.txt" ]]; then
     echo "waiting ${MIRROR_SETTLE_S:-900} s for the last ECR events and NAT gateway readings"
     sleep "${MIRROR_SETTLE_S:-900}"
   fi
   timeout 600 aws cloudtrail lookup-events --region "$region" --start-time "$start" --end-time "$end" \
     --lookup-attributes AttributeKey=EventName,AttributeValue=GetDownloadUrlForLayer --output json \
-    >"$dir/ecr-layer-events.json" 2>"$dir/ecr-layer-events.err"
-  if [[ -s "$dir/nat.txt" ]] && read -r nat zone _ <"$dir/nat.txt"; then
+    >"$dir/ecr-layer-events.json" 2>"$dir/ecr-layer-events.err" || true
+  if [[ -n "$nat" ]]; then
     for m in BytesInFromDestination BytesInFromSource; do
       timeout 60 aws cloudwatch get-metric-statistics --region "$region" --namespace AWS/NATGateway --metric-name "$m" \
         --dimensions "Name=NatGatewayId,Value=$nat" --start-time "$start" --end-time "$end" --period 300 --statistics Sum \
-        --output json >"$dir/$m.json" 2>"$dir/$m.err"
+        --output json >"$dir/$m.json" 2>"$dir/$m.err" || true
     done
   fi
   python3 -B hack/lib/node_mirror.py record "$dir" "${zone:-unknown}"
