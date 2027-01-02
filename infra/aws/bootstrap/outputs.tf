@@ -44,7 +44,7 @@ output "ttl_scaledown_role_arn" {
 
 output "mirror_repository_urls" {
   description = "Mirror repository URLs, keyed by repository name."
-  value       = { for k, r in aws_ecr_repository.mirror : k => r.repository_url }
+  value       = { for r in aws_ecr_repository.mirror : r.name => r.repository_url }
 }
 
 output "reaper_function_name" {

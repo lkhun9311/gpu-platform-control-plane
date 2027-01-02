@@ -95,6 +95,11 @@ module "eks" {
   eks_managed_node_group_defaults = {
     iam_role_permissions_boundary = local.permissions_boundary
 
+    # The module drops cloudinit_pre_nodeadm in silence unless it knows the node is AL2023.
+    # Its table of AMI types does not list AL2023_x86_64_NVIDIA and the cpu group names no type, so both fall back to this.
+    platform              = "al2023"
+    cloudinit_pre_nodeadm = local.node_mirror_user_data
+
     # Node group names are fixed rather than prefixed, because the operator has to type them.
     #
     # terraform-aws-modules/eks defaults to use_name_prefix, which turns the map key "gpu_single" into a real

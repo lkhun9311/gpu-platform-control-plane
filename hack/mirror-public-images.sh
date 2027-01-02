@@ -3,13 +3,16 @@
 # Copy the public images a GPU node pulls into ECR, so the bytes come off the free S3 gateway endpoint
 # instead of the NAT gateway at $0.059/GB.
 #
-# The first three paid sessions spent $5.43 on NAT data processing -- about 92 GB, the largest line on the
-# bill and more than every instance-hour combined -- because the engine image comes from Docker Hub and the
-# two NVIDIA components from nvcr.io. docs/09 worked this out on 2026-08-27 and recorded that the mirror had
-# not been built. This is that mirror.
+#   REGISTRY=<account>.dkr.ecr.ap-northeast-2.amazonaws.com hack/mirror-public-images.sh [NAME...]
 #
-# The images and their digests are read out of config/, never typed here. A list in this file would be a
-# second place to pin a version, and the manifests would go on being the ones that decide what actually runs.
+# A NAME such as vllm-openai or pytorch copies the images whose path ends in it, and no NAME copies them all.
+# DRY_RUN=1 prints what would be copied and its size, and asks nothing of AWS.
+#
+# The repositories come from infra/aws/bootstrap and have to exist first.
+# The nodes need no setting afterwards: their user data makes them ask the mirror first (infra/aws/cluster/node-mirror.sh).
+# It runs from a laptop, where the upload costs nothing at AWS.
+#
+# The images and their digests are read from where they are pinned (hack/lib/node-mirror.sh), never typed here.
 set -euo pipefail
 
 REGISTRY="${REGISTRY:-}"
@@ -19,78 +22,73 @@ DRY_RUN="${DRY_RUN:-0}"
 say()  { printf '== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
-[ -n "$REGISTRY" ] || fail "REGISTRY is unset. Set it to the account's ECR host, e.g. REGISTRY=<account>.dkr.ecr.ap-northeast-2.amazonaws.com"
+[ -n "$REGISTRY" ] || [ "$DRY_RUN" = 1 ] || fail "REGISTRY is unset. Set it to the account's ECR host, e.g. REGISTRY=<account>.dkr.ecr.ap-northeast-2.amazonaws.com"
 
 cd "$(dirname "$0")/.."
+# shellcheck source=hack/lib/node-mirror.sh
+. hack/lib/node-mirror.sh
 
 # crane rather than docker, because docker pull/tag/push does not guarantee the manifest survives byte for
-# byte, and a mirror whose digest differs from upstream cannot be pinned by the digest the manifests carry.
+# byte, and a mirror whose digest differs from upstream cannot answer for the digest the manifests carry.
 if [ -z "$CRANE" ]; then
   CRANE="$(pwd)/bin/crane"
   if [ ! -x "$CRANE" ]; then
     say "installing crane into bin/"
-    GOBIN="$(pwd)/bin" go install github.com/google/go-containerregistry/cmd/crane@latest \
+    GOBIN="$(pwd)/bin" go install github.com/google/go-containerregistry/cmd/crane@v0.20.6 \
       || fail "could not install crane; set CRANE=<path> to use one already on the machine"
   fi
 fi
 
-# Repository name -> upstream image, the same map as infra/aws/bootstrap/variables.tf.
-#
-# The two agree by test (internal/bench's mirror contract test reads both), not by discipline.
-declare -A MIRROR=(
-  ["mirror/vllm-openai"]="vllm/vllm-openai"  # the reference in config/ carries no registry host
-  ["mirror/k8s-device-plugin"]="nvcr.io/nvidia/k8s-device-plugin"
-  ["mirror/dcgm-exporter"]="nvcr.io/nvidia/k8s/dcgm-exporter"
-)
+pins="$(mirror_pins "${MIRROR_PIN_FILES[@]}")"
+# A list entry nothing pins would leave its repository empty with no word of it.
+while read -r upstream; do
+  grep -q "^$upstream sha256:" <<<"$pins" ||
+    fail "no pinned reference to $upstream in ${MIRROR_PIN_FILES[*]}, so this mirror has nothing to copy. Remove it from infra/aws/bootstrap/variables.tf or pin it."
+done < <(mirror_upstreams)
+if [ "$#" -gt 0 ]; then
+  for name in "$@"; do
+    grep -qE "/$name sha256:" <<<"$pins" || fail "no mirrored image is named $name; they are: $(mirror_upstreams | tr '\n' ' ')"
+  done
+  pins="$(grep -E "/($(IFS='|'; echo "$*")) sha256:" <<<"$pins")"
+fi
 
-# Every DIGEST-PINNED image reference the shipped manifests carry.
-#
-# Pinned only, because a mirror is verified by digest and an unpinned reference has none. config/samples
-# once carried "vllm/vllm-openai:v0.6.0" as an example value, and it sorted ahead of the pinned reference
-# (":" is 0x3a and "@" is 0x40), so a first match over all references picked the sample and refused to
-# mirror the image the engine actually runs. Any tagged example added later would do the same.
-refs="$(grep -rhoP '^\s*(- )?image:\s*\K\S+@sha256:\S+' config/ --include='*.yaml' | sort -u)"
-
-aws ecr get-login-password --region "${AWS_REGION:-ap-northeast-2}" \
-  | "$CRANE" auth login "$REGISTRY" --username AWS --password-stdin >/dev/null \
-  || fail "could not authenticate to $REGISTRY"
+if [ "$DRY_RUN" != 1 ]; then
+  aws ecr get-login-password --region "${AWS_REGION:-ap-northeast-2}" \
+    | "$CRANE" auth login "$REGISTRY" --username AWS --password-stdin >/dev/null \
+    || fail "could not authenticate to $REGISTRY"
+fi
 
 mirrored=0
-for repo in "${!MIRROR[@]}"; do
-  upstream="${MIRROR[$repo]}"
-  # Match the manifest reference for this image, whatever tag and digest it carries.
-  ref="$(printf '%s\n' "$refs" | grep -E "^${upstream}[:@]" | head -1 || true)"
-  [ -n "$ref" ] || fail "no manifest in config/ references $upstream, so this mirror has nothing to pin to. Remove it from the map here and from infra/aws/bootstrap/variables.tf."
-
-  digest="${ref##*@}"
-  case "$digest" in
-    sha256:*) ;;
-    *) fail "config/ references $upstream without a digest ($ref). A mirror can only be verified against a digest, and an unpinned image is a different problem to fix first." ;;
-  esac
-
-  dest="$REGISTRY/$repo@$digest"
-  say "$upstream -> $repo"
-  say "  digest $digest"
-
-  if [ "$DRY_RUN" = "1" ]; then
+total=0
+while read -r upstream pin; do
+  ref="$upstream@$pin"
+  # The amd64 image alone, because every node is amd64 and the other platform doubles the upload and the storage.
+  # A node asks for the index first, which the mirror then does not have, and the public registry answers that one in
+  # kilobytes; the image and its layers come from the mirror.
+  want="$("$CRANE" digest --platform linux/amd64 "$ref")" || fail "could not read $ref"
+  bytes="$("$CRANE" manifest --platform linux/amd64 "$ref" | python3 -c 'import json, sys; print(sum(x["size"] for x in json.load(sys.stdin)["layers"]))')" ||
+    fail "could not read the layers of $ref"
+  total=$((total + bytes))
+  dest="$REGISTRY/mirror/$upstream:$(mirror_tag "$pin")"
+  say "$ref"
+  say "  amd64 image $want, $(awk -v b="$bytes" 'BEGIN { printf "%.2f", b / 1e9 }') GB"
+  if [ "$DRY_RUN" = 1 ]; then
     say "  DRY_RUN: not copying"
     continue
   fi
 
-  if "$CRANE" digest "$REGISTRY/$repo@$digest" >/dev/null 2>&1; then
+  if [ "$("$CRANE" digest "$dest" 2>/dev/null || true)" = "$want" ]; then
     say "  already mirrored"
   else
-    "$CRANE" copy "$ref" "$REGISTRY/$repo:$(printf '%s' "$digest" | cut -c8-19)" \
-      || fail "copy failed for $ref"
+    "$CRANE" copy --platform linux/amd64 "$ref" "$dest" || fail "copy failed for $ref"
   fi
 
   # The whole point, checked rather than assumed: the mirrored manifest must be the same bytes as upstream,
-  # or the digest the deployment pins is not the image the deployment gets.
-  got="$("$CRANE" digest "$REGISTRY/$repo@$digest" 2>/dev/null || true)"
-  [ "$got" = "$digest" ] || fail "mirrored $repo does not resolve to $digest (got '${got:-nothing}'). The copy did not preserve the manifest, so the digest in config/ would pin something this registry does not hold."
-  say "  verified $dest"
+  # or a node asking for its digest is not answered.
+  got="$("$CRANE" digest "$dest" 2>/dev/null || true)"
+  [ "$got" = "$want" ] || fail "$dest is ${got:-nothing} and not $want, so the copy did not preserve the manifest"
+  say "  verified"
   mirrored=$((mirrored + 1))
-done
+done <<<"$pins"
 
-say "$mirrored image(s) mirrored and verified"
-say "point the cluster at them with: MIRROR_REGISTRY=$REGISTRY hack/m5b-gpu-session.sh"
+say "$mirrored image(s) mirrored and verified; $(awk -v b="$total" 'BEGIN { printf "%.2f GB, about $%.2f a month to keep at $0.10 a GB", b / 1e9, b / 1e9 * 0.10 }')"

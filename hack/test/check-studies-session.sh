@@ -26,6 +26,8 @@ case "$tool $*" in
     printf '{"Version":"1","AccessKeyId":"ASIASTUB","SecretAccessKey":"stub-secret","SessionToken":"stub-token","Expiration":"%s"}\n' \
       "$(date -u -d "+${STUB_CRED_MINUTES:-1000} minutes" +%Y-%m-%dT%H:%M:%SZ)" ;;
   "aws sts get-caller-identity"*) echo 111122223333 ;;
+  # The ECR mirror holds every image a session asks for (hack/test/check-node-mirror.sh has the mirror that does not).
+  "aws ecr batch-get-image"*) echo '{"layers": []}' ;;
   "aws ecr describe-repositories"*) echo "${STUB_REPOS:-gpu-platform-e2e/controller gpu-platform-e2e/gateway gpu-platform-e2e/benchharness gpu-platform-e2e/control-api}" ;;
   "gh api repos/"*"/destroy.yml --jq .state"*) echo disabled_manually ;;
   "gh api --paginate "*) echo 0 ;;
@@ -41,6 +43,7 @@ EOF2
 chmod +x "$work/bin/stub"
 for tool in aws terraform kubectl helm gh java docker; do ln -s stub "$work/bin/$tool"; done
 cp hack/eks-gitops-session.sh "$work/repo/hack/"
+mkdir -p "$work/repo/infra/aws/bootstrap" && cp infra/aws/bootstrap/variables.tf "$work/repo/infra/aws/bootstrap/"
 cp -R hack/lib hack/meter-replicas "$work/repo/hack/"
 find "$work/repo" -name __pycache__ -prune -exec rm -rf {} +
 gt() { git -c user.name=t -c user.email=t@example.invalid -c init.defaultBranch=main "$@"; }

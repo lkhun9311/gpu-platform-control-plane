@@ -69,15 +69,18 @@ variable "github_repository_owner_id" {
 }
 
 variable "mirrored_images" {
-  description = "ECR repository name -> upstream image reference, for the public images a GPU node pulls."
-  type        = map(string)
-  # The values carry no tag or digest: hack/mirror-public-images.sh reads those out of config/ so this file
-  # and the manifests cannot pin different versions of the same image.
-  default = {
-    "mirror/vllm-openai"       = "vllm/vllm-openai"
-    "mirror/k8s-device-plugin" = "nvcr.io/nvidia/k8s-device-plugin"
-    "mirror/dcgm-exporter"     = "nvcr.io/nvidia/k8s/dcgm-exporter"
-  }
+  description = "Public images a GPU node pulls, as registry/path, each kept in the ECR repository mirror/<registry>/<path>."
+  type        = set(string)
+  # The name is the upstream's own because containerd builds it: a node asks mirror/<registry> for the rest of the path
+  # (infra/aws/cluster/node-mirror.sh), so a shorter name here would never be asked for.
+  # No tag or digest: hack/mirror-public-images.sh reads those from where they are pinned.
+  default = [
+    "docker.io/vllm/vllm-openai",
+    "docker.io/pytorch/pytorch",
+    "nvcr.io/nvidia/tritonserver",
+    "nvcr.io/nvidia/k8s-device-plugin",
+    "nvcr.io/nvidia/k8s/dcgm-exporter",
+  ]
 }
 
 variable "allowed_account_ids" {
