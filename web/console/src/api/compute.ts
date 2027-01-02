@@ -24,6 +24,7 @@ export function createComputeApi(fetchFn: Fetch, ownPath: (path: string) => stri
     listTenantTraining: async (signal) => read(ownPath("training-jobs"), "the control API", signal),
     listTenantQueues: async (signal) => read(ownPath("queues"), "the control API", signal),
     getTenantQuota: async (signal) => read(ownPath("quota"), "the control API", signal),
+    getUsagePanel: (tenant, signal) => read(of(tenant, "usage/panel"), "the control API, billing and Prometheus", signal),
     listTenants: (signal) => read("/api/v1/tenants", "the control API", signal),
     listKeys: (tenant, signal) => read(of(tenant, "keys"), "the control API", signal),
     getKeySnapshot: (signal) => read("/api/v1/key-snapshot", "the control API", signal),

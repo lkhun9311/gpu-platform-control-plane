@@ -1,6 +1,7 @@
-# Builds platformctl (cmd/platformctl), which runs in a cluster as the driver of releases in weighted steps (config/release-steps).
+# Builds platformctl (cmd/platformctl) for what runs in a cluster: the driver of releases in weighted steps (config/release-steps)
+# and the check for missing log lines (config/incident-logs).
 #
-# An image of its own, because it runs under the release identity: it carries one binary, no shell and nothing of the operator's.
+# An image of its own, because the driver runs under the release identity: it carries one binary, no shell and nothing of the operator's.
 # Both bases are pinned by digest: a tag lets two builds of one commit differ (issue 323).
 # Dependabot raises the digests (.github/dependabot.yml), so the pin is moved on purpose, never by drift.
 FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS builder

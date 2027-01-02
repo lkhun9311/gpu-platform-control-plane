@@ -436,6 +436,17 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TenantQuota" }
+  /api/v1/tenants/{tenant}/usage/panel:
+    get:
+      operationId: getUsagePanel
+      parameters:
+        - { name: tenant, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The tenant's limits, its budget and charge of this month, and its tokens, each part with whether its source answered.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UsagePanel" }
 components:
   responses:
     Refused:
@@ -978,6 +989,95 @@ components:
         requestsPerMinute: { type: integer, nullable: true }
         burst: { type: integer, nullable: true }
         message: { type: string, nullable: true }
+    UsagePanel:
+      type: object
+      required: [tenant, from, to, limits, requestRate, budget, charged, tokens]
+      description: A part's value is null when its source did not answer, and a figure in it is null when the source did not report it.
+      properties:
+        tenant: { type: string }
+        from: { type: string, format: date-time, description: "The start of this calendar month in UTC." }
+        to: { type: string, format: date-time }
+        limits:
+          type: object
+          required: [source, value]
+          properties:
+            source: { $ref: "#/components/schemas/SourceState" }
+            value:
+              type: object
+              nullable: true
+              required: [state, gpuLimit, gpusUsed, requestsPerMinute, burst, maxOutputTokens, maxOpenRequests, message, notReported]
+              properties:
+                state: { type: string, enum: [ACTIVE, PENDING, PROBLEM] }
+                gpuLimit: { type: integer, nullable: true }
+                gpusUsed: { type: integer, nullable: true }
+                requestsPerMinute: { type: integer, nullable: true }
+                burst: { type: integer, nullable: true }
+                maxOutputTokens: { type: integer, nullable: true }
+                maxOpenRequests: { type: integer, nullable: true }
+                message: { type: string, nullable: true }
+                notReported:
+                  type: array
+                  description: The limits that the control API does not know of. Their null does not say that the policy sets no limit.
+                  items: { type: string, enum: [maxOutputTokens, maxOpenRequests] }
+        requestRate:
+          type: object
+          required: [source, value]
+          properties:
+            source: { $ref: "#/components/schemas/SourceState" }
+            value:
+              type: object
+              nullable: true
+              required: [perMinute, windowSeconds, countedApart]
+              properties:
+                perMinute: { type: number, nullable: true, description: "Requests the rate limit let through, a minute." }
+                windowSeconds: { type: integer }
+                countedApart: { type: boolean, description: "Gateway replicas each allowed the whole limit within the window, so perMinute can pass it." }
+        budget:
+          type: object
+          required: [source, value]
+          properties:
+            source: { $ref: "#/components/schemas/SourceState" }
+            value:
+              type: object
+              nullable: true
+              required: [monthlyUsd]
+              properties:
+                monthlyUsd: { type: string, nullable: true, description: "A decimal as text. Null when no budget is set." }
+        charged:
+          type: object
+          required: [source, value]
+          properties:
+            source: { $ref: "#/components/schemas/SourceState" }
+            value:
+              type: object
+              nullable: true
+              required: [chargedUsd, invoices, notCounted, through]
+              properties:
+                chargedUsd: { type: string, nullable: true, description: "The sum of this month's final invoices, as text. Null until there is one." }
+                invoices: { type: integer }
+                notCounted: { type: integer, description: "Invoices of this month that are not final, or that reach out of it." }
+                through: { type: string, format: date-time, nullable: true }
+        tokens:
+          type: object
+          required: [source, value]
+          properties:
+            source: { $ref: "#/components/schemas/SourceState" }
+            value:
+              type: object
+              nullable: true
+              required: [requests, inputTokens, outputTokens, cache]
+              properties:
+                requests: { type: integer }
+                inputTokens: { type: integer }
+                outputTokens: { type: integer }
+                cache:
+                  type: object
+                  required: [reportingRows, silentRows, inputTokens, cachedTokens]
+                  properties:
+                    reportingRows: { type: integer, description: "Rows that carry a cached input count." }
+                    silentRows: { type: integer }
+                    inputTokens: { type: integer, nullable: true, description: "Of the reporting rows alone." }
+                    cachedTokens: { type: integer, nullable: true }
     AlarmList:
       type: object
       required: [source, truncated, alarms]

@@ -55,6 +55,8 @@ const (
 
 	inferenceDeploymentsPath = "/apis/platform.lkhun9311.github.io/v1/inferencedeployments"
 	prometheusQueryPath      = "/api/v1/query"
+	// What Prometheus says of itself in the status of an answer that holds a result.
+	prometheusSuccess = "success"
 )
 
 // tenantName is the control API's own rule for a tenant's name, so nothing else can reach its path.
@@ -72,7 +74,7 @@ type Config struct {
 	ControlAPIURL string
 	// ControlAPIPlaintext accepts http to a control API that is not on this machine.
 	ControlAPIPlaintext bool
-	// KubernetesURL and PrometheusURL are read for platform administrators only; empty leaves the screen without a source.
+	// KubernetesURL and PrometheusURL are read for platform administrators only, except for a tenant's own request rate; empty leaves the screen without a source.
 	KubernetesURL string
 	PrometheusURL string
 	// GatewayURL is where the playground's chats go; empty leaves the playground out.

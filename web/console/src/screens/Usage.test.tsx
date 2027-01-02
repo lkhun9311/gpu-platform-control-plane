@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
 import type { TenantUsage, UsageReport } from "../api/types";
 import { LIVE, fakeApi, never } from "../test-helpers";
+import { parseRoute } from "../route";
 import { Usage, tokenCoverage } from "./Usage";
 
 function tenant(over: Partial<TenantUsage>): TenantUsage {
@@ -106,7 +107,7 @@ describe("Usage screen", () => {
 
   it("shows the one request a link asked for, and nothing of it without one", async () => {
     const record = {
-      id: "e1", model: "small", status: 200, outcome: "cut_short", inputTokens: 5, outputTokens: 9, costUSD: null,
+      id: "e1", model: "small", status: 200, outcome: "cut_short", inputTokens: 5, outputTokens: 9, cachedInputTokens: null, costUSD: null,
       startedAt: "2026-12-28T00:00:00Z", endedAt: "2026-12-28T00:00:01.5Z", traceId: "t1",
     };
     const getRequestUsage = vi.fn((requestId: string) => Promise.resolve({ data: { requestId, records: [record], truncated: false }, source: LIVE }));
@@ -122,9 +123,26 @@ describe("Usage screen", () => {
     expect(screen.queryByText(/more records of this request/)).toBeNull();
   });
 
+  // Mutation that turns it red: take the tenant from the address before the person's own.
+  it("shows a tenant's person its own limits, and an administrator those of the tenant the address names", async () => {
+    const getUsagePanel = vi.fn(() => never<never>());
+    const listTenants = vi.fn(() => Promise.resolve({ data: ["team-a", "team-b"].map((id) => ({ id, displayName: id, createdAt: "2026-12-01T00:00:00Z" })), source: LIVE }));
+    const api = fakeApi({ getUsage: () => Promise.resolve({ data: report({}), source: LIVE }), getUsagePanel, listTenants });
+    const route = parseRoute("#/usage?tenant=team-b");
+    const { unmount } = render(<Usage api={api} own="team-a" route={route} />);
+    await screen.findByText("Limits and budget of team-a");
+    expect(getUsagePanel.mock.calls.map((c) => (c as unknown[])[0])).toEqual(["team-a"]);
+    expect(listTenants).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("Tenant")).toBeNull();
+    unmount();
+    render(<Usage api={api} route={route} />);
+    await screen.findByText("Limits and budget of team-b");
+    expect(screen.getByLabelText("Tenant")).toHaveValue("team-b");
+  });
+
   it("says when a request has more records than the answer holds", async () => {
     const record = {
-      id: "e1", model: "small", status: 200, outcome: "completed", inputTokens: 5, outputTokens: 9, costUSD: 0.1,
+      id: "e1", model: "small", status: 200, outcome: "completed", inputTokens: 5, outputTokens: 9, cachedInputTokens: 0, costUSD: 0.1,
       startedAt: "2026-12-28T00:00:00Z", endedAt: "2026-12-28T00:00:01Z", traceId: null,
     };
     const getRequestUsage = (requestId: string) => Promise.resolve({ data: { requestId, records: [record], truncated: true }, source: LIVE });

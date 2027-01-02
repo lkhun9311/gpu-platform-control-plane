@@ -1,0 +1,21 @@
+# Reads the log check of config/incident-logs, and selects nothing where that directory is not applied.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: log-check
+  namespace: system
+  labels:
+    app.kubernetes.io/name: gpu-platform-control-plane
+    app.kubernetes.io/component: log-check
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  namespaceSelector:
+    matchNames: [incident-logs]
+  selector:
+    matchLabels: {app: log-check}
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s
+      # Its namespace and pod labels name the gateway Pod the lines are of, and the alerts join on them.
+      honorLabels: true

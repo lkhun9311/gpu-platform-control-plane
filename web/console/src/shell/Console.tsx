@@ -152,7 +152,7 @@ export function Console({ viewer, api, onSignOut }: { viewer: Viewer; api: Conso
                 {page === "metrics" && <Metrics api={api} />}
                 {page === "usage" && (
                   // An administrator belongs to no tenant, and one request's record is read as its tenant.
-                  <Usage api={api} requestId={viewer.state === "signedIn" && !viewer.tenant ? undefined : (route.query.get("request") ?? undefined)} />
+                  <Usage api={api} own={own} route={viewer.state === "local" ? undefined : route} requestId={viewer.state === "signedIn" && !viewer.tenant ? undefined : (route.query.get("request") ?? undefined)} />
                 )}
                 {page === "audit" && (own !== undefined ? <TenantAudit api={api} /> : <Audit api={api} />)}
               </Suspense>

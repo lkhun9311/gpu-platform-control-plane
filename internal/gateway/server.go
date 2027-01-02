@@ -23,7 +23,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"math"
 	"math/rand/v2"
 	"net/http"
@@ -84,7 +83,7 @@ type Server struct {
 	// diagnostics keeps the last finished requests for their own tenant to read back; nil, the default, keeps nothing.
 	diagnostics *diagnosticsRing
 	// requestLines takes the three lines per request LogRequests turns on; nil, the default, writes none.
-	requestLines *slog.Logger
+	requestLines *numberedLines
 	// lineBudget bounds the ones of requests that ask no backend; it is set together with requestLines.
 	lineBudget *lineBudget
 	// metricsTokenDigest is the SHA-256 of the bearer token /metrics demands, or nil for no authentication.
@@ -672,6 +671,7 @@ func (s *Server) takeRateToken(ctx context.Context, rs *requestSpan, w http.Resp
 		s.fail(w, tenant, "", http.StatusTooManyRequests)
 		return false
 	}
+	rateAdmitted.WithLabelValues(tenant).Inc()
 	return true
 }
 
@@ -734,6 +734,23 @@ func requestMetaStatus(err error) int {
 		return http.StatusRequestTimeout
 	}
 	return http.StatusBadRequest
+}
+
+// countedInLog lets the request log wait for a request, and refuses one that comes after the log has ended.
+//
+// It is outside the handler because the log can end as long as nobody has said that this request may write to it.
+func (s *Server) countedInLog(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.requestLines != nil {
+			if !s.requestLines.enter() {
+				w.Header().Set("Connection", "close")
+				http.Error(w, "the gateway is shutting down", http.StatusServiceUnavailable)
+				return
+			}
+			defer s.requestLines.leave()
+		}
+		next(w, r)
+	}
 }
 
 // chatCompletions serves the OpenAI-compatible chat completions pipeline.
@@ -1386,7 +1403,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	// Only this route is bounded: it is the one that reads a body and holds a request for as long as an engine answers.
 	// The probe on this mux stays outside, because a replica that refused its probe for being full would be restarted for it.
-	mux.HandleFunc("POST /v1/chat/completions", s.bounded(s.chatCompletions))
+	mux.HandleFunc("POST /v1/chat/completions", s.bounded(s.countedInLog(s.chatCompletions)))
 	mux.HandleFunc("GET "+ModelsPath, s.modelsHandler)
 	mux.HandleFunc("GET "+DiagnosticsPath+"{id}", s.diagnosticsHandler)
 	mux.HandleFunc(ServedRevisionPath, s.servedRevisionHandler)

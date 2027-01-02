@@ -22,7 +22,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/incident"
@@ -42,16 +44,21 @@ const (
 
 // recordSources stands in for the control API's records and for billing's.
 type recordSources struct {
-	billing *httptest.Server
+	billing    *httptest.Server
+	prometheus *httptest.Server
 	// answers holds the answer of each path, and seen the paths that were asked with their query.
 	answers map[string]http.HandlerFunc
 	seen    []string
+	// mu is for the panel, which asks its sources at the same time.
+	mu sync.Mutex
 }
 
 func (s *recordSources) serve(w http.ResponseWriter, r *http.Request) bool {
 	answer, ok := s.answers[r.URL.Path]
 	if ok {
+		s.mu.Lock()
 		s.seen = append(s.seen, r.URL.RequestURI())
+		s.mu.Unlock()
 		answer(w, r)
 	}
 	return ok
@@ -72,8 +79,24 @@ func recordRig(t *testing.T) (*rig, *recordSources) {
 		tenantsPath + "/team-a/usage/settlements": says("[" + settlementRow + "]"),
 		tenantsPath + "/team-a/training-jobs":     says(`{"jobs":[]}`),
 		tenantsPath + "/team-a/queues":            says(`{"queues":[]}`),
-		tenantsPath + "/team-a/quota":             says(`{"state":"ACTIVE"}`),
-		"/invoices/team-a/windows":                says(`{"tenant":"team-a","truncated":false,"windows":[{"windowFrom":"2026-12-01T00:00:00Z","windowTo":"2026-12-02T00:00:00Z","status":"SETTLED","final":true,"totalUsd":"1.20","totalKrw":"1680","surprise":"` + hidden + `"}]}`),
+		tenantsPath + "/team-a/quota":             says(`{"state":"ACTIVE","gpuLimit":8,"gpusUsed":5,"usedFrom":"NAMESPACE","requestsPerMinute":60,"burst":10,"maxOutputTokens":null,"maxOpenRequests":4,"message":null}`),
+		tenantsPath + "/team-a/budget":            says(`{"tenant":"team-a","monthlyUsd":500.50,"setAt":"2026-12-01T00:00:00Z","surprise":"` + hidden + `"}`),
+		tenantsPath + "/team-a/usage": says(`{"tenant":"team-a","totals":{"requests":5,"inputTokens":1160,"outputTokens":90,"costUSD":1},
+			"cachedInput":{"reportingRows":2,"silentRows":3,"inputTokens":160,"cachedTokens":64},"surprise":"` + hidden + `"}`),
+		"/invoices/team-a/charged": says(`{"tenant":"team-a","chargedUsd":"401.20","invoices":24,"notCounted":1,"through":"2026-12-25T00:00:00Z","surprise":"` + hidden + `"}`),
+		prometheusQueryPath: func(w http.ResponseWriter, r *http.Request) {
+			// 85 requests came within the two minutes, and the one replica shares its count through Redis.
+			now, _ := strconv.ParseFloat(r.FormValue("time"), 64)
+			series := func(labels, before, last string) string {
+				return fmt.Sprintf(`{"metric":{%s,"namespace":"gw","pod":"g0"},"values":[[%f,"%s"],[%f,"%s"]]}`, labels, now-120, before, now, last)
+			}
+			says(`{"status":"success","data":{"resultType":"matrix","result":[`+strings.Join([]string{
+				series(`"__name__":"gpuaas_gateway_rate_admitted_total","tenant":"team-a"`, "900", "985"),
+				series(`"__name__":"gpuaas_gateway_rate_admitted_total"`, "0", "0"),
+				series(`"__name__":"gpuaas_gateway_ratelimit_redis_available"`, "1", "1"), series(`"__name__":"process_start_time_seconds"`, "1000", "1000"),
+			}, ",")+`]}}`)(w, r)
+		},
+		"/invoices/team-a/windows": says(`{"tenant":"team-a","truncated":false,"windows":[{"windowFrom":"2026-12-01T00:00:00Z","windowTo":"2026-12-02T00:00:00Z","status":"SETTLED","final":true,"totalUsd":"1.20","totalKrw":"1680","surprise":"` + hidden + `"}]}`),
 		"/invoices/team-a": says(`{"tenant":"team-a","windowFrom":"2026-12-01T00:00:00Z","windowTo":"2026-12-02T00:00:00Z","priceVersion":1,"status":"SETTLED","final":true,"requests":3,"inputTokens":4,"outputTokens":5,"amountUsdExact":"1.2","totalUsd":"1.20","totalKrw":"1680","fx":null,"vatIncluded":false,"surprise":"` + hidden + `",
 			"byModel":[{"model":"m","lines":3,"inputTokens":4,"outputTokens":5,"amountUsdExact":"1.1"}],"byAccuracy":[],
 			"settlements":[{"id":` + recordNumber + `,"gap":{"source":"` + gatewayName + `","key":"` + gapName + `"},"uncountedRequests":null,"adjustmentUsd":"0.1","reason":"` + adminReason + `","settledAt":"2026-12-03T00:00:00Z"}]}`),
@@ -88,7 +111,15 @@ func recordRig(t *testing.T) (*rig, *recordSources) {
 		}
 	}))
 	t.Cleanup(s.billing.Close)
+	s.prometheus = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.serve(w, r) {
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(s.prometheus.Close)
 	r := newRig(t, func(c *Config) {
+		c.PrometheusURL = s.prometheus.URL
+		c.Evidence.GatewayNamespace = "gw"
 		c.Evidence.Billing = incident.Endpoint{URL: s.billing.URL, Authorization: "Bearer " + billingToken}
 	})
 	rest := r.api.Config.Handler
@@ -106,7 +137,7 @@ func everyRecord(tenant string) map[string]string {
 	return map[string]string{
 		tenantsPath: "", keySnapshotPath: "", usageSourcePath: "",
 		of("/keys"): "", of("/usage/gaps"): billed, of("/usage/settlements"): billed, of("/invoices"): "", of("/invoices/window"): billed,
-		of("/training-jobs"): "", of("/queues"): "", of("/quota"): "",
+		of("/training-jobs"): "", of("/queues"): "", of("/quota"): "", of("/usage/panel"): "",
 	}
 }
 
@@ -245,7 +276,8 @@ func TestARecordSourceThatDoesNotAnswerIsNamed(t *testing.T) {
 			s.answers[path] = answer
 		}
 		for path, query := range paths {
-			if strings.HasSuffix(path, "/training-jobs") || strings.HasSuffix(path, "/queues") || strings.HasSuffix(path, "/quota") {
+			if strings.HasSuffix(path, "/training-jobs") || strings.HasSuffix(path, "/queues") || strings.HasSuffix(path, "/quota") ||
+				strings.HasSuffix(path, "/usage/panel") {
 				continue
 			}
 			res, body := r.do(http.MethodGet, path+query, nil)

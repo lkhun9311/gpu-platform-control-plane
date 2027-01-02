@@ -262,6 +262,7 @@ The demo and session namespaces this page's runs used are not enrolled, so for t
 gpuaas_gateway_requests_total{tenant,model,code}
 gpuaas_gateway_request_duration_seconds_bucket{model}
 gpuaas_gateway_rate_limited_total{tenant}
+gpuaas_gateway_rate_admitted_total{tenant}
 gpuaas_gateway_upstream_errors_total{tenant,model}
 ```
 
@@ -273,7 +274,10 @@ The four latency histograms (`request_duration_seconds`, `time_to_first_byte_sec
 They carried a `tenant` label before, which made 61 series for every tenant and model on every replica, and no rule, panel or console query in this repository read it.
 A query that selects one `tenant` in these four finds nothing from a gateway with this change, and one that groups by `tenant` returns a single total, so a private dashboard that does either must change before the upgrade.
 A tenant's total latency is still in the request lines, as `duration_ms` on the finished line with its `tenant`; per-tenant first-content time and chunk gap are no longer exposed as series.
-The counters (`requests_total`, `rate_limited_total`, `upstream_errors_total`, `stream_outcomes_total`) and `admission_wait_seconds` keep their `tenant` label.
+The counters (`requests_total`, `rate_limited_total`, `rate_admitted_total`, `upstream_errors_total`, `stream_outcomes_total`) and `admission_wait_seconds` keep their `tenant` label.
+
+`rate_admitted_total` also has one series without a tenant that stays 0, so a reader can tell a gateway with no requests from one without this counter.
+The console gives no request rate while a replica without that series was scraped in the last two minutes and 40 seconds, which is the time of an upgrade from such a gateway.
 
 `request_duration_seconds` and `time_to_first_byte_seconds` start at the handler's entry, before authentication, the policy lookup, the rate-limit decision, the body read and routing, and the first byte is stamped after the first flush to the client returned without error, or just before the handler returns for a response never flushed (issue #709); before that both started at admission.
 The first byte is gateway-side: a flush that returned means the bytes left for the client's socket, not that the client read them, and for a response never flushed it is an estimate taken at the handler's return.
@@ -304,9 +308,12 @@ It is per-tenant usage metering, not a billing record, and a record can still be
 By default the queue in front of the writer is in memory: a record still queued when the process is killed is gone, and that loss is not counted anywhere, because the counter dies with the process.
 `--usage-spool-dir` replaces that queue with a durable local spool, below.
 
-A record holds tenant, model, status, outcome (`completed`, `cut_short`, `incomplete`, `refused`, `failed`), an accuracy, input and output tokens, content events, cost with the price source it came from, and start and end time.
+A record holds tenant, model, status, outcome (`completed`, `cut_short`, `incomplete`, `refused`, `failed`), an accuracy, input and output tokens, the cached input tokens where the engine reports them, content events, cost with the price source it came from, and start and end time.
 
 - Tokens are the engine's `usage` object, read from the bytes that reached the client, so a request the gateway retried on another backend is metered once, on the answer the client got.
+- The cached input tokens are the engine's `usage.prompt_tokens_details.cached_tokens`, the part of the input it read from its prefix cache.
+  The field is absent from a record when the engine did not send it, and 0 only when the engine reported a miss.
+  vLLM sends it only when it runs with `--enable-prompt-tokens-details`, and the operator does not set that flag today, so a deployment made by it reads "not reported" on the console.
 - Every streaming request is rewritten after admission to send `stream_options.include_usage: true`, whatever the caller set, so the count does not depend on a client option. A caller that did not ask for it (`false` or absent) does not receive the usage chunk: the gateway takes that one event, empty `choices` with a `usage` object, out of its stream. Other chunks may carry `"usage": null` as an engine sends them under `include_usage`. The client's `Accept-Encoding` is dropped so the bytes stay readable.
 - An engine that is known to count while it runs is asked for a token count on every chunk as well (`stream_options.continuous_usage_stats`), so a stream cut before its usage chunk still has a count to be priced by.
   It is asked only when every backend the request may reach is a vLLM engine the controller reports in force for the current spec, on an image a recorded exchange covers: v0.27.1 today (`internal/gateway/testdata/vllm-wire`).

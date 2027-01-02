@@ -30,11 +30,21 @@ public final class GatewayLedger {
             String startedAt,
             String endedAt,
             // Written back only when set, as the gateway's export leaves it out of a row with no trace.
-            @JsonInclude(JsonInclude.Include.NON_EMPTY) String traceId) {
+            @JsonInclude(JsonInclude.Include.NON_EMPTY) String traceId,
+            // Null when the engine did not report it or the gateway is too old to, which is not the same as 0.
+            @JsonInclude(JsonInclude.Include.NON_NULL) Long cachedInputTokens) {
 
         /** A row read from a gateway older than the ledger's trace id, or one whose request had no sampled trace. */
         public Row {
             traceId = traceId == null ? "" : traceId;
+        }
+
+        /** A row whose engine reported no cached input count. */
+        public Row(long seq, String entryId, String requestId, String tenant, String model, int status, String outcome,
+                String cutShort, String accuracy, long inputTokens, long outputTokens, long contentEvents,
+                BigDecimal costUSD, String priceSource, String startedAt, String endedAt, String traceId) {
+            this(seq, entryId, requestId, tenant, model, status, outcome, cutShort, accuracy, inputTokens, outputTokens,
+                    contentEvents, costUSD, priceSource, startedAt, endedAt, traceId, null);
         }
 
         /** A row with no trace id, the shape every row had before the gateway recorded one. */
@@ -42,7 +52,7 @@ public final class GatewayLedger {
                 String cutShort, String accuracy, long inputTokens, long outputTokens, long contentEvents,
                 BigDecimal costUSD, String priceSource, String startedAt, String endedAt) {
             this(seq, entryId, requestId, tenant, model, status, outcome, cutShort, accuracy, inputTokens, outputTokens,
-                    contentEvents, costUSD, priceSource, startedAt, endedAt, "");
+                    contentEvents, costUSD, priceSource, startedAt, endedAt, "", null);
         }
     }
 

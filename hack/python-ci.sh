@@ -2,7 +2,7 @@
 #
 # Lint and unit tests for the Python that scores the experiments offline; .github/workflows/python.yml runs exactly this.
 #
-#   bash hack/python-ci.sh                  every part: ruff, every suite below, the evidence scan and the four mutant suites
+#   bash hack/python-ci.sh                  every part: ruff, every suite below, the evidence scan and the five mutant suites
 #   bash hack/python-ci.sh PART             one part, as a leg of the workflow's matrix runs it
 #   bash hack/python-ci.sh --parts          the names of the parts, one per line
 #   RUFF="uvx --from ruff==0.14.6 ruff" bash hack/python-ci.sh
@@ -16,7 +16,7 @@
 # The workflow's path filter lists each suite and every directory its tests read; a suite added here needs its paths there.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-PARTS=(units a10g-mutants e2e-mutants wrong-answers-mutants triton-rollout-mutants)
+PARTS=(units a10g-mutants e2e-mutants wrong-answers-mutants log-loss-mutants triton-rollout-mutants)
 PART=${1-all}
 if [ "$PART" = --parts ]; then
   printf '%s\n' "${PARTS[@]}"
@@ -60,6 +60,7 @@ SUITES=(
   hack/wrong-answers
   hack/meter-replicas
   hack/triton-rollout
+  hack/log-loss
   hack/platform-metered
 )
 LOG=$(mktemp -d)
@@ -138,6 +139,20 @@ else
   echo "FAIL wrong-answers mutants (exit $rc)"
   grep -E 'SURVIVED|STALE' "$LOG/wrong-mutants.log"
   tail -1 "$LOG/wrong-mutants.log"
+  fails=$((fails + 1))
+fi
+fi
+
+if want log-loss-mutants; then
+# Each mutant takes one rule of the lost log line scorer away, so a loss that nobody was told of would pass.
+"$PY" -B hack/log-loss/mutate.py > "$LOG/loss-mutants.log" 2>&1
+rc=$?
+if [ "$rc" = 0 ]; then
+  echo "ok   log-loss mutants: $(tail -1 "$LOG/loss-mutants.log")"
+else
+  echo "FAIL log-loss mutants (exit $rc)"
+  grep -E 'SURVIVED|STALE|BROKEN' "$LOG/loss-mutants.log"
+  tail -1 "$LOG/loss-mutants.log"
   fails=$((fails + 1))
 fi
 fi

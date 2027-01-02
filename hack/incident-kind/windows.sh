@@ -28,7 +28,9 @@ LOG_READER=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
 k apply -f config/incident-logs/namespace.yaml >>"$LOG" 2>&1 || die "namespace incident-logs"
 k -n incident-logs create secret generic log-store-tokens --from-literal=writer="$LOG_WRITER" --from-literal=reader="$LOG_READER" \
   >>"$LOG" 2>&1 || die "the log store's tokens"
-"$KUSTOMIZE" build config/incident-logs | k apply -f - >>"$LOG" 2>&1 || die "incident-logs"
+build -t platformctl:$TAG -f Dockerfile.platformctl . || die "platformctl image"
+run kind load docker-image "platformctl:$TAG" --name "$CLUSTER" || die "kind load platformctl"
+"$KUSTOMIZE" build config/incident-logs | sed "s/image: platformctl:latest/image: platformctl:$TAG/" | k apply -f - >>"$LOG" 2>&1 || die "incident-logs"
 "$KUSTOMIZE" build config/tracing-kind | k apply -f - >>"$LOG" 2>&1 || die "tracing"
 heredoc hack/gateway-alert-delivery.sh '|| die "sink"' >"$ID/sink.yaml"
 heredoc hack/gateway-alert-delivery.sh '"$OUT/kps-values.yaml" <<' >"$ID/kps-values.yaml"
@@ -37,6 +39,8 @@ k create namespace monitoring >>"$LOG" 2>&1 || die "namespace monitoring"
 k apply -f "$ID/sink.yaml" >>"$LOG" 2>&1 || die "sink"
 "$HELM" --kube-context "$KCTX" install kps "$CHART" -n monitoring -f "$ID/kps-values.yaml" --wait --timeout 15m >>"$LOG" 2>&1 || die "helm"
 setns "$NS" <config/prometheus/gateway_podmonitor.yaml | k apply -f - >>"$LOG" 2>&1 || die "podmonitor"
+setns "$NS" <config/prometheus/log_check_podmonitor.yaml | k apply -f - >>"$LOG" 2>&1 || die "log check podmonitor"
+k label namespace monitoring metrics=enabled >>"$LOG" 2>&1 || die "let Prometheus read the log check"
 setns "$NS" <config/prometheus/gateway_rules.yaml | k apply -f - >>"$LOG" 2>&1 || die "rules"
 # The store starts only where NetworkPolicy is enforced, so its own reason is kept when it does not.
 k -n incident-logs rollout status statefulset/log-store --timeout=300s >>"$LOG" 2>&1 || {
@@ -45,6 +49,7 @@ k -n incident-logs rollout status statefulset/log-store --timeout=300s >>"$LOG" 
 }
 k -n incident-logs logs log-store-0 -c require-network-policy | tee -a "$LOG" >"$ID/network-policy.txt"
 k -n incident-logs rollout status daemonset/log-collector --timeout=300s >>"$LOG" 2>&1 || die "log collector"
+k -n incident-logs rollout status deploy/log-check --timeout=300s >>"$LOG" 2>&1 || die "log check"
 k -n tracing rollout status deploy/jaeger --timeout=300s >>"$LOG" 2>&1 || die "jaeger"
 
 step "i2. JSON lines from every service, and billing's web service"

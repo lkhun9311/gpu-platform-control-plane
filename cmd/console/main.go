@@ -86,7 +86,7 @@ func setup(args []string) (string, http.Handler, error) {
 	apiPlaintext := fs.Bool("control-api-plaintext", false,
 		"Send people's tokens to the control API over http on a network you trust.")
 	k8sURL := fs.String("kubernetes-url", "", "A read-only path to the apiserver, such as kubectl proxy; for administrators only.")
-	promURL := fs.String("prometheus-url", "", "Prometheus; for administrators only.")
+	promURL := fs.String("prometheus-url", "", "Prometheus; for administrators, and for the request rate on a tenant's own usage panel.")
 	gatewayURL := fs.String("gateway-url", "", "The gateway's user port, for the chat playground; empty leaves the playground out.")
 	gatewayKeys := fs.String("gateway-keys-dir", "",
 		"Directory with one file per tenant, named after the tenant and holding one of its API keys, such as a mounted Secret.")

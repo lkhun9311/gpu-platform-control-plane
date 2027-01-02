@@ -11,7 +11,8 @@ import java.util.List;
 /** Reads one tenant's usage from the ledger copy. */
 public interface TenantUsageQuery {
 
-    record TenantUsage(String tenant, OffsetDateTime from, OffsetDateTime to, UsageLedger.Totals totals) {}
+    record TenantUsage(String tenant, OffsetDateTime from, OffsetDateTime to, UsageLedger.Totals totals,
+            CachedInputQuery.CachedInput cachedInput) {}
 
     /**
      * Totals with the ledger's completeness mark beside them.

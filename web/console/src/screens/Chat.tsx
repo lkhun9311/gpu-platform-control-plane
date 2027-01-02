@@ -2,7 +2,8 @@ import Button from "@cloudscape-design/components/button";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { ApiError, type ConsoleApi } from "../api/client";
 import { LOGIN_PATH } from "../api/session";
-import type { ChatRequest, ReplyEnd } from "../api/types";
+import type { ChatRequest, ReplyEnd, RequestRecord } from "../api/types";
+import { UsageBrief } from "../components/UsagePanel";
 import {
   CopyButton,
   EmptyState,
@@ -29,10 +30,13 @@ interface Turn {
   model: string;
   prompt: string;
   text: string;
-  requestId: string | null;
+  // Null when the answer named none, and absent while there is no answer.
+  requestId?: string | null;
   // Seconds from sending to the first piece of text, by this browser's clock; null until there is one.
   firstText: number | null;
   end: ReplyEnd | null;
+  // What the usage ledger holds of it; undefined until it holds something.
+  records?: RequestRecord[];
 }
 
 function endLabel(end: ReplyEnd | null): { tone: Tone; label: string } {
@@ -52,8 +56,17 @@ export const usageLink = (requestId: string) => `#/usage?request=${encodeURIComp
 
 // Counted shows what the usage ledger says about a reply, and until it says something, that it has not.
 // A number from the stream or a guess from the text would be taken for the billed one.
-function Counted({ api, requestId, firstText }: { api: ConsoleApi; requestId: string; firstText: number | null }) {
+function Counted({ api, requestId, firstText, onRecords }: { api: ConsoleApi; requestId: string; firstText: number | null; onRecords: (records: RequestRecord[]) => void }) {
   const { state, again } = useRequestUsage(api, requestId);
+  const tell = useRef(onRecords);
+  useEffect(() => {
+    tell.current = onRecords;
+  });
+  const found = state.kind === "found" ? state.usage.records : undefined;
+  // The session's figures are of the same records as the ones shown here, so the two can never disagree.
+  useEffect(() => {
+    if (found) tell.current(found);
+  }, [found]);
   const record = state.kind === "found" ? state.usage.records[0] : undefined;
   const pending = state.kind === "waiting" ? "waiting" : "no record";
   return (
@@ -96,7 +109,7 @@ function Counted({ api, requestId, firstText }: { api: ConsoleApi; requestId: st
   );
 }
 
-function Reply({ api, turn, onRetry }: { api: ConsoleApi; turn: Turn; onRetry: (() => void) | undefined }) {
+function Reply({ api, turn, onRetry, onRecords }: { api: ConsoleApi; turn: Turn; onRetry: (() => void) | undefined; onRecords: (records: RequestRecord[]) => void }) {
   const { tone, label } = endLabel(turn.end);
   const error = turn.end?.kind === "failed" ? turn.end.error : undefined;
   const problem = error && problemOf(error);
@@ -137,7 +150,7 @@ function Reply({ api, turn, onRetry }: { api: ConsoleApi; turn: Turn; onRetry: (
         </div>
       )}
       {/* An ended session may read no record, and asking would only be refused. */}
-      {turn.end && turn.requestId && !ended && <Counted api={api} requestId={turn.requestId} firstText={turn.firstText} />}
+      {turn.end && turn.requestId && !ended && <Counted api={api} requestId={turn.requestId} firstText={turn.firstText} onRecords={onRecords} />}
     </li>
   );
 }
@@ -185,7 +198,7 @@ function Conversation({ api, tenant, models, headingId }: { api: ConsoleApi; ten
     running.current = ctrl;
     const change = (f: (t: Turn) => Turn) => setTurns((all) => all.map((t) => (t.id === id ? f(t) : t)));
     const messages = [...history(turns), { role: "user" as const, content: prompt }];
-    setTurns((all) => [...all, { id, model, prompt, text: "", requestId: null, firstText: null, end: null }]);
+    setTurns((all) => [...all, { id, model, prompt, text: "", firstText: null, end: null }]);
     void api
       .chat(
         { tenant, model, messages },
@@ -234,7 +247,13 @@ function Conversation({ api, tenant, models, headingId }: { api: ConsoleApi; ten
           </h1>
           <ol className="turns" aria-label="Conversation">
             {turns.map((t) => (
-              <Reply key={t.id} api={api} turn={t} onRetry={t === last && !noModel ? () => send(t.prompt) : undefined} />
+              <Reply
+                key={t.id}
+                api={api}
+                turn={t}
+                onRetry={t === last && !noModel ? () => send(t.prompt) : undefined}
+                onRecords={(records) => setTurns((all) => all.map((one) => (one.id === t.id ? { ...one, records } : one)))}
+              />
             ))}
           </ol>
         </>
@@ -317,6 +336,13 @@ function Conversation({ api, tenant, models, headingId }: { api: ConsoleApi; ten
       <p className="sub chat-hint" id={`${ids}-hint`}>
         Tenant {tenant} pays for each answer. This conversation is not saved. Enter sends, Shift+Enter starts a line.
       </p>
+      {/* A reply the gateway gave no id has no record to wait for. */}
+      <UsageBrief
+        api={api}
+        tenant={tenant}
+        replies={turns.filter((t) => t.end && t.requestId).map((t) => t.records)}
+        lost={turns.filter((t) => t.end && t.requestId === undefined).length}
+      />
     </div>
   );
 }

@@ -47,6 +47,7 @@ on:
       - hack/wrong-answers/**
       - hack/meter-replicas/**
       - hack/triton-rollout/**
+      - hack/log-loss/**
       - hack/platform-metered/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
@@ -97,6 +98,7 @@ on:
       - hack/wrong-answers/**
       - hack/meter-replicas/**
       - hack/triton-rollout/**
+      - hack/log-loss/**
       - hack/platform-metered/**
       - config/model-release/**
       - hack/eks-gitops-session.sh
@@ -126,7 +128,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [units, a10g-mutants, e2e-mutants, wrong-answers-mutants, triton-rollout-mutants]
+        part: [units, a10g-mutants, e2e-mutants, wrong-answers-mutants, log-loss-mutants, triton-rollout-mutants]
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
