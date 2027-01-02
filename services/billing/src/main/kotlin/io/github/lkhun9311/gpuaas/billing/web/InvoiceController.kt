@@ -126,6 +126,8 @@ const val MAX_WINDOWS = 200
 /** Decimal places from nanoseconds to seconds. */
 private const val NANOS_SCALE = 9
 
+private const val NANOS_IN_MICRO = 1000
+
 /** Read-only: invoices are written by rateUsageJob alone. */
 @RestController
 class InvoiceController(private val store: InvoiceStore, private val fx: FxRates, private val access: Access) {
@@ -223,13 +225,7 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
         if (!access.canRead(auth, tenant)) {
             throw ResponseStatusException(HttpStatus.FORBIDDEN)
         }
-        if (from >= to) {
-            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "from is before to")
-        }
-        // The database rounds to the microsecond, so a finer bound would be another period's.
-        if (from.nano % 1000 != 0 || to.nano % 1000 != 0) {
-            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "from and to are in whole microseconds")
-        }
+        periodProblem(from, to)?.let { throw ResponseStatusException(HttpStatus.BAD_REQUEST, it) }
         val sum = store.charged(tenant, from, to)
         return ChargedView(
             tenant, from.toString(), to.toString(), sum.usd?.toPlainString(), sum.invoices, sum.notCounted, sum.through?.toString(),
@@ -274,4 +270,11 @@ class InvoiceController(private val store: InvoiceStore, private val fx: FxRates
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, e.message)
         }
     }
+}
+
+private fun periodProblem(from: Instant, to: Instant): String? = when {
+    from >= to -> "from is before to"
+    // The database rounds to the microsecond, so a finer bound would be another period's.
+    from.nano % NANOS_IN_MICRO != 0 || to.nano % NANOS_IN_MICRO != 0 -> "from and to are in whole microseconds"
+    else -> null
 }
