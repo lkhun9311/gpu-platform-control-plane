@@ -30,6 +30,7 @@ private const val CONFLICT = 409
 private const val NOT_FOUND = 404
 private const val TOO_MANY_REQUESTS = 429
 private const val INTERNAL_ERROR = 500
+private const val FIRST_CALLER_ERROR = 400
 
 /** The taints internal/controller sets on a node that is not ready or that reported a GPU fault. */
 private val FAULT_TAINTS = setOf("platform.lkhun9311.github.io/unhealthy", "platform.lkhun9311.github.io/gpu-fault")
@@ -72,18 +73,18 @@ class KubernetesNodes(client: KubernetesClient) : Nodes {
      * A merge patch replaces the whole list, and the version in it makes the apiserver refuse the patch once the node changed.
      */
     private fun retaint(seen: Node, change: (List<Taint>) -> List<Taint>?): Boolean {
-        val now = answered { api.nodes().withName(seen.name).get() } ?: return false
-        if (now.metadata.uid != seen.uid || now.metadata.resourceVersion != seen.version) {
-            return false
-        }
-        val before = now.spec?.taints.orEmpty()
-        val after = change(before) ?: return false
-        if (after == before) {
-            return true
-        }
+        val now = answered { api.nodes().withName(seen.name).get() }
+            ?.takeIf { it.metadata.uid == seen.uid && it.metadata.resourceVersion == seen.version }
+        val before = now?.spec?.taints.orEmpty()
+        val after = now?.let { change(before) }
+        return after != null && (after == before || written(seen, after))
+    }
+
+    /** False when the node is another one by now or is gone. */
+    private fun written(seen: Node, taints: List<Taint>): Boolean {
         val patch = mapOf(
             "metadata" to mapOf("uid" to seen.uid, "resourceVersion" to seen.version),
-            "spec" to mapOf("taints" to after),
+            "spec" to mapOf("taints" to taints),
         )
         return try {
             answered {
@@ -134,7 +135,7 @@ class KubernetesNodes(client: KubernetesClient) : Nodes {
         e.code == CONFLICT -> Eviction.CHANGED
         e.code == TOO_MANY_REQUESTS && e.status?.details?.causes.orEmpty().any { it.reason == "DisruptionBudget" } -> Eviction.HELD
         // The apiserver answers 500 for a Pod that two budgets cover, and that one must not stop the others.
-        e.code == INTERNAL_ERROR || (e.code in 400..499 && e.code != TOO_MANY_REQUESTS) -> {
+        e.code == INTERNAL_ERROR || (e.code in FIRST_CALLER_ERROR until INTERNAL_ERROR && e.code != TOO_MANY_REQUESTS) -> {
             log.warn("the eviction of {} was refused: {}", pod.path(), e.message)
             Eviction.REFUSED
         }
@@ -147,26 +148,26 @@ class KubernetesNodes(client: KubernetesClient) : Nodes {
     } catch (e: KubernetesClientException) {
         throw NodesUnreadableException(e)
     }
-
-    private fun NodesUnreadableException.code(): Int? = (cause as? KubernetesClientException)?.code
-
-    private fun node(n: io.fabric8.kubernetes.api.model.Node): Node {
-        val taints = n.spec?.taints.orEmpty()
-        val own = taints.filter { it.key == Nodes.TAINT }
-        val holding = own.firstOrNull { it.effect == NO_SCHEDULE }
-        return Node(
-            n.metadata.name,
-            n.metadata.uid,
-            n.metadata.resourceVersion,
-            n.status?.conditions.orEmpty().any { it.type == "Ready" && it.status == "True" },
-            n.spec?.unschedulable == true,
-            gpus(n.status?.capacity),
-            gpus(n.status?.allocatable),
-            (holding ?: own.firstOrNull())?.let { it.value.orEmpty() },
-            holding != null,
-            taints.map { it.key }.filter { it in FAULT_TAINTS }.distinct(),
-        )
-    }
-
-    private fun gpus(resources: Map<String, Quantity>?): Long = resources?.get(GPU)?.numericalAmount?.toLong() ?: 0
 }
+
+private fun NodesUnreadableException.code(): Int? = (cause as? KubernetesClientException)?.code
+
+private fun node(n: io.fabric8.kubernetes.api.model.Node): Node {
+    val taints = n.spec?.taints.orEmpty()
+    val own = taints.filter { it.key == Nodes.TAINT }
+    val holding = own.firstOrNull { it.effect == NO_SCHEDULE }
+    return Node(
+        n.metadata.name,
+        n.metadata.uid,
+        n.metadata.resourceVersion,
+        n.status?.conditions.orEmpty().any { it.type == "Ready" && it.status == "True" },
+        n.spec?.unschedulable == true,
+        gpus(n.status?.capacity),
+        gpus(n.status?.allocatable),
+        (holding ?: own.firstOrNull())?.let { it.value.orEmpty() },
+        holding != null,
+        taints.map { it.key }.filter { it in FAULT_TAINTS }.distinct(),
+    )
+}
+
+private fun gpus(resources: Map<String, Quantity>?): Long = resources?.get(GPU)?.numericalAmount?.toLong() ?: 0
